@@ -65,11 +65,14 @@ async function processWithOpenAI(options: {
   audioMimeType?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
 }): Promise<AIPartnerTurnResult> {
-  const apiKey = await getSetting('openai_api_key');
+  const rawKey = await getSetting('openai_api_key');
+  const apiKey = String(rawKey || '').trim();
   if (!apiKey) {
     throw new Error('OpenAI API Key belgilanmagan. Admin paneldan API kalitni kiriting.');
   }
-  const model = (await getSetting('openai_model')) || 'gpt-4o-mini';
+  const rawModel = (await getSetting('openai_model')) || 'gpt-4o-mini';
+  const primaryModel = String(rawModel).trim() || 'gpt-4o-mini';
+  const openaiModels = Array.from(new Set([primaryModel, 'gpt-4o-mini', 'gpt-4o']));
 
   let userText = options.userInputText || '';
 
@@ -117,27 +120,38 @@ async function processWithOpenAI(options: {
 
   messages.push({ role: 'user', content: userText });
 
-  const chatRes = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      messages,
-      temperature: 0.7,
-      response_format: { type: 'json_object' },
-    }),
-  });
+  let chatData: any = null;
+  let lastErr = '';
 
-  if (!chatRes.ok) {
-    const errText = await chatRes.text();
-    console.error('[OpenAI Chat Error]:', errText);
-    throw new Error('AI Partner javob berishda xatolik yuz berdi.');
+  for (const modelCandidate of openaiModels) {
+    const chatRes = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: modelCandidate,
+        messages,
+        temperature: 0.7,
+        response_format: { type: 'json_object' },
+      }),
+    });
+
+    if (chatRes.ok) {
+      chatData = await chatRes.json();
+      break;
+    } else {
+      const errText = await chatRes.text();
+      console.error(`[OpenAI Chat Error] model ${modelCandidate}:`, errText);
+      lastErr = errText;
+    }
   }
 
-  const chatData: any = await chatRes.json();
+  if (!chatData) {
+    throw new Error(`OpenAI javob berishda xatolik yuz berdi: ${lastErr.slice(0, 150)}`);
+  }
+
   const rawContent = chatData.choices?.[0]?.message?.content || '{}';
 
   let parsed: any = {};
@@ -162,11 +176,14 @@ async function processWithGemini(options: {
   audioMimeType?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
 }): Promise<AIPartnerTurnResult> {
-  const apiKey = await getSetting('gemini_api_key');
+  const rawKey = await getSetting('gemini_api_key');
+  const apiKey = String(rawKey || '').trim();
   if (!apiKey) {
     throw new Error('Gemini API Key belgilanmagan. Admin paneldan API kalitni kiriting.');
   }
-  const modelName = (await getSetting('gemini_model')) || 'gemini-1.5-flash';
+  const rawModel = (await getSetting('gemini_model')) || 'gemini-2.0-flash';
+  const primaryModel = String(rawModel).trim().replace(/^models\//, '') || 'gemini-2.0-flash';
+  const candidateModels = Array.from(new Set([primaryModel, 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-2.0-flash-lite']));
 
   let userText = options.userInputText || '';
 
@@ -200,22 +217,39 @@ async function processWithGemini(options: {
     });
   }
 
-  const geminiRes = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents }),
-    }
-  );
+  let geminiData: any = null;
+  let lastErr = '';
+  let successfulModel = '';
 
-  if (!geminiRes.ok) {
-    const errText = await geminiRes.text();
-    console.error('[Gemini API Error]:', errText);
-    throw new Error('Gemini API javob berishda xatolik yuz berdi.');
+  for (const modelCandidate of candidateModels) {
+    try {
+      const geminiRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelCandidate}:generateContent?key=${apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contents }),
+        }
+      );
+
+      if (geminiRes.ok) {
+        geminiData = await geminiRes.json();
+        successfulModel = modelCandidate;
+        break;
+      } else {
+        const errText = await geminiRes.text();
+        console.error(`[Gemini API Error] model ${modelCandidate}:`, errText);
+        lastErr = errText;
+      }
+    } catch (err: any) {
+      lastErr = err?.message || 'Network error';
+    }
   }
 
-  const geminiData: any = await geminiRes.json();
+  if (!geminiData) {
+    throw new Error(`Gemini API javob berishda xatolik: ${lastErr.slice(0, 150)}`);
+  }
+
   const text = geminiData.candidates?.[0]?.content?.parts?.[0]?.text || '';
 
   const jsonMatch = text.match(/\{[\s\S]*\}/);
@@ -233,7 +267,7 @@ async function processWithGemini(options: {
     aiResponse: parsed.aiResponse || text,
     corrections: Array.isArray(parsed.corrections) ? parsed.corrections : [],
     vocabularyTips: Array.isArray(parsed.vocabularyTips) ? parsed.vocabularyTips : [],
-    providerUsed: 'gemini',
+    providerUsed: `gemini (${successfulModel})`,
   };
 }
 
@@ -241,11 +275,12 @@ export async function testAiConnection(): Promise<{ ok: boolean; provider?: stri
   const provider = (await getSetting('ai_provider')) || 'openai';
 
   if (provider === 'gemini') {
-    const apiKey = await getSetting('gemini_api_key');
+    const rawKey = await getSetting('gemini_api_key');
+    const apiKey = String(rawKey || '').trim();
     if (!apiKey) return { ok: false, error: 'Gemini API Key kiritilmagan' };
-    const rawModel = (await getSetting('gemini_model')) || 'gemini-1.5-flash';
-    const primaryModel = rawModel.replace(/^models\//, '');
-    const candidateModels = Array.from(new Set([primaryModel, 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-pro']));
+    const rawModel = (await getSetting('gemini_model')) || 'gemini-2.0-flash';
+    const primaryModel = String(rawModel).trim().replace(/^models\//, '') || 'gemini-2.0-flash';
+    const candidateModels = Array.from(new Set([primaryModel, 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-2.0-flash-lite']));
 
     let lastError = '';
     for (const modelCandidate of candidateModels) {
@@ -274,9 +309,11 @@ export async function testAiConnection(): Promise<{ ok: boolean; provider?: stri
     }
     return { ok: false, error: `Gemini xatosi: ${lastError}` };
   } else {
-    const apiKey = await getSetting('openai_api_key');
+    const rawKey = await getSetting('openai_api_key');
+    const apiKey = String(rawKey || '').trim();
     if (!apiKey) return { ok: false, error: 'OpenAI API Key kiritilmagan' };
-    const model = (await getSetting('openai_model')) || 'gpt-4o-mini';
+    const rawModel = (await getSetting('openai_model')) || 'gpt-4o-mini';
+    const model = String(rawModel).trim() || 'gpt-4o-mini';
 
     try {
       const res = await fetch('https://api.openai.com/v1/chat/completions', {
