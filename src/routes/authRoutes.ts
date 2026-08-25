@@ -74,7 +74,7 @@ const router = Router();
 
 const telegramAuthSchema = z.object({
   initData: z.string().min(1, 'initData is required'),
-  startParam: z.string().optional(),
+  startParam: z.string().nullable().optional(),
 });
 
 router.post('/telegram', validateBody(telegramAuthSchema), async (req: Request, res: Response) => {
