@@ -92,9 +92,9 @@ app.get('/api-docs', (_req: Request, res: Response) => {
 });
 
 app.use('/auth', authRoutes);
+app.use('/admin', adminRoutes);
 app.use(userRoutes);
 app.use(sessionRoutes);
-app.use('/admin', adminRoutes);
 app.use(reviewRoutes);
 app.use(leaderboardRoutes);
 app.use('/payments', paymentsRoutes);
