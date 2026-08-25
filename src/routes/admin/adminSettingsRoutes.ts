@@ -85,7 +85,7 @@ router.put('/settings', async (req: Request, res: Response) => {
     }
     if (value === null) {
       return res.status(400).json({
-        error: SECRET_KEYS.has(key) ? 'Kalit qabul qilinmadi' : `${key} is invalid`,
+        error: SECRET_KEYS.has(key) ? 'Key was rejected' : `${key} is invalid`,
       });
     }
     updates.push([key, value]);
