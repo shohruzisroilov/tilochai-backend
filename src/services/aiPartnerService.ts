@@ -244,27 +244,33 @@ export async function testAiConnection(): Promise<{ ok: boolean; provider?: stri
     const apiKey = await getSetting('gemini_api_key');
     if (!apiKey) return { ok: false, error: 'Gemini API Key kiritilmagan' };
     const rawModel = (await getSetting('gemini_model')) || 'gemini-1.5-flash';
-    const model = rawModel.replace(/^models\//, '');
+    const primaryModel = rawModel.replace(/^models\//, '');
+    const candidateModels = Array.from(new Set([primaryModel, 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-pro']));
 
-    try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Hello' }] }] }),
+    let lastError = '';
+    for (const modelCandidate of candidateModels) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${modelCandidate}:generateContent?key=${apiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Hello' }] }] }),
+          }
+        );
+        if (res.ok) {
+          return { ok: true, provider: 'gemini', model: modelCandidate };
         }
-      );
-      if (!res.ok) {
         const errText = await res.text();
-        if (res.status === 404) return { ok: false, error: `Gemini API ushbu modelni topmadi (${model}). Google AI Studio API kalit faol ekanligini yoki model nomiga "gemini-1.5-flash" yozilganini tekshiring.` };
-        if (res.status === 400 || res.status === 403) return { ok: false, error: 'Gemini API Key xato yoki Google Cloud konsolda ruxsat berilmagan.' };
-        return { ok: false, error: `Gemini xatosi (${res.status}): ${errText.slice(0, 100)}` };
+        if (res.status === 400 || res.status === 403) {
+          return { ok: false, error: 'Gemini API Key xato yoki Google Cloud konsolda yaroqsiz.' };
+        }
+        lastError = `Gemini xatosi (${res.status}): ${errText.slice(0, 100)}`;
+      } catch (err: any) {
+        lastError = err?.message || 'Gemini serveriga bog‘lanib bo‘lmadi';
       }
-      return { ok: true, provider: 'gemini', model };
-    } catch (err: any) {
-      return { ok: false, error: err?.message || 'Gemini serveriga bog‘lanib bo‘lmadi' };
     }
+    return { ok: false, error: `Gemini modellari topilmadi. (${lastError})` };
   } else {
     const apiKey = await getSetting('openai_api_key');
     if (!apiKey) return { ok: false, error: 'OpenAI API Key kiritilmagan' };
