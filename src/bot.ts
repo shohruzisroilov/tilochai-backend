@@ -164,23 +164,23 @@ export function createBot(): Telegraf | null {
 
   const bot = new Telegraf(token);
 
-  bot.telegram.setMyCommands([
-    { command: 'start', description: 'Open the app and start speaking' },
-    { command: 'top', description: 'Who practised the most' },
-    { command: 'invite', description: 'Invite a friend, get free days' },
-    { command: 'help', description: 'What this bot does' },
-  ]).catch(console.warn);
+  // bot.telegram.setMyCommands([
+  //   { command: 'start', description: 'Open the app and start speaking' },
+  //   { command: 'top', description: 'Who practised the most' },
+  //   { command: 'invite', description: 'Invite a friend, get free days' },
+  //   { command: 'help', description: 'What this bot does' },
+  // ]).catch(console.warn);
 
-  bot.telegram.setMyName('Suhbatdosh - Speaking Practice').catch(console.warn);
+  // bot.telegram.setMyName('Suhbatdosh - Speaking Practice').catch(console.warn);
 
-  bot.telegram.setMyDescription(
-    'Speak English with real people.\n' +
-    'Find a speaking partner and practice together.'
-  ).catch(console.warn);
+  // bot.telegram.setMyDescription(
+  //   'Speak English with real people.\n' +
+  //   'Find a speaking partner and practice together.'
+  // ).catch(console.warn);
 
-  bot.telegram.setMyShortDescription(
-    'Speak English with real people. Find a speaking partner and practice together.'
-  ).catch(console.warn);
+  // bot.telegram.setMyShortDescription(
+  //   'Speak English with real people. Find a speaking partner and practice together.'
+  // ).catch(console.warn);
 
   bot.start(async (ctx) => {
     const telegramId = ctx.from?.id;
