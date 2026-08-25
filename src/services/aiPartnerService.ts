@@ -1,0 +1,238 @@
+import { getSetting } from './settingsService.js';
+
+export interface AIPartnerFeedback {
+  original: string;
+  corrected: string;
+  explanation: string;
+}
+
+export interface AIPartnerVocab {
+  word: string;
+  meaning: string;
+  example: string;
+}
+
+export interface AIPartnerTurnResult {
+  transcription: string;
+  aiResponse: string;
+  corrections: AIPartnerFeedback[];
+  vocabularyTips: AIPartnerVocab[];
+  providerUsed: string;
+}
+
+const SYSTEM_PROMPT = `
+You are an encouraging, expert IELTS Speaking Partner and English Coach.
+Your objective is to have a dynamic, natural speaking practice conversation with the user to help them improve their English fluency, vocabulary, and grammar.
+
+Rules:
+1. Respond to what the user said in a natural, friendly manner (2-4 sentences).
+2. Analyze the user's input for any grammar, preposition, tense, or expression errors. Provide clear, helpful corrections if any exist.
+3. Suggest 1-2 Band 7.5+ advanced vocabulary words relevant to the topic.
+4. Always ask a natural, engaging follow-up question to keep the IELTS Speaking practice going!
+
+Return strictly valid JSON format with this exact structure:
+{
+  "transcription": "transcription of user speech if audio was provided, or original text",
+  "aiResponse": "Your encouraging response + follow-up question",
+  "corrections": [
+    { "original": "what user said wrong", "corrected": "better natural phrasing", "explanation": "short grammatical reason" }
+  ],
+  "vocabularyTips": [
+    { "word": "advanced word", "meaning": "short definition", "example": "example sentence" }
+  ]
+}
+Do NOT include markdown formatting outside the JSON block. Return ONLY the raw JSON object.
+`;
+
+export async function processAIPartnerTurn(options: {
+  userInputText?: string;
+  audioBase64?: string;
+  audioMimeType?: string;
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+}): Promise<AIPartnerTurnResult> {
+  const provider = (await getSetting('ai_provider')) || 'openai';
+
+  if (provider === 'gemini') {
+    return processWithGemini(options);
+  } else {
+    return processWithOpenAI(options);
+  }
+}
+
+async function processWithOpenAI(options: {
+  userInputText?: string;
+  audioBase64?: string;
+  audioMimeType?: string;
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+}): Promise<AIPartnerTurnResult> {
+  const apiKey = await getSetting('openai_api_key');
+  if (!apiKey) {
+    throw new Error('OpenAI API Key belgilanmagan. Admin paneldan API kalitni kiriting.');
+  }
+  const model = (await getSetting('openai_model')) || 'gpt-4o-mini';
+
+  let userText = options.userInputText || '';
+
+  // 1. Transcribe audio using Whisper API if audioBase64 provided
+  if (options.audioBase64 && options.audioBase64.length > 0) {
+    const audioBuffer = Buffer.from(options.audioBase64, 'base64');
+    const formData = new FormData();
+    const blob = new Blob([audioBuffer], { type: options.audioMimeType || 'audio/webm' });
+    formData.append('file', blob, 'speech.webm');
+    formData.append('model', 'whisper-1');
+    formData.append('language', 'en');
+
+    const whisperRes = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${apiKey}`,
+      },
+      body: formData,
+    });
+
+    if (!whisperRes.ok) {
+      const errText = await whisperRes.text();
+      console.error('[OpenAI Whisper Error]:', errText);
+      throw new Error('Ovozni eshitishda xatolik yuz berdi (Whisper API).');
+    }
+
+    const whisperData: any = await whisperRes.json();
+    userText = whisperData.text || '';
+  }
+
+  if (!userText.trim()) {
+    throw new Error('Ovozli xabar eshitilmadi yoki matn kiritilmadi.');
+  }
+
+  // 2. Chat completion for partner dialogue + corrections
+  const messages: any[] = [
+    { role: 'system', content: SYSTEM_PROMPT },
+  ];
+
+  if (options.history && options.history.length > 0) {
+    for (const item of options.history.slice(-6)) {
+      messages.push({ role: item.role, content: item.content });
+    }
+  }
+
+  messages.push({ role: 'user', content: userText });
+
+  const chatRes = await fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      messages,
+      temperature: 0.7,
+      response_format: { type: 'json_object' },
+    }),
+  });
+
+  if (!chatRes.ok) {
+    const errText = await chatRes.text();
+    console.error('[OpenAI Chat Error]:', errText);
+    throw new Error('AI Partner javob berishda xatolik yuz berdi.');
+  }
+
+  const chatData: any = await chatRes.json();
+  const rawContent = chatData.choices?.[0]?.message?.content || '{}';
+
+  let parsed: any = {};
+  try {
+    parsed = JSON.parse(rawContent);
+  } catch {
+    parsed = { aiResponse: rawContent, corrections: [], vocabularyTips: [] };
+  }
+
+  return {
+    transcription: userText,
+    aiResponse: parsed.aiResponse || "That's very interesting! Can you tell me more about your thoughts on this?",
+    corrections: Array.isArray(parsed.corrections) ? parsed.corrections : [],
+    vocabularyTips: Array.isArray(parsed.vocabularyTips) ? parsed.vocabularyTips : [],
+    providerUsed: 'openai',
+  };
+}
+
+async function processWithGemini(options: {
+  userInputText?: string;
+  audioBase64?: string;
+  audioMimeType?: string;
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+}): Promise<AIPartnerTurnResult> {
+  const apiKey = await getSetting('gemini_api_key');
+  if (!apiKey) {
+    throw new Error('Gemini API Key belgilanmagan. Admin paneldan API kalitni kiriting.');
+  }
+  const modelName = (await getSetting('gemini_model')) || 'gemini-1.5-flash';
+
+  let userText = options.userInputText || '';
+
+  const contents: any[] = [];
+  if (options.history && options.history.length > 0) {
+    for (const h of options.history.slice(-6)) {
+      contents.push({
+        role: h.role === 'user' ? 'user' : 'model',
+        parts: [{ text: h.content }],
+      });
+    }
+  }
+
+  if (options.audioBase64 && options.audioBase64.length > 0) {
+    contents.push({
+      role: 'user',
+      parts: [
+        {
+          inlineData: {
+            mimeType: options.audioMimeType || 'audio/webm',
+            data: options.audioBase64,
+          },
+        },
+        { text: `${SYSTEM_PROMPT}\n\nPlease listen to the audio speech above, transcribe it into the JSON field "transcription", analyze grammar/vocab mistakes, provide feedback, and ask a follow-up question.` },
+      ],
+    });
+  } else {
+    contents.push({
+      role: 'user',
+      parts: [{ text: `${SYSTEM_PROMPT}\n\nUser speech text: "${userText}"` }],
+    });
+  }
+
+  const geminiRes = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents }),
+    }
+  );
+
+  if (!geminiRes.ok) {
+    const errText = await geminiRes.text();
+    console.error('[Gemini API Error]:', errText);
+    throw new Error('Gemini API javob berishda xatolik yuz berdi.');
+  }
+
+  const geminiData: any = await geminiRes.json();
+  const text = geminiData.candidates?.[0]?.content?.parts?.[0]?.text || '';
+
+  const jsonMatch = text.match(/\{[\s\S]*\}/);
+  const cleanJson = jsonMatch ? jsonMatch[0] : text;
+
+  let parsed: any = {};
+  try {
+    parsed = JSON.parse(cleanJson);
+  } catch {
+    parsed = { aiResponse: text, corrections: [], vocabularyTips: [] };
+  }
+
+  return {
+    transcription: userText || parsed.transcription || 'Audio message',
+    aiResponse: parsed.aiResponse || text,
+    corrections: Array.isArray(parsed.corrections) ? parsed.corrections : [],
+    vocabularyTips: Array.isArray(parsed.vocabularyTips) ? parsed.vocabularyTips : [],
+    providerUsed: 'gemini',
+  };
+}

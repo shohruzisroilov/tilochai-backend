@@ -6,13 +6,16 @@ const cache = new Map<string, { value: string; at: number }>();
 export const SETTING_DEFAULTS: Record<string, string> = {
   prime_time_hour: '20',
   daily_free_minutes: '10',
+  ai_provider: 'openai',
+  openai_api_key: '',
+  openai_model: 'gpt-4o-mini',
   gemini_api_key: '',
-  gemini_model: '',
+  gemini_model: 'gemini-1.5-flash',
   ielts_free_trial: '3',
   ielts_premium_daily_limit: '5',
 };
 
-export const SECRET_SETTINGS = new Set(['gemini_api_key']);
+export const SECRET_SETTINGS = new Set(['gemini_api_key', 'openai_api_key']);
 
 export function maskSecret(value: string | null | undefined): string {
   const v = String(value || '');

@@ -11,6 +11,29 @@ const INT_SETTINGS = {
 };
 
 const TEXT_SETTINGS: Record<string, (raw: any) => string | { error: string }> = {
+  ai_provider: (raw) => {
+    const v = String(raw).trim().toLowerCase();
+    if (v !== 'openai' && v !== 'gemini') return { error: "AI Provider faqat 'openai' yoki 'gemini' bo'lishi kerak" };
+    return v;
+  },
+
+  openai_api_key: (raw) => {
+    const v = cleanPastedSecret(raw);
+    if (!v) return '';
+    if (/\s/.test(v)) return { error: "OpenAI kaliti ichida bo'sh joy bor — faqat kalitning o'zini nusxalang" };
+    if (v.length < 15) return { error: `OpenAI kaliti juda qisqa (${v.length} belgi, kamida 15 kerak)` };
+    return v;
+  },
+
+  openai_model: (raw) => {
+    const v = String(raw).trim();
+    if (!v) return 'gpt-4o-mini';
+    if (!/^[a-z0-9.-]{3,80}$/i.test(v)) {
+      return { error: `Model nomi noto'g'ri: "${v.slice(0, 40)}"` };
+    }
+    return v;
+  },
+
   gemini_api_key: (raw) => {
     const v = cleanPastedSecret(raw);
     if (!v) return '';
@@ -30,7 +53,7 @@ const TEXT_SETTINGS: Record<string, (raw: any) => string | { error: string }> = 
   },
 };
 
-const SECRET_KEYS = new Set(['gemini_api_key']);
+const SECRET_KEYS = new Set(['gemini_api_key', 'openai_api_key']);
 
 const router = Router();
 
