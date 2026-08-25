@@ -12,23 +12,52 @@ export interface AIPartnerVocab {
   example: string;
 }
 
+export interface AIPartnerRephrase {
+  simpleCorrect: string;
+  band75Style: string;
+  nativeStyle: string;
+}
+
 export interface AIPartnerTurnResult {
   transcription: string;
   aiResponse: string;
   corrections: AIPartnerFeedback[];
   vocabularyTips: AIPartnerVocab[];
+  rephraseVariations?: AIPartnerRephrase;
   providerUsed: string;
 }
 
-const SYSTEM_PROMPT = `
+function buildSystemPrompt(topic?: string, speakingMode?: string): string {
+  const modeInstruction =
+    speakingMode === 'ielts_part1'
+      ? 'Mode: IELTS Speaking Part 1 (Short personal questions about daily life).'
+      : speakingMode === 'ielts_part2'
+      ? 'Mode: IELTS Speaking Part 2 (Cue Card topic. Ask user to speak continuously and provide guidance).'
+      : speakingMode === 'ielts_part3'
+      ? 'Mode: IELTS Speaking Part 3 (In-depth analytical and abstract discussion questions).'
+      : speakingMode === 'job_interview'
+      ? 'Mode: Professional Job Interview Practice (Behavioral and situational questions).'
+      : 'Mode: General Fluent English Speaking Practice.';
+
+  const topicInstruction = topic ? `Selected Topic: "${topic}". Focus your follow-up question and vocabulary around this topic.` : '';
+
+  return `
 You are an encouraging, expert IELTS Speaking Partner and English Coach.
 Your objective is to have a dynamic, natural speaking practice conversation with the user to help them improve their English fluency, vocabulary, and grammar.
+
+Context:
+${modeInstruction}
+${topicInstruction}
 
 Rules:
 1. Respond to what the user said in a natural, friendly manner (2-4 sentences).
 2. Analyze the user's input for any grammar, preposition, tense, or expression errors. Provide clear, helpful corrections if any exist.
 3. Suggest 1-2 Band 7.5+ advanced vocabulary words relevant to the topic.
-4. Always ask a natural, engaging follow-up question to keep the IELTS Speaking practice going!
+4. Provide 3 distinct rephrasings of the user's input:
+   - "simpleCorrect": Simple, grammatically flawless version.
+   - "band75Style": IELTS Band 7.5+ academic version with rich vocabulary.
+   - "nativeStyle": Natural native speaker idiomatic phrasing.
+5. Always ask a natural, engaging follow-up question to keep the Speaking practice going!
 
 Return strictly valid JSON format with this exact structure:
 {
@@ -39,16 +68,24 @@ Return strictly valid JSON format with this exact structure:
   ],
   "vocabularyTips": [
     { "word": "advanced word", "meaning": "short definition", "example": "example sentence" }
-  ]
+  ],
+  "rephraseVariations": {
+    "simpleCorrect": "Grammatically correct version",
+    "band75Style": "IELTS Band 7.5+ academic version",
+    "nativeStyle": "Native speaker idiomatic phrasing"
+  }
 }
 Do NOT include markdown formatting outside the JSON block. Return ONLY the raw JSON object.
 `;
+}
 
 export async function processAIPartnerTurn(options: {
   userInputText?: string;
   audioBase64?: string;
   audioMimeType?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  topic?: string;
+  speakingMode?: 'general' | 'ielts_part1' | 'ielts_part2' | 'ielts_part3' | 'job_interview';
 }): Promise<AIPartnerTurnResult> {
   const provider = (await getSetting('ai_provider')) || 'openai';
 
@@ -64,6 +101,8 @@ async function processWithOpenAI(options: {
   audioBase64?: string;
   audioMimeType?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  topic?: string;
+  speakingMode?: 'general' | 'ielts_part1' | 'ielts_part2' | 'ielts_part3' | 'job_interview';
 }): Promise<AIPartnerTurnResult> {
   const rawKey = await getSetting('openai_api_key');
   const apiKey = String(rawKey || '').trim();
@@ -107,9 +146,11 @@ async function processWithOpenAI(options: {
     throw new Error('No audio speech or text input was provided.');
   }
 
+  const systemPrompt = buildSystemPrompt(options.topic, options.speakingMode);
+
   // 2. Chat completion for partner dialogue + corrections
   const messages: any[] = [
-    { role: 'system', content: SYSTEM_PROMPT },
+    { role: 'system', content: systemPrompt },
   ];
 
   if (options.history && options.history.length > 0) {
@@ -166,6 +207,7 @@ async function processWithOpenAI(options: {
     aiResponse: parsed.aiResponse || "That's very interesting! Can you tell me more about your thoughts on this?",
     corrections: Array.isArray(parsed.corrections) ? parsed.corrections : [],
     vocabularyTips: Array.isArray(parsed.vocabularyTips) ? parsed.vocabularyTips : [],
+    rephraseVariations: parsed.rephraseVariations || undefined,
     providerUsed: 'openai',
   };
 }
@@ -175,6 +217,8 @@ async function processWithGemini(options: {
   audioBase64?: string;
   audioMimeType?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  topic?: string;
+  speakingMode?: 'general' | 'ielts_part1' | 'ielts_part2' | 'ielts_part3' | 'job_interview';
 }): Promise<AIPartnerTurnResult> {
   const rawKey = await getSetting('gemini_api_key');
   const apiKey = String(rawKey || '').trim();
@@ -186,6 +230,8 @@ async function processWithGemini(options: {
   const candidateModels = Array.from(new Set([primaryModel, 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-2.5-flash']));
 
   let userText = options.userInputText || '';
+
+  const systemPrompt = buildSystemPrompt(options.topic, options.speakingMode);
 
   const contents: any[] = [];
   if (options.history && options.history.length > 0) {
@@ -207,13 +253,13 @@ async function processWithGemini(options: {
             data: options.audioBase64,
           },
         },
-        { text: `${SYSTEM_PROMPT}\n\nPlease listen to the audio speech above, transcribe it into the JSON field "transcription", analyze grammar/vocab mistakes, provide feedback, and ask a follow-up question.` },
+        { text: `${systemPrompt}\n\nPlease listen to the audio speech above, transcribe it into the JSON field "transcription", analyze grammar/vocab mistakes, provide 3 rephrase variations, feedback, and ask a follow-up question.` },
       ],
     });
   } else {
     contents.push({
       role: 'user',
-      parts: [{ text: `${SYSTEM_PROMPT}\n\nUser speech text: "${userText}"` }],
+      parts: [{ text: `${systemPrompt}\n\nUser speech text: "${userText}"` }],
     });
   }
 
@@ -267,6 +313,7 @@ async function processWithGemini(options: {
     aiResponse: parsed.aiResponse || text,
     corrections: Array.isArray(parsed.corrections) ? parsed.corrections : [],
     vocabularyTips: Array.isArray(parsed.vocabularyTips) ? parsed.vocabularyTips : [],
+    rephraseVariations: parsed.rephraseVariations || undefined,
     providerUsed: `gemini (${successfulModel})`,
   };
 }
@@ -339,5 +386,35 @@ export async function testAiConnection(): Promise<{ ok: boolean; provider?: stri
     } catch (err: any) {
       return { ok: false, error: err?.message || 'Could not connect to OpenAI API' };
     }
+  }
+}
+
+export async function generateTTSAudio(text: string): Promise<string | null> {
+  const rawKey = await getSetting('openai_api_key');
+  const apiKey = String(rawKey || '').trim();
+  if (!apiKey) return null;
+
+  try {
+    const res = await fetch('https://api.openai.com/v1/audio/speech', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'tts-1',
+        input: text.slice(0, 500),
+        voice: 'alloy',
+        response_format: 'mp3',
+      }),
+    });
+
+    if (!res.ok) return null;
+    const arrayBuffer = await res.arrayBuffer();
+    const base64 = Buffer.from(arrayBuffer).toString('base64');
+    return `data:audio/mp3;base64,${base64}`;
+  } catch (err) {
+    console.error('[TTS Error]:', err);
+    return null;
   }
 }
