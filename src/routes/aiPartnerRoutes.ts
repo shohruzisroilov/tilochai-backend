@@ -1,9 +1,21 @@
 import { Router, Response, Request } from 'express';
 import { authMiddleware } from '../middleware/auth.js';
-import { processAIPartnerTurn, generateTTSAudio } from '../services/aiPartnerService.js';
+import { processAIPartnerTurn, generateTTSAudio, isAIEnabled } from '../services/aiPartnerService.js';
 import { prisma } from '../db/prisma.js';
 
 const router = Router();
+
+router.get(
+  ['/status', '/ai-partner/status'],
+  async (_req: Request, res: Response) => {
+    try {
+      const enabled = await isAIEnabled();
+      return res.json({ ok: true, enabled });
+    } catch {
+      return res.json({ ok: true, enabled: false });
+    }
+  }
+);
 
 router.post(
   ['/chat', '/ai-partner/chat'],

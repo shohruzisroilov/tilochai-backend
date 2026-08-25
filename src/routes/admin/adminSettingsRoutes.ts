@@ -12,6 +12,11 @@ const INT_SETTINGS = {
 };
 
 const TEXT_SETTINGS: Record<string, (raw: any) => string | { error: string }> = {
+  ai_enabled: (raw) => {
+    const v = String(raw).trim().toLowerCase();
+    return v === 'false' || v === '0' || v === 'off' ? 'false' : 'true';
+  },
+
   ai_provider: (raw) => {
     const v = String(raw).trim().toLowerCase();
     if (v !== 'openai' && v !== 'gemini') return { error: "AI Provider must be 'openai' or 'gemini'" };

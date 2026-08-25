@@ -86,6 +86,8 @@ export async function getModel(): Promise<string> {
 }
 
 export async function isAiEnabled(): Promise<boolean> {
+  const enabledSetting = await getSetting('ai_enabled');
+  if (enabledSetting === 'false') return false;
   const { key } = await resolveKey();
   return Boolean(key);
 }

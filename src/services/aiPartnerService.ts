@@ -79,6 +79,20 @@ Do NOT include markdown formatting outside the JSON block. Return ONLY the raw J
 `;
 }
 
+export async function isAIEnabled(): Promise<boolean> {
+  const enabledSetting = await getSetting('ai_enabled');
+  if (enabledSetting === 'false') return false;
+
+  const provider = (await getSetting('ai_provider')) || 'openai';
+  if (provider === 'gemini') {
+    const key = await getSetting('gemini_api_key');
+    return !!key && key.trim().length > 0;
+  } else {
+    const key = await getSetting('openai_api_key');
+    return !!key && key.trim().length > 0;
+  }
+}
+
 export async function processAIPartnerTurn(options: {
   userInputText?: string;
   audioBase64?: string;
@@ -86,6 +100,11 @@ export async function processAIPartnerTurn(options: {
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   userLevel?: string;
 }): Promise<AIPartnerTurnResult> {
+  const enabled = await isAIEnabled();
+  if (!enabled) {
+    throw new Error('AI Partner is currently disabled by Admin.');
+  }
+
   const provider = (await getSetting('ai_provider')) || 'openai';
 
   if (provider === 'gemini') {
