@@ -5,7 +5,7 @@ import { processAIPartnerTurn } from '../services/aiPartnerService.js';
 const router = Router();
 
 router.post(
-  '/chat',
+  ['/chat', '/ai-partner/chat'],
   authMiddleware,
   async (req: Request, res: Response) => {
     try {

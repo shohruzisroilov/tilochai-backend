@@ -100,6 +100,7 @@ app.use(leaderboardRoutes);
 app.use('/payments', paymentsRoutes);
 app.use('/ielts', ieltsRoutes);
 app.use('/ai-partner', aiPartnerRoutes);
+app.use(aiPartnerRoutes);
 
 app.use((req: Request, res: Response) => {
   return res.status(404).json({
