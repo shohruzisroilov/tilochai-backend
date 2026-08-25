@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../db/prisma.js';
 import { createLiveKitTokens, deleteRoom } from './livekitService.js';
-import { resetPingFatigue } from './notificationService.js';
+import { resetPingFatigue, triggerMatchPingNotification } from './notificationService.js';
 import { getSettingInt } from './settingsService.js';
 import appConfig from '../config/env.js';
 import { Server as HttpServer } from 'http';
@@ -254,6 +254,9 @@ export function initSocketIO(httpServer: HttpServer): Server {
       socket.fallbackTimer = setTimeout(() => {
         if (socket.isWaiting) {
           socket.emit('match_no_partner_yet', {});
+          if (socket.userId && socket.matchingUser) {
+            triggerMatchPingNotification(socket.userId, socket.matchingUser).catch(console.error);
+          }
         }
       }, 10000);
 

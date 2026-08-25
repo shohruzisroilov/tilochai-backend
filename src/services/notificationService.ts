@@ -80,7 +80,7 @@ export function resetPingFatigue(userIds: string | string[]): Promise<any> {
 export async function deliver(
   user: { id?: string; telegramId?: number | bigint; telegram_id?: number | bigint },
   text: string,
-  options?: { url?: string; counts?: boolean }
+  options?: { url?: string; counts?: boolean; buttonText?: string }
 ): Promise<boolean> {
   if (!_bot) return false;
 
@@ -89,11 +89,12 @@ export async function deliver(
 
   const url = options?.url ?? appConfig.miniAppUrl;
   const counts = options?.counts ?? true;
+  const buttonText = options?.buttonText ?? 'Open App';
 
   const telegramOpts: any = { parse_mode: 'HTML' };
   if (url) {
     telegramOpts.reply_markup = {
-      inline_keyboard: [[{ text: '▶️ Open', web_app: { url } }]],
+      inline_keyboard: [[{ text: buttonText, web_app: { url } }]],
     };
   }
 
@@ -125,6 +126,115 @@ export async function deliver(
   }
 }
 
+let lastGlobalPingTime = 0;
+const GLOBAL_PING_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes
+
+const MATCH_PING_TEMPLATES = [
+  ({ recipientName, seekerName, seekerLevel }: { recipientName: string; seekerName: string; seekerLevel: string }) =>
+    `<b>${recipientName}</b>, up for a chat?\n\n` +
+    `<b>${seekerName}</b> is online and looking for a partner.\n\n` +
+    `<b>Level:</b> ${seekerLevel}\n\n` +
+    `Ready to join?`,
+
+  ({ recipientName, seekerName, seekerLevel }: { recipientName: string; seekerName: string; seekerLevel: string }) =>
+    `<b>${seekerName}</b> noticed you're practicing English too.\n\n` +
+    `<b>${recipientName}</b>, they are hoping you'll join.\n\n` +
+    `<b>Level:</b> ${seekerLevel}\n\n` +
+    `Ready to chat?`,
+
+  ({ recipientName, seekerName, seekerLevel }: { recipientName: string; seekerName: string; seekerLevel: string }) =>
+    `<b>${recipientName}</b> — you've got a match waiting!\n\n` +
+    `<b>${seekerName}</b> is hoping you'll join.\n\n` +
+    `<b>Level:</b> ${seekerLevel}\n\n` +
+    `Wanna practice?`,
+
+  ({ recipientName, seekerName, seekerLevel }: { recipientName: string; seekerName: string; seekerLevel: string }) =>
+    `Practice makes perfect, <b>${recipientName}</b>.\n\n` +
+    `<b>${seekerName}</b> is ready when you are.\n\n` +
+    `<b>Level:</b> ${seekerLevel}\n\n` +
+    `You in?`,
+
+  ({ recipientName, seekerName, seekerLevel }: { recipientName: string; seekerName: string; seekerLevel: string }) =>
+    `Got 5 minutes?\n\n` +
+    `<b>${seekerName}</b> wants to practice with you, <b>${recipientName}</b>.\n\n` +
+    `<b>Level:</b> ${seekerLevel}\n\n` +
+    `Join now?`,
+
+  ({ recipientName, seekerName, seekerLevel }: { recipientName: string; seekerName: string; seekerLevel: string }) =>
+    `Hey <b>${recipientName}</b>!\n\n` +
+    `<b>${seekerName}</b> is looking for a partner just like you.\n\n` +
+    `<b>Level:</b> ${seekerLevel}\n\n` +
+    `Ready to join?`,
+
+  ({ recipientName, seekerName, seekerLevel }: { recipientName: string; seekerName: string; seekerLevel: string }) =>
+    `Yo <b>${recipientName}</b>!\n\n` +
+    `<b>${seekerName}</b> just started looking for a partner.\n\n` +
+    `<b>Level:</b> ${seekerLevel}\n\n` +
+    `Don't leave them hanging`,
+];
+
+export function getLevelLabel(level?: number): string {
+  switch (level) {
+    case 1: return 'Beginner';
+    case 2: return 'Elementary';
+    case 3: return 'Intermediate';
+    case 4: return 'Upper-Intermediate';
+    case 5: return 'Advanced';
+    default: return 'Intermediate';
+  }
+}
+
+export async function triggerMatchPingNotification(seekerUserId: string, seekerUser: any) {
+  const now = Date.now();
+  if (now - lastGlobalPingTime < GLOBAL_PING_COOLDOWN_MS) {
+    console.log('[matchPing] Skipped due to global 10-minute cooldown');
+    return;
+  }
+
+  const seekerName = escapeHtml(seekerUser.displayName || seekerUser.username || 'A user');
+  const seekerLevel = getLevelLabel(seekerUser.level);
+
+  try {
+    const candidates = await prisma.user.findMany({
+      where: {
+        id: { not: seekerUserId },
+        botBlocked: false,
+        matchPingsEnabled: true,
+        unansweredPings: { lt: MAX_UNANSWERED_PINGS },
+        isOnline: false,
+      },
+      take: 20,
+      orderBy: { lastSeen: 'desc' },
+      select: { id: true, telegramId: true, displayName: true, username: true },
+    });
+
+    if (candidates.length === 0) return;
+
+    lastGlobalPingTime = now;
+    let sentCount = 0;
+
+    for (const candidate of candidates) {
+      const recipientName = escapeHtml(candidate.displayName || candidate.username || 'there');
+      const template = pick(MATCH_PING_TEMPLATES);
+      const text = template({ recipientName, seekerName, seekerLevel });
+
+      const success = await deliver(
+        { id: candidate.id, telegramId: candidate.telegramId },
+        text,
+        { buttonText: 'Practice Now' }
+      );
+
+      if (success) {
+        sentCount++;
+      }
+    }
+
+    console.log(`[matchPing] Sent notifications to ${sentCount}/${candidates.length} users for seeker ${seekerName}`);
+  } catch (err: any) {
+    console.error('[matchPing] Error triggering notifications:', err?.message);
+  }
+}
+
 export async function sendGlobalBroadcast(text: string, parseMode: 'HTML' | 'Markdown' = 'HTML') {
   if (!_bot) {
     throw new Error('Bot instance is not initialized yet');
@@ -144,7 +254,7 @@ export async function sendGlobalBroadcast(text: string, parseMode: 'HTML' | 'Mar
       const opts: any = { parse_mode: parseMode };
       if (miniAppUrl) {
         opts.reply_markup = {
-          inline_keyboard: [[{ text: 'Open', web_app: { url: miniAppUrl } }]],
+          inline_keyboard: [[{ text: 'Open App', web_app: { url: miniAppUrl } }]],
         };
       }
       return _bot!.telegram.sendMessage(Number(u.telegramId), text, opts).catch(async (err: any) => {
