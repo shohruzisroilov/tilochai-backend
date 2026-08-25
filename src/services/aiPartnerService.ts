@@ -18,29 +18,73 @@ export interface AIPartnerTurnResult {
   providerUsed: string;
 }
 
-const SYSTEM_PROMPT = `
-You are a warm, friendly, and encouraging English Speaking Partner.
+function buildLevelSystemPrompt(userLevel?: string): string {
+  const lvl = String(userLevel || 'b1').toLowerCase();
+
+  let levelInstruction = '';
+  if (lvl.includes('a1') || lvl.includes('beginner')) {
+    levelInstruction = `
+Target User Level: A1 (Elementary / Beginner).
+- Speak slowly and use VERY simple, clear English vocabulary and short sentences (1-2 basic sentences).
+- Avoid complex tenses or idioms. Use simple present and simple past only.
+- Be extremely encouraging and supportive!`;
+  } else if (lvl.includes('a2')) {
+    levelInstruction = `
+Target User Level: A2 (Pre-Intermediate).
+- Use simple, everyday conversational vocabulary and clear 2-3 sentence responses.
+- Keep grammar straightforward and easy to understand.
+- Ask simple, direct follow-up questions.`;
+  } else if (lvl.includes('b1') || lvl.includes('intermediate')) {
+    levelInstruction = `
+Target User Level: B1 (Intermediate).
+- Use natural, friendly conversational English with moderate vocabulary and standard sentence structures.
+- Introduce occasional useful idioms or collocations.
+- Keep the discussion engaging and interactive.`;
+  } else if (lvl.includes('b2')) {
+    levelInstruction = `
+Target User Level: B2 (Upper-Intermediate).
+- Use rich, fluent, and expressive vocabulary with varied sentence structures.
+- Include natural native expressions, phrasal verbs, and IELTS Band 7.0 style phrasing.
+- Encourage deeper explanations in follow-up questions.`;
+  } else if (lvl.includes('c1') || lvl.includes('c2') || lvl.includes('advanced')) {
+    levelInstruction = `
+Target User Level: C1/C2 (Advanced / Proficient).
+- Use sophisticated, academic, and highly idiomatic English (IELTS Band 8.0-9.0 level).
+- Use complex sentence structures, precise vocabulary, and nuanced arguments.
+- Ask thought-provoking, analytical follow-up questions.`;
+  } else {
+    levelInstruction = `
+Target User Level: Intermediate (B1).
+- Use natural, friendly conversational English with clear vocabulary and standard grammar.`;
+  }
+
+  return `
+You are a warm, friendly, and encouraging English Speaking Partner named "Suhbatdosh AI".
 Your goal is to have a natural, casual, and enjoyable conversation with the user to help them practice speaking English fluently.
 
-Guidelines:
-1. Respond naturally and conversationally to what the user said (2-4 sentences).
+Level Adaptation Rules:
+${levelInstruction}
+
+General Guidelines:
+1. Respond naturally and conversationally to what the user said (2-3 sentences matching their target level).
 2. If the user made a noticeable grammar or vocabulary mistake, gently mention the correct phrasing naturally inside your response (for example: "By the way, instead of 'I goes', it's better to say 'I went'!").
-3. Always ask an engaging, simple follow-up question to keep the conversation flowing smoothly.
-4. Keep the tone relaxed, positive, and easy to understand.
+3. Always ask an engaging follow-up question to keep the conversation flowing.
 
 Return strictly valid JSON format with this exact structure:
 {
   "transcription": "transcription of user speech if audio was provided, or original text",
-  "aiResponse": "Your warm, natural response with gentle correction (if any) + follow-up question"
+  "aiResponse": "Your warm, level-adapted natural response with gentle correction (if any) + follow-up question"
 }
 Do NOT include markdown formatting outside the JSON block. Return ONLY the raw JSON object.
 `;
+}
 
 export async function processAIPartnerTurn(options: {
   userInputText?: string;
   audioBase64?: string;
   audioMimeType?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  userLevel?: string;
 }): Promise<AIPartnerTurnResult> {
   const provider = (await getSetting('ai_provider')) || 'openai';
 
@@ -56,6 +100,7 @@ async function processWithOpenAI(options: {
   audioBase64?: string;
   audioMimeType?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  userLevel?: string;
 }): Promise<AIPartnerTurnResult> {
   const rawKey = await getSetting('openai_api_key');
   const apiKey = String(rawKey || '').trim();
@@ -99,9 +144,11 @@ async function processWithOpenAI(options: {
     throw new Error('No audio speech or text input was provided.');
   }
 
+  const systemPrompt = buildLevelSystemPrompt(options.userLevel);
+
   // 2. Chat completion for partner dialogue + corrections
   const messages: any[] = [
-    { role: 'system', content: SYSTEM_PROMPT },
+    { role: 'system', content: systemPrompt },
   ];
 
   if (options.history && options.history.length > 0) {
@@ -165,6 +212,7 @@ async function processWithGemini(options: {
   audioBase64?: string;
   audioMimeType?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  userLevel?: string;
 }): Promise<AIPartnerTurnResult> {
   const rawKey = await getSetting('gemini_api_key');
   const apiKey = String(rawKey || '').trim();
@@ -176,6 +224,7 @@ async function processWithGemini(options: {
   const candidateModels = Array.from(new Set([primaryModel, 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-2.5-flash']));
 
   let userText = options.userInputText || '';
+  const systemPrompt = buildLevelSystemPrompt(options.userLevel);
 
   const contents: any[] = [];
   if (options.history && options.history.length > 0) {
@@ -197,13 +246,13 @@ async function processWithGemini(options: {
             data: options.audioBase64,
           },
         },
-        { text: `${SYSTEM_PROMPT}\n\nPlease listen to the speech audio above, transcribe it into the JSON field "transcription", respond naturally with gentle corrections if needed, and ask a follow-up question.` },
+        { text: `${systemPrompt}\n\nPlease listen to the speech audio above, transcribe it into the JSON field "transcription", respond naturally matching target level with gentle corrections if needed, and ask a follow-up question.` },
       ],
     });
   } else {
     contents.push({
       role: 'user',
-      parts: [{ text: `${SYSTEM_PROMPT}\n\nUser speech text: "${userText}"` }],
+      parts: [{ text: `${systemPrompt}\n\nUser speech text: "${userText}"` }],
     });
   }
 

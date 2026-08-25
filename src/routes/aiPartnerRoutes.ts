@@ -21,11 +21,14 @@ router.post(
         }
       }
 
+      const userLevel = req.body?.userLevel || (req as any).user?.level || 'b1';
+
       const result = await processAIPartnerTurn({
         userInputText: text,
         audioBase64,
         audioMimeType,
         history: parsedHistory,
+        userLevel,
       });
 
       return res.json({
