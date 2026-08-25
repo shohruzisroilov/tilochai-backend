@@ -26,8 +26,6 @@ router.post(
         audioBase64,
         audioMimeType,
         history: parsedHistory,
-        topic,
-        speakingMode,
       });
 
       return res.json({
