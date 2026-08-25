@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { getAllSettings, setSetting } from '../../services/settingsService.js';
 import { describeKey, testConnection, listModels } from '../../services/ieltsService.js';
+import { testAiConnection } from '../../services/aiPartnerService.js';
 import { cleanPastedSecret } from './adminAuth.js';
 
 const INT_SETTINGS = {
@@ -103,7 +104,7 @@ router.put('/settings', async (req: Request, res: Response) => {
 });
 
 router.post('/settings/test-ai', async (_req: Request, res: Response) => {
-  const result = await testConnection();
+  const result = await testAiConnection();
   return res.json(result);
 });
 

@@ -236,3 +236,62 @@ async function processWithGemini(options: {
     providerUsed: 'gemini',
   };
 }
+
+export async function testAiConnection(): Promise<{ ok: boolean; provider?: string; model?: string; error?: string }> {
+  const provider = (await getSetting('ai_provider')) || 'openai';
+
+  if (provider === 'gemini') {
+    const apiKey = await getSetting('gemini_api_key');
+    if (!apiKey) return { ok: false, error: 'Gemini API Key kiritilmagan' };
+    const model = (await getSetting('gemini_model')) || 'gemini-1.5-flash';
+
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Hello' }] }] }),
+        }
+      );
+      if (!res.ok) {
+        const errText = await res.text();
+        if (res.status === 404) return { ok: false, error: `Model topilmadi (${model}). Model nomiga "gemini-1.5-flash" yozing.` };
+        if (res.status === 400 || res.status === 403) return { ok: false, error: 'Gemini API Key xato yoki yaroqsiz.' };
+        return { ok: false, error: `Gemini xatosi (${res.status}): ${errText.slice(0, 80)}` };
+      }
+      return { ok: true, provider: 'gemini', model };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Gemini serveriga bog‘lanib bo‘lmadi' };
+    }
+  } else {
+    const apiKey = await getSetting('openai_api_key');
+    if (!apiKey) return { ok: false, error: 'OpenAI API Key kiritilmagan' };
+    const model = (await getSetting('openai_model')) || 'gpt-4o-mini';
+
+    try {
+      const res = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: 'user', content: 'Hi' }],
+          max_tokens: 5,
+        }),
+      });
+
+      if (!res.ok) {
+        const errData: any = await res.json().catch(() => ({}));
+        const errMsg = errData?.error?.message || `OpenAI xatosi (${res.status})`;
+        return { ok: false, error: errMsg };
+      }
+
+      return { ok: true, provider: 'openai', model };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'OpenAI serveriga bog‘lanib bo‘lmadi' };
+    }
+  }
+}
