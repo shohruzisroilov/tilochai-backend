@@ -38,11 +38,11 @@ router.get('/users', validateQuery(getUsersQuerySchema), async (req: Request, re
 });
 
 const tgIdBodySchema = z.object({
-  telegram_id: z.coerce.number(),
+  telegram_id: z.union([z.string(), z.number()]),
 });
 
 router.post('/reset-limit', validateBody(tgIdBodySchema), async (req: Request, res: Response) => {
-  const { telegram_id } = req.body as { telegram_id: number };
+  const { telegram_id } = req.body as { telegram_id: string | number };
   const tgIdBig = BigInt(telegram_id);
 
   const updated = await prisma.user.update({
@@ -55,12 +55,12 @@ router.post('/reset-limit', validateBody(tgIdBodySchema), async (req: Request, r
 });
 
 const premiumBodySchema = z.object({
-  telegram_id: z.coerce.number(),
+  telegram_id: z.union([z.string(), z.number()]),
   months: z.coerce.number().optional().default(1),
 });
 
 router.post('/premium', validateBody(premiumBodySchema), async (req: Request, res: Response) => {
-  const { telegram_id, months } = req.body as { telegram_id: number; months: number };
+  const { telegram_id, months } = req.body as { telegram_id: string | number; months: number };
   const validMonths = Math.min(Math.max(months || 1, 1), 120);
   const tgIdBig = BigInt(telegram_id);
 
@@ -77,7 +77,7 @@ router.post('/premium', validateBody(premiumBodySchema), async (req: Request, re
 });
 
 router.post('/revoke', validateBody(tgIdBodySchema), async (req: Request, res: Response) => {
-  const { telegram_id } = req.body as { telegram_id: number };
+  const { telegram_id } = req.body as { telegram_id: string | number };
   const tgIdBig = BigInt(telegram_id);
 
   const updated = await prisma.user.update({
@@ -90,7 +90,7 @@ router.post('/revoke', validateBody(tgIdBodySchema), async (req: Request, res: R
 });
 
 router.post('/users/ban', validateBody(tgIdBodySchema), async (req: Request, res: Response) => {
-  const { telegram_id } = req.body as { telegram_id: number };
+  const { telegram_id } = req.body as { telegram_id: string | number };
   const tgIdBig = BigInt(telegram_id);
 
   const user = await prisma.user.update({
@@ -119,7 +119,7 @@ router.post('/users/ban', validateBody(tgIdBodySchema), async (req: Request, res
 });
 
 router.post('/users/unban', validateBody(tgIdBodySchema), async (req: Request, res: Response) => {
-  const { telegram_id } = req.body as { telegram_id: number };
+  const { telegram_id } = req.body as { telegram_id: string | number };
   const tgIdBig = BigInt(telegram_id);
 
   const user = await prisma.user.update({

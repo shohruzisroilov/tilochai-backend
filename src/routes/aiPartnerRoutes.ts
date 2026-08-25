@@ -36,11 +36,12 @@ router.post(
         ...result,
       });
     } catch (err: any) {
-      console.error('[ai-partner-chat] Technical Error:', err?.message || err);
-      return res.status(503).json({
+      console.error('[ai-partner-chat] Error:', err?.message || err);
+      const isSpeechError = err?.message?.includes('No speech detected') || err?.message?.includes('Speech recognition');
+      return res.status(isSpeechError ? 400 : 503).json({
         ok: false,
-        error: 'Suhbatdosh AI is currently unavailable. Please try again shortly.',
-        message: 'Suhbatdosh AI is currently unavailable. Please try again shortly.',
+        error: err?.message || 'Suhbatdosh AI is currently unavailable. Please try again shortly.',
+        message: err?.message || 'Suhbatdosh AI is currently unavailable. Please try again shortly.',
       });
     }
   }

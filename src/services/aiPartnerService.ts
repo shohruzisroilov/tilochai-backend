@@ -141,7 +141,7 @@ async function processWithOpenAI(options: {
   }
 
   if (!userText.trim()) {
-    throw new Error('No audio speech or text input was provided.');
+    throw new Error('No speech detected. Please speak clearly into the microphone.');
   }
 
   const systemPrompt = buildLevelSystemPrompt(options.userLevel);
