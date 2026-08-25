@@ -58,6 +58,7 @@ app.use(
       return callback(null, true);
     },
     credentials: true,
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-secret'],
     exposedHeaders: ['Retry-After'],
   })
 );

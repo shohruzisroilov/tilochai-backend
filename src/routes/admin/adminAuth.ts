@@ -5,8 +5,12 @@ import appConfig from '../../config/env.js';
 const ADMIN_SECRET = appConfig.adminSecret;
 
 export function adminAuthHook(req: Request, res: Response, next: NextFunction) {
+  if (req.method === 'OPTIONS') {
+    return next();
+  }
   const secret = cleanPastedSecret(req.headers['x-admin-secret']);
-  const targetSecret = cleanPastedSecret(ADMIN_SECRET);
+  const targetSecret = cleanPastedSecret(appConfig.adminSecret);
+
   if (!secret || secret !== targetSecret) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
