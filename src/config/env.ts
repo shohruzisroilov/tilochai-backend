@@ -6,12 +6,13 @@ import { z } from 'zod';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-// Load .env from backend directory root
+// Load .env from backend directory root FIRST (override ensures .env values take priority)
+config({ path: join(__dirname, '..', '..', '.env'), override: true });
+
+// Fallback only if .env didn't provide DATABASE_URL
 if (!process.env.DATABASE_URL) {
   process.env.DATABASE_URL = 'postgresql://postgres:postgres@localhost:5432/suhbatdosh';
 }
-
-config({ path: join(__dirname, '..', '..', '.env') });
 
 const envSchema = z.object({
   DATABASE_URL: z.string().default('postgresql://localhost:5432/suhbatdosh'),
