@@ -12,8 +12,8 @@ import {
 } from './services/referralService.js';
 
 const MINI_APP_URL = process.env.MINI_APP_URL;
-const REQUIRED_CHANNEL = '@ShohruzIsroilov';
-const REQUIRED_CHANNEL_URL = 'https://t.me/ShohruzIsroilov';
+const REQUIRED_CHANNEL = '@shohruzblog';
+const REQUIRED_CHANNEL_URL = 'https://t.me/shohruzblog';
 
 const LEVEL_CODE: Record<number, string> = { 1: 'A1', 2: 'A2', 3: 'B1', 4: 'B2', 5: 'C1', 6: 'C2' };
 const MEDALS = ['1.', '2.', '3.'];

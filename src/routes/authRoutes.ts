@@ -174,12 +174,37 @@ router.post('/telegram', validateBody(telegramAuthSchema), async (req: Request, 
   );
 
   const isNewUser = !user.hasOnboarded;
+  const isSubscribed = await isUserSubscribedToChannel(user.telegramId);
 
   return res.json({
     token,
     user: sanitizeUser(user),
     isNewUser,
+    isSubscribed,
   });
+});
+
+async function isUserSubscribedToChannel(telegramId: string | bigint): Promise<boolean> {
+  const botToken = appConfig.telegramBotToken;
+  if (!botToken) return true;
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/getChatMember?chat_id=@shohruzblog&user_id=${telegramId.toString()}`);
+    const data = (await res.json()) as any;
+    if (data.ok && data.result) {
+      const status = data.result.status;
+      return ['member', 'administrator', 'creator', 'restricted'].includes(status);
+    }
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+router.post('/check-subscription', async (req: Request, res: Response) => {
+  const { telegramId } = req.body;
+  if (!telegramId) return res.status(400).json({ error: 'telegramId is required' });
+  const subscribed = await isUserSubscribedToChannel(telegramId);
+  return res.json({ subscribed });
 });
 
 export { router as authRoutes };
