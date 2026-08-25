@@ -35,7 +35,7 @@ router.post(
       console.error('[ai-partner-chat] Technical Error:', err?.message || err);
       return res.status(503).json({
         ok: false,
-        error: 'Hozirda Suhbatdosh AI vaqtincha band. Iltimos, birozdan so‘ng qayta urinib ko‘ring.',
+        error: 'Suhbatdosh AI is currently unavailable. Please try again shortly.',
         message: 'Suhbatdosh AI is currently unavailable. Please try again shortly.',
       });
     }
