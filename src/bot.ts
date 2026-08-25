@@ -22,7 +22,6 @@ const WELCOME_TEXT =
   `<b>Suhbatdosh - Speaking Practice</b>\n\n` +
   `Speak English with real people.\n` +
   `Find a speaking partner and practice together.\n\n` +
-  `Support: @Shohruz_Isroilov\n\n` +
   `Tap <b>“Open”</b> to get started`;
 
 function escapeHtml(str: any): string {
@@ -176,8 +175,7 @@ export function createBot(): Telegraf | null {
 
   bot.telegram.setMyDescription(
     'Speak English with real people.\n' +
-    'Find a speaking partner and practice together.\n\n' +
-    'Support: @Shohruz_Isroilov'
+    'Find a speaking partner and practice together.'
   ).catch(console.warn);
 
   bot.telegram.setMyShortDescription(
@@ -329,7 +327,6 @@ export function createBot(): Telegraf | null {
       `<b>Suhbatdosh - Speaking Practice</b>\n\n` +
       `Speak English with real people.\n` +
       `Find a speaking partner and practice together.\n\n` +
-      `Support: @Shohruz_Isroilov\n\n` +
       `<b>Commands</b>\n` +
       `/start — open the app\n` +
       `/top — who practised the most\n` +

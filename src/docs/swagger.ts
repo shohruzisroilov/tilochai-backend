@@ -10,6 +10,10 @@ export const swaggerDocument = {
   },
   servers: [
     {
+      url: 'https://suhbatdosh.shohruzisroilov.uz',
+      description: 'Production API Server',
+    },
+    {
       url: 'http://localhost:3001',
       description: 'Local Development Server',
     },

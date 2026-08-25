@@ -40,7 +40,7 @@ export function getDailyResetDateString(dateVal: any): string | null {
 export function initSocketIO(httpServer: HttpServer): Server {
   const io = new Server(httpServer, {
     cors: {
-      origin: appConfig.frontendUrl || false,
+      origin: true,
       methods: ['GET', 'POST'],
       credentials: true,
     },

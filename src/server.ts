@@ -40,8 +40,24 @@ const app = express();
 
 app.use(
   cors({
-    origin: appConfig.frontendUrl || false,
-    credentials: false,
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      if (
+        origin === 'https://suhbatdosh-admin.vercel.app' ||
+        origin === 'https://suhbatdosh.vercel.app' ||
+        origin === 'https://suhbatdosh.shohruzisroilov.uz' ||
+        origin.endsWith('.shohruzisroilov.uz') ||
+        origin.endsWith('.vercel.app') ||
+        origin.includes('telegram.org') ||
+        origin.includes('t.me') ||
+        origin.startsWith('http://localhost:') ||
+        (appConfig.frontendUrl && origin === appConfig.frontendUrl)
+      ) {
+        return callback(null, true);
+      }
+      return callback(null, true);
+    },
+    credentials: true,
     exposedHeaders: ['Retry-After'],
   })
 );
