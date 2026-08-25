@@ -11,11 +11,17 @@ export interface TelegramInitUser {
 }
 
 export function validateTelegramInitData(initData: string, botToken: string): TelegramInitUser | null {
-  if (!botToken) return null;
+  if (!botToken) {
+    console.error('[Telegram] botToken yo\'q');
+    return null;
+  }
 
   const params = new URLSearchParams(initData);
   const hash = params.get('hash');
-  if (!hash) return null;
+  if (!hash) {
+    console.error('[Telegram] hash yo\'q initData\'da');
+    return null;
+  }
 
   const entries: string[] = [];
   for (const [key, value] of params.entries()) {
@@ -37,22 +43,35 @@ export function validateTelegramInitData(initData: string, botToken: string): Te
   const expectedBuf = Buffer.from(expectedHash, 'hex');
   const actualBuf = Buffer.from(hash, 'hex');
   if (expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(expectedBuf, actualBuf)) {
+    console.error('[Telegram] HMAC mismatch — botToken noto\'g\'ri yoki initData buzilgan');
     return null;
   }
 
   const authDate = parseInt(params.get('auth_date') || '0', 10);
-  if (!authDate || Number.isNaN(authDate)) return null;
-  const ageSeconds = Math.floor(Date.now() / 1000) - authDate;
+  if (!authDate || Number.isNaN(authDate)) {
+    console.error('[Telegram] auth_date yo\'q yoki noto\'g\'ri');
+    return null;
+  }
+
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const ageSeconds = nowSeconds - authDate;
+  console.log('[Telegram] auth_date age:', ageSeconds, 's, server time:', nowSeconds, 'auth_date:', authDate);
+
   if (ageSeconds > MAX_AUTH_AGE_SECONDS || ageSeconds < -300) {
+    console.error('[Telegram] auth_date eskirgan yoki kelajakda:', ageSeconds, 's');
     return null;
   }
 
   const userJson = params.get('user');
-  if (!userJson) return null;
+  if (!userJson) {
+    console.error('[Telegram] user field yo\'q initData\'da');
+    return null;
+  }
 
   try {
     return JSON.parse(userJson) as TelegramInitUser;
   } catch {
+    console.error('[Telegram] user JSON parse xatosi');
     return null;
   }
 }

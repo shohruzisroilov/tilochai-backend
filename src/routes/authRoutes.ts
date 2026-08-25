@@ -97,6 +97,18 @@ router.post('/telegram', validateBody(telegramAuthSchema), async (req: Request, 
   } else {
     telegramUser = validateTelegramInitData(initData, botToken);
     if (!telegramUser) {
+      // Muammo tashxisi uchun log
+      const params = new URLSearchParams(initData);
+      const hash = params.get('hash');
+      const authDate = parseInt(params.get('auth_date') || '0', 10);
+      const ageSeconds = authDate ? Math.floor(Date.now() / 1000) - authDate : null;
+      console.error('[Auth] validateTelegramInitData failed:', {
+        hasHash: !!hash,
+        hasToken: !!botToken,
+        authDate,
+        ageSeconds,
+        initDataLength: initData?.length,
+      });
       return res.status(401).json({ error: 'Invalid Telegram initData' });
     }
     startParam = new URLSearchParams(initData).get('start_param') || null;
