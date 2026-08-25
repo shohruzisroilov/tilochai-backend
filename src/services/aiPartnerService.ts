@@ -68,7 +68,7 @@ async function processWithOpenAI(options: {
   const rawKey = await getSetting('openai_api_key');
   const apiKey = String(rawKey || '').trim();
   if (!apiKey) {
-    throw new Error('OpenAI API Key belgilanmagan. Admin paneldan API kalitni kiriting.');
+    throw new Error('OpenAI API Key is not configured. Please set the API key in Admin panel.');
   }
   const rawModel = (await getSetting('openai_model')) || 'gpt-4o-mini';
   const primaryModel = String(rawModel).trim() || 'gpt-4o-mini';
@@ -96,7 +96,7 @@ async function processWithOpenAI(options: {
     if (!whisperRes.ok) {
       const errText = await whisperRes.text();
       console.error('[OpenAI Whisper Error]:', errText);
-      throw new Error('Ovozni eshitishda xatolik yuz berdi (Whisper API).');
+      throw new Error('Speech recognition error (Whisper API).');
     }
 
     const whisperData: any = await whisperRes.json();
@@ -104,7 +104,7 @@ async function processWithOpenAI(options: {
   }
 
   if (!userText.trim()) {
-    throw new Error('Ovozli xabar eshitilmadi yoki matn kiritilmadi.');
+    throw new Error('No audio speech or text input was provided.');
   }
 
   // 2. Chat completion for partner dialogue + corrections
@@ -149,7 +149,7 @@ async function processWithOpenAI(options: {
   }
 
   if (!chatData) {
-    throw new Error(`OpenAI javob berishda xatolik yuz berdi: ${lastErr.slice(0, 150)}`);
+    throw new Error(`OpenAI API error: ${lastErr.slice(0, 150)}`);
   }
 
   const rawContent = chatData.choices?.[0]?.message?.content || '{}';
@@ -179,7 +179,7 @@ async function processWithGemini(options: {
   const rawKey = await getSetting('gemini_api_key');
   const apiKey = String(rawKey || '').trim();
   if (!apiKey) {
-    throw new Error('Gemini API Key belgilanmagan. Admin paneldan API kalitni kiriting.');
+    throw new Error('Gemini API Key is not configured. Please set the API key in Admin panel.');
   }
   const rawModel = (await getSetting('gemini_model')) || 'gemini-3.5-flash-lite';
   const primaryModel = String(rawModel).trim().replace(/^models\//, '') || 'gemini-3.5-flash-lite';
@@ -247,7 +247,7 @@ async function processWithGemini(options: {
   }
 
   if (!geminiData) {
-    throw new Error(`Gemini API javob berishda xatolik: ${lastErr.slice(0, 150)}`);
+    throw new Error(`Gemini API error: ${lastErr.slice(0, 150)}`);
   }
 
   const text = geminiData.candidates?.[0]?.content?.parts?.[0]?.text || '';
@@ -277,7 +277,7 @@ export async function testAiConnection(): Promise<{ ok: boolean; provider?: stri
   if (provider === 'gemini') {
     const rawKey = await getSetting('gemini_api_key');
     const apiKey = String(rawKey || '').trim();
-    if (!apiKey) return { ok: false, error: 'Gemini API Key kiritilmagan' };
+    if (!apiKey) return { ok: false, error: 'Gemini API Key is not configured' };
     const rawModel = (await getSetting('gemini_model')) || 'gemini-3.5-flash-lite';
     const primaryModel = String(rawModel).trim().replace(/^models\//, '') || 'gemini-3.5-flash-lite';
     const candidateModels = Array.from(new Set([primaryModel, 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-2.5-flash']));
@@ -300,18 +300,18 @@ export async function testAiConnection(): Promise<{ ok: boolean; provider?: stri
         const googleMsg = errData?.error?.message || `Status ${res.status}`;
         
         if (res.status === 400 && /API_KEY_INVALID|API key/i.test(googleMsg)) {
-          return { ok: false, error: 'Gemini API Key yaroqsiz yoki Google konsolda faol emas.' };
+          return { ok: false, error: 'Gemini API Key is invalid or disabled in Google Cloud console.' };
         }
         lastError = googleMsg;
       } catch (err: any) {
-        lastError = err?.message || 'Gemini serveriga bog‘lanib bo‘lmadi';
+        lastError = err?.message || 'Could not connect to Gemini API';
       }
     }
-    return { ok: false, error: `Gemini xatosi: ${lastError}` };
+    return { ok: false, error: `Gemini Error: ${lastError}` };
   } else {
     const rawKey = await getSetting('openai_api_key');
     const apiKey = String(rawKey || '').trim();
-    if (!apiKey) return { ok: false, error: 'OpenAI API Key kiritilmagan' };
+    if (!apiKey) return { ok: false, error: 'OpenAI API Key is not configured' };
     const rawModel = (await getSetting('openai_model')) || 'gpt-4o-mini';
     const model = String(rawModel).trim() || 'gpt-4o-mini';
 
@@ -331,13 +331,13 @@ export async function testAiConnection(): Promise<{ ok: boolean; provider?: stri
 
       if (!res.ok) {
         const errData: any = await res.json().catch(() => ({}));
-        const errMsg = errData?.error?.message || `OpenAI xatosi (${res.status})`;
+        const errMsg = errData?.error?.message || `OpenAI error (${res.status})`;
         return { ok: false, error: errMsg };
       }
 
       return { ok: true, provider: 'openai', model };
     } catch (err: any) {
-      return { ok: false, error: err?.message || 'OpenAI serveriga bog‘lanib bo‘lmadi' };
+      return { ok: false, error: err?.message || 'Could not connect to OpenAI API' };
     }
   }
 }

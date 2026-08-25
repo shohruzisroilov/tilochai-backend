@@ -35,7 +35,7 @@ router.post(
       console.error('[ai-partner-chat] Error:', err?.message || err);
       return res.status(400).json({
         ok: false,
-        error: err?.message || 'AI Partner muloqotida xatolik yuz berdi.',
+        error: err?.message || 'An error occurred during AI Partner conversation.',
       });
     }
   }

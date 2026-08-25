@@ -14,15 +14,15 @@ const INT_SETTINGS = {
 const TEXT_SETTINGS: Record<string, (raw: any) => string | { error: string }> = {
   ai_provider: (raw) => {
     const v = String(raw).trim().toLowerCase();
-    if (v !== 'openai' && v !== 'gemini') return { error: "AI Provider faqat 'openai' yoki 'gemini' bo'lishi kerak" };
+    if (v !== 'openai' && v !== 'gemini') return { error: "AI Provider must be 'openai' or 'gemini'" };
     return v;
   },
 
   openai_api_key: (raw) => {
     const v = cleanPastedSecret(raw);
     if (!v) return '';
-    if (/\s/.test(v)) return { error: "OpenAI kaliti ichida bo'sh joy bor — faqat kalitning o'zini nusxalang" };
-    if (v.length < 15) return { error: `OpenAI kaliti juda qisqa (${v.length} belgi, kamida 15 kerak)` };
+    if (/\s/.test(v)) return { error: "OpenAI API key contains whitespace — please copy the exact key" };
+    if (v.length < 15) return { error: `OpenAI API key is too short (${v.length} characters, minimum 15 required)` };
     return v;
   },
 
@@ -30,7 +30,7 @@ const TEXT_SETTINGS: Record<string, (raw: any) => string | { error: string }> = 
     const v = String(raw).trim();
     if (!v) return 'gpt-4o-mini';
     if (!/^[a-z0-9.-]{3,80}$/i.test(v)) {
-      return { error: `Model nomi noto'g'ri: "${v.slice(0, 40)}"` };
+      return { error: `Invalid model name: "${v.slice(0, 40)}"` };
     }
     return v;
   },
@@ -38,9 +38,9 @@ const TEXT_SETTINGS: Record<string, (raw: any) => string | { error: string }> = 
   gemini_api_key: (raw) => {
     const v = cleanPastedSecret(raw);
     if (!v) return '';
-    if (/\s/.test(v)) return { error: "Kalit ichida bo'sh joy bor — faqat kalitning o'zini nusxalang" };
-    if (v.length < 20) return { error: `Kalit juda qisqa (${v.length} belgi, kamida 20 kerak)` };
-    if (v.length > 500) return { error: 'Kalit juda uzun' };
+    if (/\s/.test(v)) return { error: "Gemini API key contains whitespace — please copy the exact key" };
+    if (v.length < 20) return { error: `Gemini API key is too short (${v.length} characters, minimum 20 required)` };
+    if (v.length > 500) return { error: 'Gemini API key is too long' };
     return v;
   },
 
@@ -48,7 +48,7 @@ const TEXT_SETTINGS: Record<string, (raw: any) => string | { error: string }> = 
     const v = String(raw).trim();
     if (!v) return '';
     if (!/^[a-z0-9.-]{3,80}$/i.test(v)) {
-      return { error: `Model nomi noto'g'ri: "${v.slice(0, 40)}"` };
+      return { error: `Invalid model name: "${v.slice(0, 40)}"` };
     }
     return v;
   },
