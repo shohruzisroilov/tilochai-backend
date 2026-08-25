@@ -243,7 +243,8 @@ export async function testAiConnection(): Promise<{ ok: boolean; provider?: stri
   if (provider === 'gemini') {
     const apiKey = await getSetting('gemini_api_key');
     if (!apiKey) return { ok: false, error: 'Gemini API Key kiritilmagan' };
-    const model = (await getSetting('gemini_model')) || 'gemini-1.5-flash';
+    const rawModel = (await getSetting('gemini_model')) || 'gemini-1.5-flash';
+    const model = rawModel.replace(/^models\//, '');
 
     try {
       const res = await fetch(
@@ -256,9 +257,9 @@ export async function testAiConnection(): Promise<{ ok: boolean; provider?: stri
       );
       if (!res.ok) {
         const errText = await res.text();
-        if (res.status === 404) return { ok: false, error: `Model topilmadi (${model}). Model nomiga "gemini-1.5-flash" yozing.` };
-        if (res.status === 400 || res.status === 403) return { ok: false, error: 'Gemini API Key xato yoki yaroqsiz.' };
-        return { ok: false, error: `Gemini xatosi (${res.status}): ${errText.slice(0, 80)}` };
+        if (res.status === 404) return { ok: false, error: `Gemini API ushbu modelni topmadi (${model}). Google AI Studio API kalit faol ekanligini yoki model nomiga "gemini-1.5-flash" yozilganini tekshiring.` };
+        if (res.status === 400 || res.status === 403) return { ok: false, error: 'Gemini API Key xato yoki Google Cloud konsolda ruxsat berilmagan.' };
+        return { ok: false, error: `Gemini xatosi (${res.status}): ${errText.slice(0, 100)}` };
       }
       return { ok: true, provider: 'gemini', model };
     } catch (err: any) {
