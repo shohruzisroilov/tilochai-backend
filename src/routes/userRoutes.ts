@@ -1,0 +1,292 @@
+import { Router, Request, Response } from 'express';
+import z from 'zod';
+import { authenticate } from '../middleware/auth.js';
+import { sanitizeUser } from './authRoutes.js';
+import {
+  generateReferralCode,
+  buildReferralLink,
+  DAYS_PER_REFERRAL,
+  getWeeklyTopReferrers,
+  getUserWeeklyReferralStats,
+} from '../services/referralService.js';
+import { Prisma } from '@prisma/client';
+import { prisma } from '../db/prisma.js';
+import { validateBody, validateQuery } from '../middleware/validate.js';
+
+const VALID_LANGS = ['uz', 'ru', 'en'];
+const VALID_LEVELS = [1, 2, 3, 4, 5, 6];
+const VALID_GENDERS = ['male', 'female'];
+
+async function getUserStreak(userId: string) {
+  try {
+    const rows = await prisma.$queryRaw<Array<{ day: string }>>`
+      SELECT DISTINCT to_char((s.ended_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent', 'YYYY-MM-DD') AS day
+       FROM sessions s
+       WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
+         AND s.status = 'ended'
+         AND s.ended_at IS NOT NULL
+       ORDER BY day DESC
+       LIMIT 90
+    `;
+
+    const daysSet = new Set(rows.map((r: any) => r.day));
+
+    const now = new Date();
+    const tashkentOffset = 5 * 60 * 60 * 1000;
+    const tashkentNow = new Date(now.getTime() + tashkentOffset);
+    const formatDate = (d: Date) => d.toISOString().slice(0, 10);
+
+    const todayStr = formatDate(tashkentNow);
+    const yesterdayDate = new Date(tashkentNow);
+    yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+
+    const hasPracticedToday = daysSet.has(todayStr);
+
+    let streak = 0;
+    let checkDate = hasPracticedToday ? new Date(tashkentNow) : new Date(yesterdayDate);
+
+    while (true) {
+      const checkStr = formatDate(checkDate);
+      if (daysSet.has(checkStr)) {
+        streak++;
+        checkDate.setDate(checkDate.getDate() - 1);
+      } else {
+        break;
+      }
+    }
+
+    return { streakCount: streak, hasPracticedToday };
+  } catch (e) {
+    return { streakCount: 0, hasPracticedToday: false };
+  }
+}
+
+const router = Router();
+router.use(authenticate);
+
+router.get('/me', async (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+  });
+  if (!user) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+
+  const statsRows = await prisma.$queryRaw<Array<{ total_sessions: number; total_minutes: number; avg_rating: number }>>`
+    SELECT
+       COUNT(DISTINCT s.id)::int                                     AS total_sessions,
+       COALESCE(SUM(
+         LEAST(EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) / 60, 60)
+       ), 0)::int                                                    AS total_minutes,
+       COALESCE(AVG(r.score), 0)::numeric(3,1)                      AS avg_rating
+     FROM sessions s
+     LEFT JOIN ratings r ON r.rated_id = ${userId}::uuid AND r.session_id = s.id
+     WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
+       AND s.status = 'ended'
+  `;
+
+  const recentSessionsRows = await prisma.$queryRaw<Array<any>>`
+    SELECT
+       s.id, s.status, s.started_at, s.ended_at,
+       CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.display_name ELSE ua.display_name END AS partner_name,
+       CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.avatar_url   ELSE ua.avatar_url   END AS partner_avatar_url,
+       CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.native_lang  ELSE ua.native_lang  END AS partner_native_lang,
+       CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.learning_lang ELSE ua.learning_lang END AS partner_learning_lang
+     FROM sessions s
+     JOIN users ua ON ua.id = s.user_a_id
+     JOIN users ub ON ub.id = s.user_b_id
+     WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
+       AND s.status = 'ended'
+     ORDER BY s.ended_at DESC
+     LIMIT 10
+  `;
+
+  const streakInfo = await getUserStreak(userId);
+
+  return res.json({
+    user: sanitizeUser(user),
+    stats: {
+      ...(statsRows[0] || { total_sessions: 0, total_minutes: 0, avg_rating: 0 }),
+      streakCount: streakInfo.streakCount,
+      hasPracticedToday: streakInfo.hasPracticedToday,
+    },
+    recentSessions: recentSessionsRows,
+  });
+});
+
+const activityQuerySchema = z.object({
+  range: z.enum(['week', 'month', 'all']).optional(),
+});
+
+router.get('/stats/activity', validateQuery(activityQuerySchema), async (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  const query = req.query as { range?: 'week' | 'month' | 'all' };
+  const range = query.range || 'week';
+
+  const minutesExpr = Prisma.raw(`LEAST(EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) / 60, 60)`);
+
+  if (range === 'all') {
+    const rows = await prisma.$queryRaw<Array<{ key: string; minutes: number; sessions: number }>>`
+      WITH bounds AS (
+         SELECT
+           date_trunc('month', COALESCE(
+             MIN(((s.ended_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent')),
+             (now() AT TIME ZONE 'Asia/Tashkent')
+           )) AS start_m,
+           date_trunc('month', (now() AT TIME ZONE 'Asia/Tashkent')) AS end_m
+         FROM sessions s
+         WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
+           AND s.status = 'ended'
+           AND s.ended_at IS NOT NULL
+           AND s.started_at IS NOT NULL
+       )
+       SELECT to_char(d.month, 'YYYY-MM') AS key,
+         COALESCE(SUM(${minutesExpr}), 0)::int AS minutes,
+         COUNT(s.id)::int AS sessions
+       FROM bounds b,
+         generate_series(b.start_m, b.end_m, interval '1 month') AS d(month)
+       LEFT JOIN sessions s
+         ON (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
+         AND s.status = 'ended'
+         AND s.ended_at IS NOT NULL
+         AND s.started_at IS NOT NULL
+         AND date_trunc('month', ((s.ended_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent')) = d.month
+       GROUP BY d.month
+       ORDER BY d.month
+    `;
+    return res.json({ range, granularity: 'month', buckets: rows });
+  }
+
+  const days = range === 'month' ? 30 : 7;
+  const rows = await prisma.$queryRaw<Array<{ key: string; minutes: number; sessions: number }>>`
+    SELECT to_char(d.day, 'YYYY-MM-DD') AS key,
+       COALESCE(SUM(${minutesExpr}), 0)::int AS minutes,
+       COUNT(s.id)::int AS sessions
+     FROM generate_series(
+       (now() AT TIME ZONE 'Asia/Tashkent')::date - (${days}::int - 1) * interval '1 day',
+       (now() AT TIME ZONE 'Asia/Tashkent')::date,
+       interval '1 day'
+     ) AS d(day)
+     LEFT JOIN sessions s
+       ON (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
+       AND s.status = 'ended'
+       AND s.ended_at IS NOT NULL
+       AND s.started_at IS NOT NULL
+       AND ((s.ended_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent')::date = d.day::date
+     GROUP BY d.day
+     ORDER BY d.day
+  `;
+  return res.json({ range, granularity: 'day', buckets: rows });
+});
+
+router.get('/invite', async (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { referralCode: true, referralCount: true, isPremium: true, premiumUntil: true },
+  });
+  if (!user) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+
+  let code = user.referralCode;
+  if (!code) {
+    code = generateReferralCode();
+    await prisma.user.update({
+      where: { id: userId },
+      data: { referralCode: code },
+    }).catch(() => {});
+  }
+
+  const [link, weeklyTop, weeklyMe] = await Promise.all([
+    buildReferralLink(code),
+    getWeeklyTopReferrers(3),
+    getUserWeeklyReferralStats(userId),
+  ]);
+
+  return res.json({
+    referralCode: code,
+    referralLink: link,
+    referralCount: user.referralCount || 0,
+    daysPerReferral: DAYS_PER_REFERRAL,
+    isPremium: user.isPremium || false,
+    premiumUntil: user.premiumUntil || null,
+    weeklyTop: weeklyTop.map((u) => ({
+      id: u.id,
+      name: u.display_name || u.username || 'Anonymous',
+      count: u.weekly_count,
+    })),
+    weeklyCount: weeklyMe.count,
+    weeklyRank: weeklyMe.rank,
+  });
+});
+
+const updateMeSchema = z.object({
+  nativeLang: z.string().optional(),
+  learningLang: z.string().optional(),
+  level: z.number().int().min(1).max(6).optional(),
+  gender: z.string().nullable().optional(),
+});
+
+router.put('/me', validateBody(updateMeSchema), async (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  const body = req.body as any;
+  const { nativeLang, learningLang, level } = body;
+
+  const hasGender = Object.prototype.hasOwnProperty.call(body, 'gender');
+  const gender = hasGender && body.gender !== '' ? (body.gender ?? null) : null;
+
+  const errors: string[] = [];
+  if (nativeLang && !VALID_LANGS.includes(nativeLang)) errors.push('Invalid nativeLang');
+  if (learningLang && !VALID_LANGS.includes(learningLang)) errors.push('Invalid learningLang');
+  if (level && !VALID_LEVELS.includes(Number(level))) errors.push('level must be between 1 and 6');
+  if (hasGender && gender !== null && !VALID_GENDERS.includes(gender)) errors.push('Invalid gender');
+  if (nativeLang && learningLang && nativeLang === learningLang) {
+    errors.push('nativeLang and learningLang must be different');
+  }
+
+  if (errors.length) {
+    return res.status(400).json({ error: errors.join('; ') });
+  }
+
+  const updateData: any = {
+    hasOnboarded: true,
+  };
+  if (nativeLang) updateData.nativeLang = nativeLang;
+  if (learningLang) updateData.learningLang = learningLang;
+  if (level) updateData.level = Number(level);
+  if (hasGender) updateData.gender = gender;
+
+  const updatedUser = await prisma.user.update({
+    where: { id: userId },
+    data: updateData,
+  });
+
+  return res.json({ user: sanitizeUser(updatedUser) });
+});
+
+const updateNotificationsSchema = z.object({
+  matchPingsEnabled: z.boolean().optional(),
+  remindersEnabled: z.boolean().optional(),
+});
+
+router.put('/me/notifications', validateBody(updateNotificationsSchema), async (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  const { matchPingsEnabled, remindersEnabled } = req.body as any;
+
+  const updateData: any = {};
+  if (typeof matchPingsEnabled === 'boolean') updateData.matchPingsEnabled = matchPingsEnabled;
+  if (typeof remindersEnabled === 'boolean') updateData.remindersEnabled = remindersEnabled;
+
+  const updatedUser = await prisma.user.update({
+    where: { id: userId },
+    data: updateData,
+  });
+
+  return res.json({ user: sanitizeUser(updatedUser) });
+});
+
+export { router as userRoutes };

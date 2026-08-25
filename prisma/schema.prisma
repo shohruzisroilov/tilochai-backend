@@ -1,0 +1,261 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  telegramId             BigInt    @unique @map("telegram_id")
+  username               String?   @db.VarChar(64)
+  displayName            String?   @map("display_name") @db.VarChar(100)
+  avatarUrl              String?   @map("avatar_url")
+  nativeLang             String    @default("en") @map("native_lang") @db.VarChar(3)
+  learningLang           String    @default("en") @map("learning_lang") @db.VarChar(3)
+  level                  Int       @default(1) @db.SmallInt
+  gender                 String?   @db.VarChar(6)
+  isOnline               Boolean?  @default(false) @map("is_online")
+  lastSeen               DateTime? @map("last_seen")
+  isPremium              Boolean?  @default(false) @map("is_premium")
+  premiumUntil           DateTime? @map("premium_until")
+  dailyMinutes           Int?      @default(0) @map("daily_minutes")
+  dailyResetAt           DateTime? @default(dbgenerated("CURRENT_DATE")) @map("daily_reset_at") @db.Date
+  hasOnboarded           Boolean   @default(false) @map("has_onboarded")
+  botBlocked             Boolean   @default(false) @map("bot_blocked")
+  isBanned               Boolean   @default(false) @map("is_banned")
+  matchPingsEnabled      Boolean   @default(true) @map("match_pings_enabled")
+  remindersEnabled       Boolean   @default(true) @map("reminders_enabled")
+  notifCount             Int       @default(0) @map("notif_count")
+  notifCountDate         DateTime? @map("notif_count_date") @db.Date
+  lastStreakNotifiedAt   DateTime? @map("last_streak_notified_at")
+  lastInactiveNotifiedAt DateTime? @map("last_inactive_notified_at")
+  lastWeeklyAt           DateTime? @map("last_weekly_at")
+  lastPrimetimeAt        DateTime? @map("last_primetime_at")
+  unansweredPings        Int       @default(0) @map("unanswered_pings")
+  referralCode           String?   @unique @map("referral_code") @db.VarChar(16)
+  referredBy             String?   @map("referred_by") @db.Uuid
+  referralCount          Int?      @default(0) @map("referral_count")
+  ieltsDailyCount        Int       @default(0) @map("ielts_daily_count")
+  ieltsDailyDate         DateTime? @map("ielts_daily_date") @db.Date
+  ieltsTrialUsed         Int       @default(0) @map("ielts_trial_used")
+  createdAt              DateTime? @default(now()) @map("created_at")
+
+  // Relations
+  sessionsA              Session[]        @relation("UserA")
+  sessionsB              Session[]        @relation("UserB")
+  messages               Message[]
+  ratingsGiven           Rating[]         @relation("Rater")
+  ratingsReceived        Rating[]         @relation("Rated")
+  appReview              AppReview?
+  referralsGiven         Referral[]       @relation("Referrer")
+  referralsReceived      Referral?        @relation("Referred")
+  blocksGiven            Block[]          @relation("Blocker")
+  blocksReceived         Block[]          @relation("Blocked")
+  reportsGiven           Report[]         @relation("Reporter")
+  reportsReceived        Report[]         @relation("Reported")
+  payments               Payment[]
+  clubAttendances        ClubAttendance[]
+  ieltsTests             IeltsTest[]
+  referrerUser           User?            @relation("ReferralTree", fields: [referredBy], references: [id])
+  referredUsers          User[]           @relation("ReferralTree")
+
+  @@map("users")
+}
+
+model Session {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userAId        String?   @map("user_a_id") @db.Uuid
+  userBId        String?   @map("user_b_id") @db.Uuid
+  status         String    @default("waiting") @db.VarChar(20)
+  startedAt      DateTime? @map("started_at")
+  endedAt        DateTime? @map("ended_at")
+  dailyRoomUrl   String?   @map("daily_room_url")
+  dailyRoomName  String?   @map("daily_room_name")
+  minutesCounted Boolean?  @default(false) @map("minutes_counted")
+  createdAt      DateTime? @default(now()) @map("created_at")
+
+  userA          User?     @relation("UserA", fields: [userAId], references: [id], onDelete: SetNull)
+  userB          User?     @relation("UserB", fields: [userBId], references: [id], onDelete: SetNull)
+  messages       Message[]
+  ratings        Rating[]
+  reports        Report[]
+
+  @@map("sessions")
+}
+
+model Message {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sessionId String?   @map("session_id") @db.Uuid
+  senderId  String?   @map("sender_id") @db.Uuid
+  content   String
+  sentAt    DateTime? @default(now()) @map("sent_at")
+
+  session   Session?  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  sender    User?     @relation(fields: [senderId], references: [id], onDelete: SetNull)
+
+  @@map("messages")
+}
+
+model Rating {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sessionId String?   @map("session_id") @db.Uuid
+  raterId   String?   @map("rater_id") @db.Uuid
+  ratedId   String?   @map("rated_id") @db.Uuid
+  score     Int       @db.SmallInt
+  createdAt DateTime? @default(now()) @map("created_at")
+
+  session   Session?  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  rater     User?     @relation("Rater", fields: [raterId], references: [id], onDelete: SetNull)
+  rated     User?     @relation("Rated", fields: [ratedId], references: [id], onDelete: SetNull)
+
+  @@unique([sessionId, raterId])
+  @@map("ratings")
+}
+
+model AppReview {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String?   @unique @map("user_id") @db.Uuid
+  rating     Int       @db.SmallInt
+  comment    String?
+  isApproved Boolean?  @default(false) @map("is_approved")
+  createdAt  DateTime? @default(now()) @map("created_at")
+
+  user       User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@map("app_reviews")
+}
+
+model Referral {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  referrerId String    @map("referrer_id") @db.Uuid
+  referredId String    @unique @map("referred_id") @db.Uuid
+  createdAt  DateTime? @default(now()) @map("created_at")
+
+  referrer   User      @relation("Referrer", fields: [referrerId], references: [id], onDelete: Cascade)
+  referred   User      @relation("Referred", fields: [referredId], references: [id], onDelete: Cascade)
+
+  @@map("referrals")
+}
+
+model PendingReferral {
+  telegramId   BigInt    @id @map("telegram_id")
+  referralCode String    @map("referral_code") @db.VarChar(16)
+  createdAt    DateTime? @default(now()) @map("created_at")
+
+  @@map("pending_referrals")
+}
+
+model Block {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  blockerId String    @map("blocker_id") @db.Uuid
+  blockedId String    @map("blocked_id") @db.Uuid
+  createdAt DateTime? @default(now()) @map("created_at")
+
+  blocker   User      @relation("Blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked   User      @relation("Blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@unique([blockerId, blockedId])
+  @@map("blocks")
+}
+
+model Report {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reporterId String?   @map("reporter_id") @db.Uuid
+  reportedId String?   @map("reported_id") @db.Uuid
+  sessionId  String?   @map("session_id") @db.Uuid
+  reason     String?   @db.VarChar(40)
+  status     String    @default("open") @db.VarChar(20)
+  createdAt  DateTime? @default(now()) @map("created_at")
+
+  reporter   User?     @relation("Reporter", fields: [reporterId], references: [id], onDelete: SetNull)
+  reported   User?     @relation("Reported", fields: [reportedId], references: [id], onDelete: SetNull)
+  session    Session?  @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+
+  @@map("reports")
+}
+
+model Payment {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  chargeId   String    @unique @map("charge_id")
+  userId     String?   @map("user_id") @db.Uuid
+  telegramId BigInt?   @map("telegram_id")
+  months     Int       @db.SmallInt
+  stars      Int
+  payload    String?
+  createdAt  DateTime? @default(now()) @map("created_at")
+
+  user       User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@map("payments")
+}
+
+model AppSetting {
+  key       String    @id
+  value     String
+  updatedAt DateTime? @default(now()) @map("updated_at")
+
+  @@map("app_settings")
+}
+
+model ClubSession {
+  id          String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  startsAt    DateTime         @unique @map("starts_at")
+  endsAt      DateTime         @map("ends_at")
+  roomName    String           @map("room_name")
+  topic       String?
+  createdAt   DateTime?        @default(now()) @map("created_at")
+
+  attendances ClubAttendance[]
+
+  @@map("club_sessions")
+}
+
+model ClubAttendance {
+  clubSessionId String      @map("club_session_id") @db.Uuid
+  userId        String      @map("user_id") @db.Uuid
+  joinedAt      DateTime?   @default(now()) @map("joined_at")
+  leftAt        DateTime?   @map("left_at")
+
+  clubSession   ClubSession @relation(fields: [clubSessionId], references: [id], onDelete: Cascade)
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([clubSessionId, userId])
+  @@map("club_attendance")
+}
+
+model IeltsTest {
+  id         String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String        @map("user_id") @db.Uuid
+  setId      String        @map("set_id")
+  status     String        @default("active") @db.VarChar(16)
+  step       Int           @default(0)
+  mode       String        @default("full") @db.VarChar(8)
+  startedAt  DateTime      @default(now()) @map("started_at")
+  finishedAt DateTime?     @map("finished_at")
+  feedback   Json?
+
+  user       User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  answers    IeltsAnswer[]
+
+  @@map("ielts_tests")
+}
+
+model IeltsAnswer {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  testId     String    @map("test_id") @db.Uuid
+  step       Int
+  part       Int       @db.SmallInt
+  question   String
+  audio      Bytes?
+  audioMime  String?   @map("audio_mime")
+  durationMs Int       @default(0) @map("duration_ms")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  test       IeltsTest @relation(fields: [testId], references: [id], onDelete: Cascade)
+
+  @@unique([testId, step])
+  @@map("ielts_answers")
+}

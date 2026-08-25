@@ -1,0 +1,281 @@
+import { Router, Request, Response } from 'express';
+import express from 'express';
+import z from 'zod';
+import { authenticate } from '../middleware/auth.js';
+import { gradeTest, isAiEnabled, describeError } from '../services/ieltsService.js';
+import { buildScript, pickSet, getSet } from '../config/ieltsBank.js';
+import { prisma } from '../db/prisma.js';
+import { quota, consumeQuota, loadUser } from '../services/ieltsQuotaService.js';
+import { validateBody, validateParams, validateQuery } from '../middleware/validate.js';
+
+const MAX_ANSWER_BYTES = 5 * 1024 * 1024;
+const MAX_TEST_BYTES = 25 * 1024 * 1024;
+
+async function loadTest(testId: string, userId: string) {
+  const test = await prisma.ieltsTest.findFirst({
+    where: { id: testId, userId },
+  });
+  if (!test) return null;
+
+  const set = getSet(test.setId);
+  if (!set) return null;
+
+  return { ...test, set, script: buildScript(set, test.mode as 'quick' | 'full') };
+}
+
+function stepPayload(script: any[], index: number) {
+  if (index >= script.length) return null;
+  const s = script[index];
+  return {
+    i: s.i,
+    part: s.part,
+    kind: s.kind,
+    say: s.say,
+    card: s.card ?? null,
+    cardSay: s.cardSay ?? null,
+    startSay: s.startSay ?? null,
+    prepSec: s.prepSec ?? 0,
+    maxSec: s.maxSec,
+  };
+}
+
+function progress(script: any[]) {
+  return {
+    total: script.length,
+    answerable: script.filter((s) => s.kind !== 'closing').length,
+  };
+}
+
+const _grading = new Map<string, Promise<any>>();
+
+const router = Router();
+router.use(authenticate);
+
+router.get('/status', async (_req: Request, res: Response) => {
+  return res.json({
+    enabled: false,
+    remaining: 0,
+    limit: 0,
+    lifetime: true,
+    isPremium: false,
+    active: null,
+  });
+});
+
+const createTestSchema = z.object({
+  mode: z.enum(['quick', 'full']).optional(),
+}).optional();
+
+router.post('/tests', validateBody(createTestSchema as any), async (_req: Request, res: Response) => {
+  return res.status(403).json({ error: 'IELTS mock is currently disabled' });
+});
+
+const idParamSchema = z.object({
+  id: z.string().uuid(),
+});
+
+router.get('/tests/:id', validateParams(idParamSchema), async (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  const { id } = req.params as { id: string };
+
+  const test = await loadTest(id, userId);
+  if (!test) return res.status(404).json({ error: 'Test not found' });
+
+  return res.json({
+    testId: test.id,
+    setId: test.setId,
+    title: test.set.title,
+    status: test.status,
+    mode: test.mode,
+    ...progress(test.script),
+    step: test.status === 'active' ? stepPayload(test.script, test.step) : null,
+    feedback: test.feedback ?? null,
+  });
+});
+
+const answerQuerySchema = z.object({
+  step: z.coerce.number().int().min(0),
+  ms: z.coerce.number().int().optional().default(0),
+});
+
+router.post(
+  '/tests/:id/answers',
+  validateParams(idParamSchema),
+  validateQuery(answerQuerySchema),
+  express.raw({ type: 'audio/*', limit: MAX_ANSWER_BYTES }),
+  async (req: Request, res: Response) => {
+    const userId = req.user!.userId;
+    const { id } = req.params as { id: string };
+    const step = Number(req.query.step);
+    const ms = Number(req.query.ms) || 0;
+
+    const test = await loadTest(id, userId);
+    if (!test) return res.status(404).json({ error: 'Test not found' });
+    if (test.status !== 'active') return res.status(409).json({ error: 'Test is not active' });
+
+    if (step < 0 || step >= test.script.length) {
+      return res.status(400).json({ error: 'Invalid step' });
+    }
+
+    if (step < test.step) {
+      return res.json({
+        step: stepPayload(test.script, test.step),
+        done: test.step >= test.script.length,
+        duplicate: true,
+      });
+    }
+
+    if (step > test.step) {
+      return res.status(409).json({ error: 'Out of order', expected: test.step });
+    }
+
+    const scriptStep = test.script[step];
+    const bodyBuffer = Buffer.isBuffer(req.body) ? req.body : null;
+    const audio = bodyBuffer && bodyBuffer.length ? bodyBuffer : null;
+    const durationMs = Math.min(Math.max(ms || 0, 0), 600_000);
+
+    if (audio) {
+      const totalRow = await prisma.$queryRaw<Array<{ total: bigint }>>`
+        SELECT COALESCE(sum(octet_length(audio)), 0)::bigint AS total
+         FROM ielts_answers WHERE test_id = ${test.id}::uuid
+      `;
+      if (Number(totalRow[0]?.total || 0) + audio.length > MAX_TEST_BYTES) {
+        return res.status(413).json({ error: 'Recording quota for this test exceeded' });
+      }
+    }
+
+    const contentTypeHeader = (req.headers['content-type'] || 'audio/webm').slice(0, 80);
+
+    await prisma.$executeRaw`
+      INSERT INTO ielts_answers (test_id, step, part, question, audio, audio_mime, duration_ms)
+       VALUES (${test.id}::uuid, ${step}, ${scriptStep.part}, ${scriptStep.say}, ${audio}, ${audio ? contentTypeHeader : null}, ${durationMs})
+       ON CONFLICT (test_id, step) DO NOTHING
+    `;
+
+    const advance = await prisma.$queryRaw<Array<{ step: number }>>`
+      UPDATE ielts_tests SET step = step + 1
+       WHERE id = ${test.id}::uuid AND step = ${step}
+       RETURNING step
+    `;
+    const next = advance[0]?.step ?? test.step;
+
+    return res.json({
+      step: stepPayload(test.script, next),
+      done: next >= test.script.length,
+    });
+  }
+);
+
+router.post('/tests/:id/finish', validateParams(idParamSchema), async (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  const { id } = req.params as { id: string };
+
+  const test = await loadTest(id, userId);
+  if (!test) return res.status(404).json({ error: 'Test not found' });
+  if (test.feedback) return res.json({ feedback: test.feedback, cached: true });
+
+  if (!(await isAiEnabled())) {
+    return res.status(503).json({ error: 'Marking is unavailable right now' });
+  }
+
+  const user = await loadUser(userId);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+
+  const running = _grading.get(test.id);
+  if (running) {
+    try {
+      return res.json({ feedback: await running, cached: false });
+    } catch (err: any) {
+      const { status, message, retryAfter } = describeError(err);
+      if (retryAfter) res.setHeader('Retry-After', String(retryAfter));
+      return res.status(status).json({ error: message });
+    }
+  }
+
+  const job = markTest(test, user).finally(() => _grading.delete(test.id));
+  _grading.set(test.id, job);
+
+  try {
+    return res.json({ feedback: await job, cached: false });
+  } catch (err: any) {
+    const { status, message, retryAfter } = describeError(err);
+    if (retryAfter) res.setHeader('Retry-After', String(retryAfter));
+    return res.status(status).json({ error: message });
+  }
+});
+
+router.post('/tests/:id/abandon', validateParams(idParamSchema), async (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  const { id } = req.params as { id: string };
+
+  await prisma.ieltsTest.updateMany({
+    where: { id, userId, status: 'active' },
+    data: { status: 'abandoned', finishedAt: new Date() },
+  });
+
+  await prisma.$executeRaw`
+    UPDATE ielts_answers SET audio = NULL WHERE test_id = ${id}::uuid
+  `.catch(() => {});
+
+  return res.json({ ok: true });
+});
+
+async function markTest(test: any, user: any) {
+  const rows = await prisma.$queryRaw<Array<{ step: number; part: number; question: string; audio: Buffer | null; audio_mime: string | null; duration_ms: number }>>`
+    SELECT step, part, question, audio, audio_mime, duration_ms
+     FROM ielts_answers WHERE test_id = ${test.id}::uuid ORDER BY step ASC
+  `;
+
+  const graded = rows.filter((r: any) => test.script[r.step]?.kind !== 'frame');
+  const spoken = graded.filter((r: any) => r.audio && r.duration_ms > 1500);
+
+  let feedback: any;
+  if (spoken.length === 0) {
+    feedback = {
+      overall: '2.0',
+      fluency: { band: '2.0', comment: 'No speech was recorded during the test. Please speak clearly for each question.' },
+      lexical: { band: '2.0', comment: 'Not enough vocabulary recorded to assess.' },
+      grammar: { band: '2.0', comment: 'Not enough grammatical structures recorded to assess.' },
+      pronunciation: { band: '2.0', comment: 'No audio detected to evaluate pronunciation.' },
+      partNotes: test.mode === 'quick'
+        ? { part1: 'No answers recorded.', part2: '', part3: '' }
+        : {
+            part1: 'No answers recorded.',
+            part2: 'No cue card talk recorded.',
+            part3: 'No answers recorded.',
+          },
+      fixes: [],
+      advice: 'Check your microphone and answer each question in full sentences to receive a full band evaluation.',
+    };
+  } else {
+    feedback = await gradeTest({
+      mode: test.mode === 'quick' ? 'quick' : 'full',
+      answers: graded.map((r: any) => ({
+        part: r.part,
+        question: r.question,
+        audio: r.audio,
+        mime: r.audio_mime || undefined,
+        durationMs: r.duration_ms,
+      })),
+    });
+  }
+
+  await prisma.ieltsTest.update({
+    where: { id: test.id },
+    data: {
+      feedback,
+      status: 'finished',
+      finishedAt: new Date(),
+    },
+  });
+
+  await consumeQuota(user);
+
+  await prisma.$executeRaw`
+    UPDATE ielts_answers SET audio = NULL WHERE test_id = ${test.id}::uuid
+  `.catch((e: any) => console.warn('[ielts] audio cleanup warning:', e?.message));
+
+  return feedback;
+}
+
+export { router as ieltsRoutes };

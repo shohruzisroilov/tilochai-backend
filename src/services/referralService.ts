@@ -1,0 +1,140 @@
+import crypto from 'crypto';
+import { prisma } from '../db/prisma.js';
+import { deliver, getBotUsername } from './notificationService.js';
+
+export const DAYS_PER_REFERRAL = 1;
+
+export function generateReferralCode(): string {
+  return crypto.randomBytes(6).toString('hex');
+}
+
+export async function buildReferralLink(code: string | null): Promise<string | null> {
+  const username = await getBotUsername();
+  if (!username || !code) return null;
+  return `https://t.me/${username}?start=${encodeURIComponent(code)}`;
+}
+
+export async function savePendingReferral(telegramId: number | bigint, code: string): Promise<void> {
+  if (!telegramId || !code) return;
+  const tgIdBig = BigInt(telegramId);
+  try {
+    await prisma.pendingReferral.upsert({
+      where: { telegramId: tgIdBig },
+      update: { referralCode: code, createdAt: new Date() },
+      create: { telegramId: tgIdBig, referralCode: code },
+    });
+  } catch (err: any) {
+    console.warn('[savePendingReferral]', err?.message);
+  }
+}
+
+export async function attributeReferral(referred: { id: string; telegramId: bigint | number }, startParam: string | null): Promise<void> {
+  if (!referred?.id || !referred?.telegramId) return;
+
+  const tgIdBig = BigInt(referred.telegramId);
+
+  let code = (startParam || '').trim() || null;
+  if (!code) {
+    const pend = await prisma.pendingReferral.findUnique({
+      where: { telegramId: tgIdBig },
+    });
+    code = pend?.referralCode || null;
+  }
+
+  // Delete pending record
+  prisma.pendingReferral.delete({ where: { telegramId: tgIdBig } }).catch(() => {});
+
+  if (!code) return;
+
+  try {
+    const referrer = await prisma.user.findUnique({
+      where: { referralCode: code },
+    });
+
+    if (!referrer || referrer.id === referred.id) {
+      return;
+    }
+
+    // Check if user already has a referral record
+    const existingRef = await prisma.referral.findUnique({
+      where: { referredId: referred.id },
+    });
+    if (existingRef) return;
+
+    await prisma.$transaction(async (tx: any) => {
+      await tx.referral.create({
+        data: {
+          referrerId: referrer.id,
+          referredId: referred.id,
+        },
+      });
+
+      const now = new Date();
+      const currentUntil = referrer.premiumUntil && referrer.premiumUntil > now ? referrer.premiumUntil : now;
+      const newUntil = new Date(currentUntil.getTime() + DAYS_PER_REFERRAL * 24 * 60 * 60 * 1000);
+
+      const updatedReferrer = await tx.user.update({
+        where: { id: referrer.id },
+        data: {
+          isPremium: true,
+          premiumUntil: newUntil,
+          referralCount: { increment: 1 },
+        },
+      });
+
+      await tx.user.update({
+        where: { id: referred.id },
+        data: { referredBy: referrer.id },
+      });
+
+      notifyReferrer(referrer, updatedReferrer.referralCount || 1).catch(() => {});
+    });
+  } catch (err: any) {
+    console.error('[attributeReferral] error:', err?.message);
+  }
+}
+
+export async function getWeeklyTopReferrers(limit = 3): Promise<Array<{ id: string; display_name: string | null; username: string | null; weekly_count: number }>> {
+  const result = await prisma.$queryRaw<Array<{ id: string; display_name: string | null; username: string | null; weekly_count: number }>>`
+    SELECT u.id, u.display_name, u.username,
+           COUNT(r.id)::int AS weekly_count
+    FROM referrals r
+    JOIN users u ON u.id = r.referrer_id
+    WHERE r.created_at >= date_trunc('week', now())
+    GROUP BY u.id, u.display_name, u.username
+    ORDER BY weekly_count DESC, MIN(r.created_at) ASC
+    LIMIT ${limit}
+  `;
+  return result;
+}
+
+export async function getUserWeeklyReferralStats(userId: string): Promise<{ count: number; rank: number | null }> {
+  if (!userId) return { count: 0, rank: null };
+  const rows = await prisma.$queryRaw<Array<{ cnt: number; rank: number }>>`
+    WITH weekly AS (
+       SELECT referrer_id,
+              COUNT(*)::int AS cnt,
+              MIN(created_at) AS first_at
+       FROM referrals
+       WHERE created_at >= date_trunc('week', now())
+       GROUP BY referrer_id
+     )
+     SELECT w.cnt,
+            (SELECT COUNT(*) + 1 FROM weekly w2
+             WHERE w2.cnt > w.cnt
+                OR (w2.cnt = w.cnt AND w2.first_at < w.first_at))::int AS rank
+     FROM weekly w
+     WHERE w.referrer_id = ${userId}::uuid
+  `;
+  if (!rows.length) return { count: 0, rank: null };
+  return { count: rows[0].cnt, rank: rows[0].rank };
+}
+
+async function notifyReferrer(referrer: { id: string; telegramId: bigint }, totalCount: number) {
+  const text =
+    `<b>Your friend joined!</b>\n\n` +
+    `You got <b>1 free day</b>.\n` +
+    `Your friends: <b>${totalCount}</b>\n\n` +
+    `Invite more friends. Every friend gives you 1 free day!`;
+  await deliver({ telegramId: Number(referrer.telegramId), botBlocked: false } as any, text, { counts: false });
+}

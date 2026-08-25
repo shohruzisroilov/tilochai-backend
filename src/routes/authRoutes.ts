@@ -1,0 +1,173 @@
+import { Router, Request, Response } from 'express';
+import z from 'zod';
+import jwt from 'jsonwebtoken';
+import { validateTelegramInitData } from '../middleware/telegram.js';
+import { generateReferralCode, attributeReferral } from '../services/referralService.js';
+import { getSettingIntSync } from '../services/settingsService.js';
+import appConfig from '../config/env.js';
+import { prisma } from '../db/prisma.js';
+import { validateBody } from '../middleware/validate.js';
+
+export function getDailyResetDateString(dateVal: any): string | null {
+  if (!dateVal) return null;
+
+  if (dateVal instanceof Date) {
+    const iso = dateVal.toISOString();
+    if (iso.endsWith('T00:00:00.000Z')) {
+      return iso.slice(0, 10);
+    }
+    const year = dateVal.getFullYear();
+    const month = String(dateVal.getMonth() + 1).padStart(2, '0');
+    const day = String(dateVal.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
+  const str = String(dateVal);
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+    return str.slice(0, 10);
+  }
+
+  const d = new Date(str);
+  if (!isNaN(d.getTime())) {
+    const iso = d.toISOString();
+    if (iso.endsWith('T00:00:00.000Z')) {
+      return iso.slice(0, 10);
+    }
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
+  return str.slice(0, 10);
+}
+
+export function sanitizeUser(user: any) {
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const resetStr = getDailyResetDateString(user.dailyResetAt || user.daily_reset_at);
+
+  return {
+    id: user.id,
+    displayName: user.displayName || user.display_name,
+    username: user.username,
+    avatarUrl: user.avatarUrl || user.avatar_url,
+    nativeLang: user.nativeLang || user.native_lang,
+    learningLang: user.learningLang || user.learning_lang,
+    level: user.level,
+    gender: user.gender || null,
+    isOnline: user.isOnline ?? user.is_online ?? false,
+    isPremium: user.isPremium ?? user.is_premium ?? false,
+    dailyMinutes: resetStr === todayStr ? (user.dailyMinutes || user.daily_minutes || 0) : 0,
+    dailyLimit: getSettingIntSync('daily_free_minutes'),
+    primeTimeHour: getSettingIntSync('prime_time_hour'),
+    premiumUntil: user.premiumUntil || user.premium_until || null,
+    referralCode: user.referralCode || user.referral_code || null,
+    referralCount: user.referralCount || user.referral_count || 0,
+    matchPingsEnabled: (user.matchPingsEnabled ?? user.match_pings_enabled) !== false,
+    remindersEnabled: (user.remindersEnabled ?? user.reminders_enabled) !== false,
+    createdAt: user.createdAt || user.created_at,
+    hasOnboarded: (user.hasOnboarded ?? user.has_onboarded) || false,
+  };
+}
+
+const router = Router();
+
+const telegramAuthSchema = z.object({
+  initData: z.string().min(1, 'initData is required'),
+  startParam: z.string().optional(),
+});
+
+router.post('/telegram', validateBody(telegramAuthSchema), async (req: Request, res: Response) => {
+  const { initData, startParam: bodyStartParam } = req.body as { initData: string; startParam?: string };
+  const botToken = appConfig.telegramBotToken;
+
+  let telegramUser: any;
+  let startParam: string | null = null;
+
+  if (!appConfig.isProduction && initData.startsWith('test')) {
+    const testId = initData.includes(':') ? parseInt(initData.split(':')[1]) : 1;
+    telegramUser = {
+      id: 100000000 + testId,
+      username: `testuser${testId}`,
+      first_name: `Test${testId}`,
+      last_name: 'User',
+      photo_url: null,
+    };
+    startParam = (bodyStartParam ?? '').toString().trim() || null;
+  } else {
+    telegramUser = validateTelegramInitData(initData, botToken);
+    if (!telegramUser) {
+      return res.status(401).json({ error: 'Invalid Telegram initData' });
+    }
+    startParam = new URLSearchParams(initData).get('start_param') || null;
+  }
+
+  const displayName = [telegramUser.first_name, telegramUser.last_name]
+    .filter(Boolean)
+    .join(' ');
+
+  const tgIdBig = BigInt(telegramUser.id);
+  const usernameVal = telegramUser.username ?? null;
+  const displayNameVal = displayName || telegramUser.username || 'Anonymous';
+  const avatarUrlVal = telegramUser.photo_url ?? null;
+
+  const existingUser = await prisma.user.findUnique({
+    where: { telegramId: tgIdBig },
+  });
+
+  let user: any;
+  let isInserted = false;
+
+  if (existingUser) {
+    user = await prisma.user.update({
+      where: { telegramId: tgIdBig },
+      data: {
+        username: usernameVal,
+        displayName: displayNameVal,
+        avatarUrl: avatarUrlVal || existingUser.avatarUrl,
+        lastSeen: new Date(),
+      },
+    });
+  } else {
+    isInserted = true;
+    user = await prisma.user.create({
+      data: {
+        telegramId: tgIdBig,
+        username: usernameVal,
+        displayName: displayNameVal,
+        avatarUrl: avatarUrlVal,
+        nativeLang: 'en',
+        learningLang: 'en',
+        level: 1,
+        referralCode: generateReferralCode(),
+      },
+    });
+  }
+
+  if (user.isBanned) {
+    return res.status(403).json({ error: 'Account suspended' });
+  }
+
+  if (isInserted) {
+    attributeReferral(
+      { id: user.id, telegramId: user.telegramId },
+      startParam
+    ).catch((err: any) => console.error('attributeReferral error:', err));
+  }
+
+  const token = jwt.sign(
+    { userId: user.id, telegramId: user.telegramId.toString() },
+    appConfig.jwtSecret,
+    { expiresIn: '7d' }
+  );
+
+  const isNewUser = !user.hasOnboarded;
+
+  return res.json({
+    token,
+    user: sanitizeUser(user),
+    isNewUser,
+  });
+});
+
+export { router as authRoutes };

@@ -1,0 +1,13 @@
+-- Model tanlash avtomatlashtirildi.
+--
+-- gemini_model bo'sh bo'lsa aiService kalitga ochiq modellar ro'yxatini
+-- so'raydi va eng arzonini o'zi tanlaydi. Qo'lda yozilgan qiymat esa
+-- eskirishi mumkin: model nomlari o'zgaradi, ba'zilari umuman model emas
+-- (masalan "antigravity-*" — bu agent), ba'zilarining bepul kvotasi yo'q.
+--
+-- Shu sababli sozlash paytida qo'lda kiritilgan qiymatni tozalaymiz.
+-- Admin xohlasa panelidan yana qo'lda tanlashi mumkin — bu shunchaki
+-- standart holatga qaytarish.
+--
+-- Idempotent: qator bo'lmasa ham xato bermaydi.
+DELETE FROM app_settings WHERE key = 'gemini_model';

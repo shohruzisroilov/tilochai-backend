@@ -1,0 +1,92 @@
+import { Router, Request, Response } from 'express';
+import { getAllSettings, setSetting } from '../../services/settingsService.js';
+import { describeKey, testConnection, listModels } from '../../services/ieltsService.js';
+import { cleanPastedSecret } from './adminAuth.js';
+
+const INT_SETTINGS = {
+  prime_time_hour: { min: 0, max: 23 },
+  daily_free_minutes: { min: 0, max: 1440 },
+  ielts_free_trial: { min: 0, max: 50 },
+  ielts_premium_daily_limit: { min: 0, max: 50 },
+};
+
+const TEXT_SETTINGS: Record<string, (raw: any) => string | { error: string }> = {
+  gemini_api_key: (raw) => {
+    const v = cleanPastedSecret(raw);
+    if (!v) return '';
+    if (/\s/.test(v)) return { error: "Kalit ichida bo'sh joy bor — faqat kalitning o'zini nusxalang" };
+    if (v.length < 20) return { error: `Kalit juda qisqa (${v.length} belgi, kamida 20 kerak)` };
+    if (v.length > 500) return { error: 'Kalit juda uzun' };
+    return v;
+  },
+
+  gemini_model: (raw) => {
+    const v = String(raw).trim();
+    if (!v) return '';
+    if (!/^[a-z0-9.-]{3,80}$/i.test(v)) {
+      return { error: `Model nomi noto'g'ri: "${v.slice(0, 40)}"` };
+    }
+    return v;
+  },
+};
+
+const SECRET_KEYS = new Set(['gemini_api_key']);
+
+const router = Router();
+
+router.get('/settings', async (_req: Request, res: Response) => {
+  const [settings, ai] = await Promise.all([getAllSettings(), describeKey()]);
+  return res.json({ settings, ai });
+});
+
+router.put('/settings', async (req: Request, res: Response) => {
+  const body = (req.body as any) || {};
+  const updates: Array<[string, any]> = [];
+
+  for (const [key, range] of Object.entries(INT_SETTINGS)) {
+    if (body[key] === undefined) continue;
+    const n = parseInt(body[key], 10);
+    if (Number.isNaN(n) || n < range.min || n > range.max) {
+      return res.status(400).json({ error: `${key} must be ${range.min}-${range.max}` });
+    }
+    updates.push([key, n]);
+  }
+
+  for (const [key, normalize] of Object.entries(TEXT_SETTINGS)) {
+    if (body[key] === undefined) continue;
+    const value = normalize(body[key]);
+
+    if (value && typeof value === 'object' && 'error' in value) {
+      return res.status(400).json({ error: value.error });
+    }
+    if (value === null) {
+      return res.status(400).json({
+        error: SECRET_KEYS.has(key) ? 'Kalit qabul qilinmadi' : `${key} is invalid`,
+      });
+    }
+    updates.push([key, value]);
+  }
+
+  if (!updates.length) {
+    return res.status(400).json({ error: 'No known setting supplied' });
+  }
+
+  for (const [key, value] of updates) {
+    await setSetting(key, value);
+  }
+
+  const [settings, ai] = await Promise.all([getAllSettings(), describeKey()]);
+  return res.json({ settings, ai });
+});
+
+router.post('/settings/test-ai', async (_req: Request, res: Response) => {
+  const result = await testConnection();
+  return res.json(result);
+});
+
+router.get('/settings/ai-models', async (_req: Request, res: Response) => {
+  const result = await listModels();
+  return res.json(result);
+});
+
+export { router as adminSettingsRoutes };

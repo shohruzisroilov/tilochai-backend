@@ -1,0 +1,119 @@
+import { prisma } from '../db/prisma.js';
+
+const TOP_LIMIT = 10;
+const MIN_RATINGS = 3;
+
+function friendsClause(paramIdx: number): string {
+  const p = `$${paramIdx}`;
+  return `AND (u.id = ${p} OR u.id IN (
+     SELECT CASE WHEN fs.user_a_id = ${p} THEN fs.user_b_id ELSE fs.user_a_id END
+     FROM sessions fs
+     WHERE (fs.user_a_id = ${p} OR fs.user_b_id = ${p}) AND fs.status = 'ended'
+   ))`;
+}
+
+export interface MostActiveUser {
+  id: string;
+  display_name: string | null;
+  username: string | null;
+  avatar_url: string | null;
+  level: number;
+  session_count: number;
+  total_minutes: number;
+}
+
+export interface TopRatedUser {
+  id: string;
+  display_name: string | null;
+  username: string | null;
+  avatar_url: string | null;
+  level: number;
+  avg_rating: number;
+  rating_count: number;
+}
+
+export async function getMostActive({
+  scope = 'all',
+  userId = null,
+  limit = TOP_LIMIT,
+}: {
+  scope?: 'all' | 'weekly' | 'friends';
+  userId?: string | null;
+  limit?: number;
+} = {}): Promise<MostActiveUser[]> {
+  const params: any[] = [limit];
+  const timeClause = scope === 'weekly' ? `AND s.ended_at > now() - interval '7 days'` : '';
+  let friendFilter = '';
+  if (scope === 'friends' && userId) {
+    params.push(userId);
+    friendFilter = friendsClause(params.length);
+  }
+
+  const query = `
+    SELECT
+       u.id, u.display_name, u.username, u.avatar_url, u.level,
+       COUNT(DISTINCT s.id)::int AS session_count,
+       COALESCE(SUM(
+         LEAST(EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) / 60, 60)
+       ), 0)::int AS total_minutes
+     FROM users u
+     JOIN sessions s
+       ON (s.user_a_id = u.id OR s.user_b_id = u.id)
+      AND s.status = 'ended'
+      AND s.ended_at IS NOT NULL
+      AND s.started_at IS NOT NULL
+      ${timeClause}
+     WHERE u.telegram_id IS NOT NULL
+       ${friendFilter}
+     GROUP BY u.id
+     HAVING COUNT(DISTINCT s.id) > 0
+     ORDER BY total_minutes DESC, session_count DESC
+     LIMIT $1
+  `;
+
+  return await prisma.$queryRawUnsafe<MostActiveUser[]>(query, ...params);
+}
+
+export async function getTopRated({
+  scope = 'all',
+  userId = null,
+  limit = TOP_LIMIT,
+}: {
+  scope?: 'all' | 'weekly' | 'friends';
+  userId?: string | null;
+  limit?: number;
+} = {}): Promise<TopRatedUser[]> {
+  const minRatings = scope === 'all' ? MIN_RATINGS : 1;
+  const params: any[] = [limit, minRatings];
+  const timeClause = scope === 'weekly' ? `AND r.created_at > now() - interval '7 days'` : '';
+  let friendFilter = '';
+  if (scope === 'friends' && userId) {
+    params.push(userId);
+    friendFilter = friendsClause(params.length);
+  }
+
+  const query = `
+    SELECT
+       u.id, u.display_name, u.username, u.avatar_url, u.level,
+       ROUND(AVG(r.score), 1)::numeric(3,1) AS avg_rating,
+       COUNT(r.id)::int AS rating_count
+     FROM users u
+     JOIN ratings r ON r.rated_id = u.id ${timeClause}
+     WHERE u.telegram_id IS NOT NULL
+       ${friendFilter}
+     GROUP BY u.id
+     HAVING COUNT(r.id) >= $2
+     ORDER BY avg_rating DESC, rating_count DESC
+     LIMIT $1
+  `;
+
+  return await prisma.$queryRawUnsafe<TopRatedUser[]>(query, ...params);
+}
+
+export async function getLeaderboard(options: { scope?: 'all' | 'weekly' | 'friends'; userId?: string | null; limit?: number } = {}) {
+  const [mostActive, topRated] = await Promise.all([
+    getMostActive(options),
+    getTopRated(options),
+  ]);
+  return { mostActive, topRated };
+}
