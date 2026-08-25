@@ -181,9 +181,9 @@ async function processWithGemini(options: {
   if (!apiKey) {
     throw new Error('Gemini API Key belgilanmagan. Admin paneldan API kalitni kiriting.');
   }
-  const rawModel = (await getSetting('gemini_model')) || 'gemini-2.0-flash';
-  const primaryModel = String(rawModel).trim().replace(/^models\//, '') || 'gemini-2.0-flash';
-  const candidateModels = Array.from(new Set([primaryModel, 'gemini-1.5-flash', 'gemini-2.0-flash', 'gemini-1.5-pro', 'gemini-2.5-flash']));
+  const rawModel = (await getSetting('gemini_model')) || 'gemini-3.5-flash-lite';
+  const primaryModel = String(rawModel).trim().replace(/^models\//, '') || 'gemini-3.5-flash-lite';
+  const candidateModels = Array.from(new Set([primaryModel, 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-2.5-flash']));
 
   let userText = options.userInputText || '';
 
@@ -278,9 +278,9 @@ export async function testAiConnection(): Promise<{ ok: boolean; provider?: stri
     const rawKey = await getSetting('gemini_api_key');
     const apiKey = String(rawKey || '').trim();
     if (!apiKey) return { ok: false, error: 'Gemini API Key kiritilmagan' };
-    const rawModel = (await getSetting('gemini_model')) || 'gemini-2.0-flash';
-    const primaryModel = String(rawModel).trim().replace(/^models\//, '') || 'gemini-2.0-flash';
-    const candidateModels = Array.from(new Set([primaryModel, 'gemini-1.5-flash', 'gemini-2.0-flash', 'gemini-1.5-pro', 'gemini-2.5-flash']));
+    const rawModel = (await getSetting('gemini_model')) || 'gemini-3.5-flash-lite';
+    const primaryModel = String(rawModel).trim().replace(/^models\//, '') || 'gemini-3.5-flash-lite';
+    const candidateModels = Array.from(new Set([primaryModel, 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-2.5-flash']));
 
     let lastError = '';
     for (const modelCandidate of candidateModels) {

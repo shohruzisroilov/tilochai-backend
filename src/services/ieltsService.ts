@@ -2,14 +2,14 @@ import { GoogleGenAI, ApiError, Type } from '@google/genai';
 import { getSetting, maskSecret } from './settingsService.js';
 import appConfig from '../config/env.js';
 
-const FALLBACK_MODEL = 'gemini-1.5-flash';
+const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 
 const MODEL_PREFERENCE = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
   'gemini-1.5-flash',
-  'gemini-2.0-flash',
   'gemini-1.5-pro',
-  'gemini-2.0-flash-lite',
-  'gemini-1.5-flash-8b',
+  'gemini-2.5-flash',
 ];
 
 const PRICEY_RE = /(pro|ultra|thinking)/i;

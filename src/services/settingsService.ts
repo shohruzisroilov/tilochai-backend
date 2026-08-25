@@ -10,7 +10,7 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   openai_api_key: '',
   openai_model: 'gpt-4o-mini',
   gemini_api_key: '',
-  gemini_model: 'gemini-1.5-flash',
+  gemini_model: 'gemini-3.5-flash-lite',
   ielts_free_trial: '3',
   ielts_premium_daily_limit: '5',
 };
