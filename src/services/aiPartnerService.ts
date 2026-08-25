@@ -261,16 +261,18 @@ export async function testAiConnection(): Promise<{ ok: boolean; provider?: stri
         if (res.ok) {
           return { ok: true, provider: 'gemini', model: modelCandidate };
         }
-        const errText = await res.text();
-        if (res.status === 400 || res.status === 403) {
-          return { ok: false, error: 'Gemini API Key xato yoki Google Cloud konsolda yaroqsiz.' };
+        const errData: any = await res.json().catch(() => ({}));
+        const googleMsg = errData?.error?.message || `Status ${res.status}`;
+        
+        if (res.status === 400 && /API_KEY_INVALID|API key/i.test(googleMsg)) {
+          return { ok: false, error: 'Gemini API Key yaroqsiz yoki Google konsolda faol emas.' };
         }
-        lastError = `Gemini xatosi (${res.status}): ${errText.slice(0, 100)}`;
+        lastError = googleMsg;
       } catch (err: any) {
         lastError = err?.message || 'Gemini serveriga bog‘lanib bo‘lmadi';
       }
     }
-    return { ok: false, error: `Gemini modellari topilmadi. (${lastError})` };
+    return { ok: false, error: `Gemini xatosi: ${lastError}` };
   } else {
     const apiKey = await getSetting('openai_api_key');
     if (!apiKey) return { ok: false, error: 'OpenAI API Key kiritilmagan' };
