@@ -7,12 +7,12 @@ import { validateQuery } from '../middleware/validate.js';
 const router = Router();
 
 const leaderboardQuerySchema = z.object({
-  scope: z.enum(['all', 'weekly', 'friends']).optional(),
+  scope: z.enum(['today', 'weekly', 'monthly', 'all', 'friends']).optional(),
 });
 
 router.get('/leaderboard', authenticate, validateQuery(leaderboardQuerySchema), async (req: Request, res: Response) => {
-  const query = req.query as { scope?: 'all' | 'weekly' | 'friends' };
-  const scope = query.scope || 'all';
+  const query = req.query as { scope?: 'today' | 'weekly' | 'monthly' | 'all' | 'friends' };
+  const scope = query.scope || 'today';
   const data = await getLeaderboard({ scope, userId: req.user!.userId });
   return res.json(data);
 });

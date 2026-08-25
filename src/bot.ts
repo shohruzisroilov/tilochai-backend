@@ -182,6 +182,16 @@ export function createBot(): Telegraf | null {
     'Speak English with real people. Find a speaking partner and practice together.'
   ).catch(console.warn);
 
+  if (MINI_APP_URL) {
+    bot.telegram.setChatMenuButton({
+      menuButton: {
+        type: 'web_app',
+        text: 'Open',
+        web_app: { url: MINI_APP_URL },
+      },
+    }).catch(console.warn);
+  }
+
   bot.start(async (ctx) => {
     const telegramId = ctx.from?.id;
 

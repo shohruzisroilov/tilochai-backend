@@ -74,17 +74,44 @@ router.get('/me', async (req: Request, res: Response) => {
     return res.status(404).json({ error: 'User not found' });
   }
 
-  const statsRows = await prisma.$queryRaw<Array<{ total_sessions: number; total_minutes: number; avg_rating: number }>>`
+  const statsRows = await prisma.$queryRaw<Array<{
+    total_sessions: number;
+    total_minutes: number;
+    unique_partners: number;
+    avg_rating: number;
+    rating_count: number;
+  }>>`
     SELECT
-       COUNT(DISTINCT s.id)::int                                     AS total_sessions,
-       COALESCE(SUM(
-         LEAST(EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) / 60, 60)
-       ), 0)::int                                                    AS total_minutes,
-       COALESCE(AVG(r.score), 0)::numeric(3,1)                      AS avg_rating
-     FROM sessions s
-     LEFT JOIN ratings r ON r.rated_id = ${userId}::uuid AND r.session_id = s.id
-     WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
-       AND s.status = 'ended'
+       (
+         SELECT COUNT(DISTINCT s.id)::int
+         FROM sessions s
+         WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
+           AND s.status = 'ended'
+       ) AS total_sessions,
+       (
+         SELECT COALESCE(SUM(
+           LEAST(EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) / 60, 60)
+         ), 0)::int
+         FROM sessions s
+         WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
+           AND s.status = 'ended'
+       ) AS total_minutes,
+       (
+         SELECT COUNT(DISTINCT CASE WHEN s.user_a_id = ${userId}::uuid THEN s.user_b_id ELSE s.user_a_id END)::int
+         FROM sessions s
+         WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
+           AND s.status = 'ended'
+       ) AS unique_partners,
+       (
+         SELECT COALESCE(AVG(score), 0)::numeric(3,1)
+         FROM ratings
+         WHERE rated_id = ${userId}::uuid
+       ) AS avg_rating,
+       (
+         SELECT COUNT(*)::int
+         FROM ratings
+         WHERE rated_id = ${userId}::uuid
+       ) AS rating_count
   `;
 
   const recentSessionsRows = await prisma.$queryRaw<Array<any>>`
@@ -287,6 +314,32 @@ router.put('/me/notifications', validateBody(updateNotificationsSchema), async (
   });
 
   return res.json({ user: sanitizeUser(updatedUser) });
+});
+
+router.get('/me/ratings', async (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+
+  const ratings = await prisma.$queryRaw<Array<{
+    id: string;
+    score: number;
+    created_at: string;
+    rater_name: string | null;
+    rater_avatar_url: string | null;
+  }>>`
+    SELECT
+       r.id,
+       r.score,
+       r.created_at,
+       u.display_name AS rater_name,
+       u.avatar_url AS rater_avatar_url
+     FROM ratings r
+     LEFT JOIN users u ON u.id = r.rater_id
+     WHERE r.rated_id = ${userId}::uuid
+     ORDER BY r.created_at DESC
+     LIMIT 50
+  `;
+
+  return res.json({ ratings });
 });
 
 export { router as userRoutes };

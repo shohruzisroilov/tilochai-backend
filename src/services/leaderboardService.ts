@@ -33,16 +33,23 @@ export interface TopRatedUser {
 }
 
 export async function getMostActive({
-  scope = 'all',
+  scope = 'today',
   userId = null,
   limit = TOP_LIMIT,
 }: {
-  scope?: 'all' | 'weekly' | 'friends';
+  scope?: 'today' | 'weekly' | 'monthly' | 'all' | 'friends';
   userId?: string | null;
   limit?: number;
 } = {}): Promise<MostActiveUser[]> {
   const params: any[] = [limit];
-  const timeClause = scope === 'weekly' ? `AND s.ended_at > now() - interval '7 days'` : '';
+  const timeClause =
+    scope === 'today'
+      ? `AND s.ended_at >= CURRENT_DATE`
+      : scope === 'monthly'
+      ? `AND s.ended_at > now() - interval '30 days'`
+      : scope === 'all'
+      ? ''
+      : `AND s.ended_at > now() - interval '7 days'`;
   let friendFilter = '';
   if (scope === 'friends' && userId) {
     params.push(userId);
@@ -75,17 +82,24 @@ export async function getMostActive({
 }
 
 export async function getTopRated({
-  scope = 'all',
+  scope = 'today',
   userId = null,
   limit = TOP_LIMIT,
 }: {
-  scope?: 'all' | 'weekly' | 'friends';
+  scope?: 'today' | 'weekly' | 'monthly' | 'all' | 'friends';
   userId?: string | null;
   limit?: number;
 } = {}): Promise<TopRatedUser[]> {
   const minRatings = scope === 'all' ? MIN_RATINGS : 1;
   const params: any[] = [limit, minRatings];
-  const timeClause = scope === 'weekly' ? `AND r.created_at > now() - interval '7 days'` : '';
+  const timeClause =
+    scope === 'today'
+      ? `AND r.created_at >= CURRENT_DATE`
+      : scope === 'monthly'
+      ? `AND r.created_at > now() - interval '30 days'`
+      : scope === 'all'
+      ? ''
+      : `AND r.created_at > now() - interval '7 days'`;
   let friendFilter = '';
   if (scope === 'friends' && userId) {
     params.push(userId);
@@ -110,7 +124,7 @@ export async function getTopRated({
   return await prisma.$queryRawUnsafe<TopRatedUser[]>(query, ...params);
 }
 
-export async function getLeaderboard(options: { scope?: 'all' | 'weekly' | 'friends'; userId?: string | null; limit?: number } = {}) {
+export async function getLeaderboard(options: { scope?: 'today' | 'weekly' | 'monthly' | 'all' | 'friends'; userId?: string | null; limit?: number } = {}) {
   const [mostActive, topRated] = await Promise.all([
     getMostActive(options),
     getTopRated(options),
