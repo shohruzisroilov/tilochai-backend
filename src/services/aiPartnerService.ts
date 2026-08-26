@@ -16,6 +16,7 @@ export interface AIPartnerTurnResult {
   transcription: string;
   aiResponse: string;
   providerUsed: string;
+  audioUrl?: string | null;
 }
 
 function buildLevelSystemPrompt(userLevel?: string | number): string {
@@ -104,25 +105,37 @@ export async function processAIPartnerTurn(options: {
   const primaryProvider = (await getSetting('ai_provider')) || 'openai';
   const secondaryProvider = primaryProvider === 'openai' ? 'gemini' : 'openai';
 
+  let turnResult: AIPartnerTurnResult;
   try {
     if (primaryProvider === 'gemini') {
-      return await processWithGemini(options);
+      turnResult = await processWithGemini(options);
     } else {
-      return await processWithOpenAI(options);
+      turnResult = await processWithOpenAI(options);
     }
   } catch (err: any) {
     console.warn(`[AIPartner] Primary provider (${primaryProvider}) failed: ${err?.message}. Attempting fallback to ${secondaryProvider}...`);
     try {
       if (secondaryProvider === 'gemini') {
-        return await processWithGemini(options);
+        turnResult = await processWithGemini(options);
       } else {
-        return await processWithOpenAI(options);
+        turnResult = await processWithOpenAI(options);
       }
     } catch (err2: any) {
       console.error(`[AIPartner] Secondary provider (${secondaryProvider}) also failed: ${err2?.message}`);
       throw err;
     }
   }
+
+  if (turnResult?.aiResponse) {
+    try {
+      const audioUrl = await generateTTSAudio(turnResult.aiResponse);
+      if (audioUrl) turnResult.audioUrl = audioUrl;
+    } catch (ttsErr) {
+      console.warn('[AIPartner] Pre-generating TTS audio failed:', ttsErr);
+    }
+  }
+
+  return turnResult;
 }
 
 async function processWithOpenAI(options: {

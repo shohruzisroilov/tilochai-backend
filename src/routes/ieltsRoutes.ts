@@ -51,23 +51,94 @@ const _grading = new Map<string, Promise<any>>();
 const router = Router();
 router.use(authenticate);
 
-router.get('/status', async (_req: Request, res: Response) => {
-  return res.json({
-    enabled: false,
-    remaining: 0,
-    limit: 0,
-    lifetime: true,
-    isPremium: false,
-    active: null,
-  });
+router.get('/status', async (req: Request, res: Response) => {
+  try {
+    const userId = req.user!.userId;
+    const user = await loadUser(userId);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    const enabled = await isAiEnabled();
+    const q = await quota(user);
+
+    const activeTest = await prisma.ieltsTest.findFirst({
+      where: { userId, status: 'active' },
+      select: { id: true },
+    });
+
+    return res.json({
+      enabled,
+      remaining: q.remaining,
+      limit: q.limit,
+      lifetime: q.lifetime,
+      isPremium: user.isPremium,
+      active: activeTest ? activeTest.id : null,
+    });
+  } catch (err: any) {
+    console.error('[ielts-status] error:', err);
+    return res.status(500).json({ error: 'Failed to fetch IELTS status' });
+  }
 });
 
 const createTestSchema = z.object({
   mode: z.enum(['quick', 'full']).optional(),
 }).optional();
 
-router.post('/tests', validateBody(createTestSchema as any), async (_req: Request, res: Response) => {
-  return res.status(403).json({ error: 'IELTS mock is currently disabled' });
+router.post('/tests', validateBody(createTestSchema as any), async (req: Request, res: Response) => {
+  try {
+    const userId = req.user!.userId;
+    if (!(await isAiEnabled())) {
+      return res.status(503).json({ error: 'IELTS Mock Exam is currently unavailable' });
+    }
+
+    const user = await loadUser(userId);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    const q = await quota(user);
+    
+    // Check active test first (allow resuming active test even if quota was consumed)
+    let test = await prisma.ieltsTest.findFirst({
+      where: { userId, status: 'active' },
+    });
+
+    if (!test) {
+      if (q.remaining <= 0) {
+        return res.status(403).json({
+          error: user.isPremium
+            ? 'Bugungi IELTS Mock limiti tugadi (Kunlik limit: 3/3).'
+            : 'IELTS Mock bepul limiti tugadi (3/3). Cheksiz imtihon uchun Premium ga o\'ting!',
+          limitReached: true,
+        });
+      }
+
+      const mode = (req.body?.mode as 'quick' | 'full') || 'full';
+      const set = pickSet();
+      test = await prisma.ieltsTest.create({
+        data: {
+          userId,
+          setId: set.id,
+          mode,
+          status: 'active',
+          step: 0,
+        },
+      });
+    }
+
+    const fullTest = await loadTest(test.id, userId);
+    if (!fullTest) return res.status(500).json({ error: 'Failed to load test' });
+
+    return res.json({
+      testId: fullTest.id,
+      setId: fullTest.setId,
+      title: fullTest.set.title,
+      status: fullTest.status,
+      mode: fullTest.mode,
+      ...progress(fullTest.script),
+      step: stepPayload(fullTest.script, fullTest.step),
+    });
+  } catch (err: any) {
+    console.error('[ielts-create-test] error:', err);
+    return res.status(500).json({ error: 'Failed to start IELTS test' });
+  }
 });
 
 const idParamSchema = z.object({
