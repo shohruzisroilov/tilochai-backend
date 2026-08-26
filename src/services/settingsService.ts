@@ -13,6 +13,8 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   gemini_model: 'gemini-3.5-flash-lite',
   ielts_free_trial: '3',
   ielts_premium_daily_limit: '3',
+  cefr_free_trial: '3',
+  cefr_premium_daily_limit: '3',
 };
 
 export const SECRET_SETTINGS = new Set(['gemini_api_key', 'openai_api_key']);

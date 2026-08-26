@@ -1,5 +1,5 @@
 import { prisma } from '../db/prisma.js';
-import { getSetting } from './settingsService.js';
+import { getSettingInt } from './settingsService.js';
 
 const TZ = 'Asia/Tashkent';
 
@@ -22,8 +22,7 @@ export async function cefrQuota(user: CefrUserInfo): Promise<CefrQuotaStatus> {
   const isPremium = Boolean(user.isPremium);
 
   if (isPremium) {
-    const rawLimit = await getSetting('cefr_premium_daily_limit');
-    const limit = rawLimit ? parseInt(rawLimit, 10) : 3;
+    const limit = await getSettingInt('cefr_premium_daily_limit', { min: 1, max: 50 });
     const used = user.usedToday || 0;
     const remaining = Math.max(0, limit - used);
 
@@ -35,8 +34,7 @@ export async function cefrQuota(user: CefrUserInfo): Promise<CefrQuotaStatus> {
       trialUsed: user.cefrTrialUsed || 0,
     };
   } else {
-    const rawTrial = await getSetting('cefr_free_trial');
-    const limit = rawTrial ? parseInt(rawTrial, 10) : 3;
+    const limit = await getSettingInt('cefr_free_trial', { min: 1, max: 50 });
     const trialUsed = user.cefrTrialUsed || 0;
     const remaining = Math.max(0, limit - trialUsed);
 
