@@ -46,6 +46,15 @@ export function sanitizeUser(user: any) {
   const todayStr = new Date().toISOString().slice(0, 10);
   const resetStr = getDailyResetDateString(user.dailyResetAt || user.daily_reset_at);
 
+  const now = new Date();
+  const rawUntil = user.premiumUntil || user.premium_until;
+  const untilDate = rawUntil ? new Date(rawUntil) : null;
+
+  let isPremiumActive = Boolean(user.isPremium || user.is_premium);
+  if (untilDate) {
+    isPremiumActive = untilDate > now;
+  }
+
   return {
     id: user.id,
     displayName: user.displayName || user.display_name,
@@ -56,11 +65,11 @@ export function sanitizeUser(user: any) {
     level: user.level,
     gender: user.gender || null,
     isOnline: user.isOnline ?? user.is_online ?? false,
-    isPremium: user.isPremium ?? user.is_premium ?? false,
+    isPremium: isPremiumActive,
     dailyMinutes: resetStr === todayStr ? (user.dailyMinutes || user.daily_minutes || 0) : 0,
-    dailyLimit: getSettingIntSync('daily_free_minutes'),
+    dailyLimit: isPremiumActive ? 0 : getSettingIntSync('daily_free_minutes'),
     primeTimeHour: getSettingIntSync('prime_time_hour'),
-    premiumUntil: user.premiumUntil || user.premium_until || null,
+    premiumUntil: untilDate ? untilDate.toISOString() : null,
     referralCode: user.referralCode || user.referral_code || null,
     referralCount: user.referralCount || user.referral_count || 0,
     matchPingsEnabled: (user.matchPingsEnabled ?? user.match_pings_enabled) !== false,
