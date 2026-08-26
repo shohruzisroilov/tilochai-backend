@@ -165,7 +165,7 @@ async function sendPrimeTimePing(hours: number[]) {
        AND u.unanswered_pings < ${MAX_UNANSWERED_PINGS}
        AND (u.notif_count_date IS DISTINCT FROM (now() AT TIME ZONE ${TZ})::date)
        AND (u.last_primetime_at IS NULL
-            OR u.last_primetime_at < now() - interval '20 hours')
+            OR u.last_primetime_at < now() - interval '68 hours')
      GROUP BY u.id, u.telegram_id, u.display_name, u.username
      HAVING max(s.ended_at) > now() - interval '14 days'
   `;

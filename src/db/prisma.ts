@@ -49,7 +49,7 @@ export async function ensureDbSchema(): Promise<void> {
         ('ielts_premium_daily_limit', '3', NOW()),
         ('cefr_free_trial', '3', NOW()),
         ('cefr_premium_daily_limit', '3', NOW())
-      ON CONFLICT (key) DO UPDATE SET value = '3', updated_at = NOW();
+      ON CONFLICT (key) DO NOTHING;
 
       CREATE TABLE IF NOT EXISTS cefr_tests (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -75,7 +75,22 @@ export async function ensureDbSchema(): Promise<void> {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         CONSTRAINT cefr_answers_test_id_step_key UNIQUE (test_id, step)
       );
+
+      CREATE TABLE IF NOT EXISTS user_vocabulary_bank (
+        id SERIAL PRIMARY KEY,
+        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        word VARCHAR(255) NOT NULL,
+        meaning TEXT,
+        example TEXT,
+        category VARCHAR(50) DEFAULT 'vocab',
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
     `);
+    try {
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE user_vocabulary_bank ALTER COLUMN user_id TYPE UUID USING user_id::text::uuid;`
+      );
+    } catch {}
     clearSettingsCache();
     console.log('[DB] Schema auto-migration checked successfully');
   } catch (err: any) {

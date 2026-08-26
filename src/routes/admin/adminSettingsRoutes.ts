@@ -9,6 +9,8 @@ const INT_SETTINGS = {
   daily_free_minutes: { min: 0, max: 1440 },
   ielts_free_trial: { min: 0, max: 50 },
   ielts_premium_daily_limit: { min: 0, max: 50 },
+  cefr_free_trial: { min: 0, max: 50 },
+  cefr_premium_daily_limit: { min: 0, max: 50 },
 };
 
 const TEXT_SETTINGS: Record<string, (raw: any) => string | { error: string }> = {

@@ -66,7 +66,7 @@ export function formatTime(minutes: number): string {
   return `${h}h ${m}m`;
 }
 
-export const MAX_UNANSWERED_PINGS = 5;
+export const MAX_UNANSWERED_PINGS = 2;
 
 export function resetPingFatigue(userIds: string | string[]): Promise<any> {
   const ids = (Array.isArray(userIds) ? userIds : [userIds]).filter(Boolean);

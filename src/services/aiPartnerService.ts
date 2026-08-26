@@ -265,7 +265,7 @@ async function processWithGemini(options: {
   }
   const rawModel = (await getSetting('gemini_model')) || 'gemini-3.5-flash-lite';
   const primaryModel = String(rawModel).trim().replace(/^models\//, '') || 'gemini-3.5-flash-lite';
-  const candidateModels = Array.from(new Set([primaryModel, 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-2.5-flash']));
+  const candidateModels = Array.from(new Set([primaryModel, 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-pro']));
 
   let userText = options.userInputText || '';
   const systemPrompt = buildLevelSystemPrompt(options.userLevel);
@@ -361,7 +361,7 @@ export async function testAiConnection(): Promise<{ ok: boolean; provider?: stri
     if (!apiKey) return { ok: false, error: 'Gemini API Key is not configured' };
     const rawModel = (await getSetting('gemini_model')) || 'gemini-3.5-flash-lite';
     const primaryModel = String(rawModel).trim().replace(/^models\//, '') || 'gemini-3.5-flash-lite';
-    const candidateModels = Array.from(new Set([primaryModel, 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-2.5-flash']));
+    const candidateModels = Array.from(new Set([primaryModel, 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-pro']));
 
     let lastError = '';
     for (const modelCandidate of candidateModels) {

@@ -192,6 +192,21 @@ export function createBot(): Telegraf | null {
     }).catch(console.warn);
   }
 
+  bot.on('my_chat_member', async (ctx) => {
+    const telegramId = ctx.from?.id;
+    if (!telegramId) return;
+
+    const newStatus = ctx.myChatMember?.new_chat_member?.status;
+    const isBlocked = newStatus === 'kicked' || newStatus === 'left';
+
+    prisma.user
+      .updateMany({
+        where: { telegramId: BigInt(telegramId) },
+        data: { botBlocked: isBlocked },
+      })
+      .catch((err: any) => console.error('Error updating botBlocked on my_chat_member event:', err));
+  });
+
   bot.start(async (ctx) => {
     const telegramId = ctx.from?.id;
 

@@ -133,22 +133,38 @@ Evaluate accurately and objectively. Output valid JSON in the requested schema.`
     }
   });
 
-  const response = await client.models.generateContent({
-    model,
-    contents: [{ role: 'user', parts: contentsParts }],
-    config: {
-      maxOutputTokens: 2500,
-      temperature: 0.2,
-      responseMimeType: 'application/json',
-      responseSchema: CEFR_FEEDBACK_SCHEMA as any,
-    },
-  });
+  const candidateModels = Array.from(new Set([model, 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash']));
+  let lastErr: any = null;
+  let responseText = '';
 
-  const text = String(response.text || '').trim();
+  for (const m of candidateModels) {
+    try {
+      const response = await client.models.generateContent({
+        model: m,
+        contents: [{ role: 'user', parts: contentsParts }],
+        config: {
+          maxOutputTokens: 2500,
+          temperature: 0.2,
+          responseMimeType: 'application/json',
+          responseSchema: CEFR_FEEDBACK_SCHEMA as any,
+        },
+      });
+      responseText = String(response.text || '').trim();
+      if (responseText) break;
+    } catch (err: any) {
+      lastErr = err;
+      console.warn(`[cefr-service] Model "${m}" failed: ${err?.message}. Retrying next...`);
+    }
+  }
+
+  if (!responseText) {
+    throw lastErr || new Error('Failed to generate CEFR grading response from Gemini API');
+  }
+
   try {
-    return JSON.parse(text);
+    return JSON.parse(responseText);
   } catch (err) {
-    console.error('[cefr-service] Json parse error:', text);
+    console.error('[cefr-service] Json parse error:', responseText);
     throw new Error('Failed to parse CEFR feedback JSON');
   }
 }

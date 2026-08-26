@@ -110,13 +110,14 @@ router.post(
   authMiddleware,
   async (req: Request, res: Response) => {
     try {
-      const userId = (req as any).user?.id || (req as any).userId;
+      const userId = (req as any).user?.userId || (req as any).user?.id || (req as any).userId;
       const { word, meaning, example, category } = req.body || {};
       if (!word) return res.status(400).json({ ok: false, error: 'word is required' });
+      if (!userId) return res.status(401).json({ ok: false, error: 'Unauthorized' });
 
       await prisma.$executeRawUnsafe(
-        `INSERT INTO user_vocabulary_bank (user_id, word, meaning, example, category) VALUES ($1, $2, $3, $4, $5)`,
-        BigInt(userId),
+        `INSERT INTO user_vocabulary_bank (user_id, word, meaning, example, category) VALUES ($1::uuid, $2, $3, $4, $5)`,
+        String(userId),
         String(word),
         String(meaning || ''),
         String(example || ''),
@@ -137,10 +138,12 @@ router.get(
   authMiddleware,
   async (req: Request, res: Response) => {
     try {
-      const userId = (req as any).user?.id || (req as any).userId;
+      const userId = (req as any).user?.userId || (req as any).user?.id || (req as any).userId;
+      if (!userId) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+
       const items: any = await prisma.$queryRawUnsafe(
-        `SELECT id, word, meaning, example, category, created_at FROM user_vocabulary_bank WHERE user_id = $1 ORDER BY id DESC`,
-        BigInt(userId)
+        `SELECT id, word, meaning, example, category, created_at FROM user_vocabulary_bank WHERE user_id = $1::uuid ORDER BY id DESC`,
+        String(userId)
       );
       return res.json({ ok: true, items: items || [] });
     } catch (err: any) {
@@ -156,12 +159,14 @@ router.delete(
   authMiddleware,
   async (req: Request, res: Response) => {
     try {
-      const userId = (req as any).user?.id || (req as any).userId;
+      const userId = (req as any).user?.userId || (req as any).user?.id || (req as any).userId;
+      if (!userId) return res.status(401).json({ ok: false, error: 'Unauthorized' });
       const { id } = req.params;
+
       await prisma.$executeRawUnsafe(
-        `DELETE FROM user_vocabulary_bank WHERE id = $1 AND user_id = $2`,
+        `DELETE FROM user_vocabulary_bank WHERE id = $1 AND user_id = $2::uuid`,
         parseInt(id, 10),
-        BigInt(userId)
+        String(userId)
       );
       return res.json({ ok: true, message: 'Deleted from vocabulary bank' });
     } catch (err: any) {

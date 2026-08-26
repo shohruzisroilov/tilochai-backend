@@ -1,6 +1,6 @@
 CREATE TABLE IF NOT EXISTS user_vocabulary_bank (
   id SERIAL PRIMARY KEY,
-  user_id BIGINT NOT NULL,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   word VARCHAR(255) NOT NULL,
   meaning TEXT,
   example TEXT,

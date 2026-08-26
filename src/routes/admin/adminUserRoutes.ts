@@ -12,16 +12,21 @@ const getUsersQuerySchema = z.object({
   q: z.string().optional(),
   page: z.coerce.number().optional(),
   limit: z.coerce.number().optional(),
+  filter: z.string().optional(),
 });
 
 router.get('/users', validateQuery(getUsersQuerySchema), async (req: Request, res: Response) => {
   const query = req.query as any;
   const q = query.q || '';
+  const filter = query.filter || '';
   const { limit: parsedLimit, offset } = parsePagination(query);
+
+  const isOnlyBlocked = filter === 'blocked';
 
   const countResult = await prisma.$queryRaw<Array<{ count: bigint }>>`
     SELECT COUNT(*)::bigint AS count FROM users
-    WHERE username ILIKE ${'%' + q + '%'} OR display_name ILIKE ${'%' + q + '%'} OR telegram_id::text ILIKE ${'%' + q + '%'}
+    WHERE (username ILIKE ${'%' + q + '%'} OR display_name ILIKE ${'%' + q + '%'} OR telegram_id::text ILIKE ${'%' + q + '%'})
+      AND (${!isOnlyBlocked} OR bot_blocked = true)
   `;
   const total = Number(countResult[0]?.count || 0);
 
@@ -29,7 +34,8 @@ router.get('/users', validateQuery(getUsersQuerySchema), async (req: Request, re
     SELECT id, telegram_id, username, display_name, native_lang, learning_lang, level, is_premium, premium_until,
            daily_minutes, daily_reset_at, created_at, is_online, bot_blocked, is_banned
     FROM users
-    WHERE username ILIKE ${'%' + q + '%'} OR display_name ILIKE ${'%' + q + '%'} OR telegram_id::text ILIKE ${'%' + q + '%'}
+    WHERE (username ILIKE ${'%' + q + '%'} OR display_name ILIKE ${'%' + q + '%'} OR telegram_id::text ILIKE ${'%' + q + '%'})
+      AND (${!isOnlyBlocked} OR bot_blocked = true)
     ORDER BY created_at DESC
     LIMIT ${parsedLimit} OFFSET ${offset}
   `;
