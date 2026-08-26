@@ -50,45 +50,53 @@ export async function cefrQuota(user: CefrUserInfo): Promise<CefrQuotaStatus> {
 
 export async function consumeCefrQuota(userId: string, isPremium: boolean): Promise<void> {
   if (isPremium) {
-    await prisma.$executeRaw`
-      UPDATE users
-       SET cefr_daily_count = CASE
-             WHEN cefr_daily_date IS DISTINCT FROM (now() AT TIME ZONE ${TZ})::date THEN 1
-             ELSE COALESCE(cefr_daily_count, 0) + 1
-           END,
-           cefr_daily_date = (now() AT TIME ZONE ${TZ})::date
-       WHERE id = ${userId}::uuid
-    `;
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { cefrDailyCount: true, cefrDailyDate: true },
+    });
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const userDateStr = user?.cefrDailyDate ? new Date(user.cefrDailyDate).toISOString().slice(0, 10) : null;
+    const newCount = userDateStr === todayStr ? (user?.cefrDailyCount || 0) + 1 : 1;
+
+    await prisma.user.update({
+      where: { id: userId },
+      data: {
+        cefrDailyCount: newCount,
+        cefrDailyDate: new Date(),
+      },
+    });
   } else {
-    await prisma.$executeRaw`
-      UPDATE users
-       SET cefr_trial_used = COALESCE(cefr_trial_used, 0) + 1
-       WHERE id = ${userId}::uuid
-    `;
+    await prisma.user.update({
+      where: { id: userId },
+      data: {
+        cefrTrialUsed: { increment: 1 },
+      },
+    });
   }
 }
 
 export async function loadUser(userId: string): Promise<CefrUserInfo | null> {
-  const rows = await prisma.$queryRaw<Array<{
-    id: string;
-    is_premium: boolean;
-    cefr_trial_used: number;
-    used_today: number;
-  }>>`
-    SELECT id, COALESCE(is_premium, false) as is_premium, COALESCE(cefr_trial_used, 0) as cefr_trial_used,
-           CASE WHEN cefr_daily_date = (now() AT TIME ZONE ${TZ})::date
-                THEN COALESCE(cefr_daily_count, 0) ELSE 0 END AS used_today
-      FROM users
-     WHERE id = ${userId}::uuid
-  `;
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      isPremium: true,
+      cefrTrialUsed: true,
+      cefrDailyCount: true,
+      cefrDailyDate: true,
+    },
+  });
 
-  if (!rows || rows.length === 0) return null;
-  const r = rows[0];
+  if (!user) return null;
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const userDateStr = user.cefrDailyDate ? new Date(user.cefrDailyDate).toISOString().slice(0, 10) : null;
+  const usedToday = userDateStr === todayStr ? (user.cefrDailyCount || 0) : 0;
 
   return {
-    id: r.id,
-    isPremium: Boolean(r.is_premium),
-    cefrTrialUsed: Number(r.cefr_trial_used || 0),
-    usedToday: Number(r.used_today || 0),
+    id: user.id,
+    isPremium: Boolean(user.isPremium),
+    cefrTrialUsed: user.cefrTrialUsed || 0,
+    usedToday,
   };
 }
