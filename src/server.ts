@@ -18,6 +18,7 @@ import { reviewRoutes } from './routes/reviewRoutes.js';
 import { leaderboardRoutes } from './routes/leaderboardRoutes.js';
 import { paymentsRoutes } from './routes/paymentsRoutes.js';
 import { ieltsRoutes } from './routes/ieltsRoutes.js';
+import cefrRoutes from './routes/cefrRoutes.js';
 import aiPartnerRoutes from './routes/aiPartnerRoutes.js';
 import { swaggerDocument, getSwaggerHtml } from './docs/swagger.js';
 
@@ -99,6 +100,7 @@ app.use(reviewRoutes);
 app.use(leaderboardRoutes);
 app.use('/payments', paymentsRoutes);
 app.use('/ielts', ieltsRoutes);
+app.use('/cefr', cefrRoutes);
 app.use('/ai-partner', aiPartnerRoutes);
 
 app.use((req: Request, res: Response) => {
