@@ -29,6 +29,10 @@ export async function verifyPassword(hash: string, plain: string): Promise<boole
 export async function ensureDbSchema(): Promise<void> {
   try {
     await prisma.$executeRawUnsafe(`
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS ielts_daily_count INT DEFAULT 0;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS ielts_daily_date DATE;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS ielts_trial_used INT DEFAULT 0;
+
       ALTER TABLE users ADD COLUMN IF NOT EXISTS cefr_daily_count INT DEFAULT 0;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS cefr_daily_date DATE;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS cefr_trial_used INT DEFAULT 0;
