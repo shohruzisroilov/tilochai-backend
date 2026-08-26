@@ -18,35 +18,35 @@ export interface AIPartnerTurnResult {
   providerUsed: string;
 }
 
-function buildLevelSystemPrompt(userLevel?: string): string {
+function buildLevelSystemPrompt(userLevel?: string | number): string {
   const lvl = String(userLevel || 'b1').toLowerCase();
 
   let levelInstruction = '';
-  if (lvl.includes('a1') || lvl.includes('beginner')) {
+  if (lvl.includes('a1') || lvl === '1' || lvl.includes('beginner')) {
     levelInstruction = `
 Target User Level: A1 (Elementary / Beginner).
 - Speak slowly and use VERY simple, clear English vocabulary and short sentences (1-2 basic sentences).
 - Avoid complex tenses or idioms. Use simple present and simple past only.
 - Be extremely encouraging and supportive!`;
-  } else if (lvl.includes('a2')) {
+  } else if (lvl.includes('a2') || lvl === '2') {
     levelInstruction = `
 Target User Level: A2 (Pre-Intermediate).
 - Use simple, everyday conversational vocabulary and clear 2-3 sentence responses.
 - Keep grammar straightforward and easy to understand.
 - Ask simple, direct follow-up questions.`;
-  } else if (lvl.includes('b1') || lvl.includes('intermediate')) {
+  } else if (lvl.includes('b1') || lvl === '3' || lvl.includes('intermediate')) {
     levelInstruction = `
 Target User Level: B1 (Intermediate).
 - Use natural, friendly conversational English with moderate vocabulary and standard sentence structures.
 - Introduce occasional useful idioms or collocations.
 - Keep the discussion engaging and interactive.`;
-  } else if (lvl.includes('b2')) {
+  } else if (lvl.includes('b2') || lvl === '4') {
     levelInstruction = `
 Target User Level: B2 (Upper-Intermediate).
 - Use rich, fluent, and expressive vocabulary with varied sentence structures.
 - Include natural native expressions, phrasal verbs, and IELTS Band 7.0 style phrasing.
 - Encourage deeper explanations in follow-up questions.`;
-  } else if (lvl.includes('c1') || lvl.includes('c2') || lvl.includes('advanced')) {
+  } else if (lvl.includes('c1') || lvl.includes('c2') || lvl === '5' || lvl.includes('advanced')) {
     levelInstruction = `
 Target User Level: C1/C2 (Advanced / Proficient).
 - Use sophisticated, academic, and highly idiomatic English (IELTS Band 8.0-9.0 level).
