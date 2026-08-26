@@ -26,8 +26,9 @@ router.post(
     try {
       const userId = (req as any).user?.userId || (req as any).user?.id || (req as any).userId;
 
+      let dbUser: any = null;
       if (userId) {
-        const dbUser = await prisma.user.findUnique({ where: { id: userId } });
+        dbUser = await prisma.user.findUnique({ where: { id: userId } });
         if (dbUser && !dbUser.isPremium) {
           const todayStr = new Date().toISOString().slice(0, 10);
           const resetStr = getDailyResetDateString(dbUser.dailyResetAt);
@@ -55,7 +56,7 @@ router.post(
         }
       }
 
-      const userLevel = req.body?.userLevel || (req as any).user?.level || 'b1';
+      const userLevel = req.body?.userLevel || dbUser?.level || (req as any).user?.level || 'b1';
 
       const result = await processAIPartnerTurn({
         userInputText: text,

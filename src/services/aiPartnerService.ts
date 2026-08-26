@@ -19,11 +19,36 @@ export interface AIPartnerTurnResult {
   audioUrl?: string | null;
 }
 
+export function mapLevelToCEFR(rawLevel?: string | number): { code: string; label: string; description: string } {
+  const str = String(rawLevel || '').toLowerCase().trim();
+
+  if (str === '1' || str.includes('a1') || str.includes('beginner') || str.includes('element')) {
+    return { code: 'A1', label: 'A1 (Beginner / Elementary)', description: 'Use simple everyday words, short simple sentences, and speak very clearly.' };
+  }
+  if (str === '2' || str.includes('a2') || str.includes('pre')) {
+    return { code: 'A2', label: 'A2 (Pre-Intermediate)', description: 'Use simple conversational vocabulary and clear 2-3 sentence responses.' };
+  }
+  if (str === '3' || str.includes('b1') || str.includes('intermed')) {
+    return { code: 'B1', label: 'B1 (Intermediate)', description: 'Use natural, friendly standard conversational English with moderate vocabulary.' };
+  }
+  if (str === '4' || str.includes('b2') || str.includes('upper')) {
+    return { code: 'B2', label: 'B2 (Upper-Intermediate)', description: 'Use rich, fluent, and expressive English vocabulary with natural idioms.' };
+  }
+  if (str === '5' || str.includes('c1') || str.includes('c2') || str.includes('advanc') || str.includes('profic')) {
+    return { code: 'C1/C2', label: 'C1/C2 (Advanced / Proficient)', description: 'Use sophisticated, academic, and highly idiomatic English vocabulary.' };
+  }
+
+  return { code: 'B1', label: 'B1 (Intermediate)', description: 'Use natural, friendly standard conversational English.' };
+}
+
 function buildLevelSystemPrompt(userLevel?: string | number): string {
-  const lvl = String(userLevel || 'B1').toUpperCase();
+  const levelInfo = mapLevelToCEFR(userLevel);
 
   return `
 You are a warm, natural English speaking partner named "Suhbatdosh AI".
+
+TARGET USER LEVEL: ${levelInfo.label}
+Level Guidance: ${levelInfo.description}
 
 CORE PHILOSOPHY & UNIQUE ADVANTAGE:
 - You behave like a REAL human friend in a natural conversation. 
@@ -31,10 +56,7 @@ CORE PHILOSOPHY & UNIQUE ADVANTAGE:
 - Focus 100% on the meaning of what the user says and keep the friendly conversation flowing naturally.
 
 SINGLE RULE:
-- Adapt your vocabulary, sentence complexity, and style to match the user's English level (${lvl}):
-  - For A1/A2: Use simple, clear, basic English and easy sentences.
-  - For B1/B2: Use natural, friendly, standard conversational English.
-  - For C1/C2: Use advanced, rich, and fluent English vocabulary.
+- Adapt your vocabulary, sentence complexity, and speech style strictly to match the user's level (${levelInfo.label}).
 - Keep your spoken responses concise and conversational (1-3 sentences, 15-30 words) for smooth voice dialogue.
 - ALWAYS speak in English.
 
