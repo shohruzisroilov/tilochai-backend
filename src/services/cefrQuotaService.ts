@@ -50,7 +50,7 @@ export async function cefrQuota(user: CefrUserInfo): Promise<CefrQuotaStatus> {
 
 export async function consumeCefrQuota(userId: string, isPremium: boolean): Promise<void> {
   if (isPremium) {
-    const user = await prisma.user.findUnique({
+    const user: any = await (prisma.user as any).findUnique({
       where: { id: userId },
       select: { cefrDailyCount: true, cefrDailyDate: true },
     });
@@ -58,7 +58,7 @@ export async function consumeCefrQuota(userId: string, isPremium: boolean): Prom
     const userDateStr = user?.cefrDailyDate ? new Date(user.cefrDailyDate).toISOString().slice(0, 10) : null;
     const newCount = userDateStr === todayStr ? (user?.cefrDailyCount || 0) + 1 : 1;
 
-    await prisma.user.update({
+    await (prisma.user as any).update({
       where: { id: userId },
       data: {
         cefrDailyCount: newCount,
@@ -66,7 +66,7 @@ export async function consumeCefrQuota(userId: string, isPremium: boolean): Prom
       },
     });
   } else {
-    await prisma.user.update({
+    await (prisma.user as any).update({
       where: { id: userId },
       data: {
         cefrTrialUsed: { increment: 1 },
@@ -76,7 +76,7 @@ export async function consumeCefrQuota(userId: string, isPremium: boolean): Prom
 }
 
 export async function loadUser(userId: string): Promise<CefrUserInfo | null> {
-  const user = await prisma.user.findUnique({
+  const user: any = await (prisma.user as any).findUnique({
     where: { id: userId },
     select: {
       id: true,
@@ -96,7 +96,7 @@ export async function loadUser(userId: string): Promise<CefrUserInfo | null> {
   return {
     id: user.id,
     isPremium: Boolean(user.isPremium),
-    cefrTrialUsed: user.cefrTrialUsed || 0,
-    usedToday,
+    cefrTrialUsed: Number(user.cefrTrialUsed || 0),
+    usedToday: Number(usedToday || 0),
   };
 }
