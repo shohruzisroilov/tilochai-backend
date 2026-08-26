@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import argon2 from 'argon2';
+import { clearSettingsCache } from '../services/settingsService.js';
 
 export const prisma = new PrismaClient();
 
@@ -42,6 +43,14 @@ export async function ensureDbSchema(): Promise<void> {
       UPDATE users SET ielts_trial_used = 0 WHERE ielts_trial_used IS NULL;
       UPDATE users SET ielts_daily_count = 0 WHERE ielts_daily_count IS NULL;
 
+      INSERT INTO app_settings (key, value, updated_at)
+      VALUES 
+        ('ielts_free_trial', '3', NOW()),
+        ('ielts_premium_daily_limit', '3', NOW()),
+        ('cefr_free_trial', '3', NOW()),
+        ('cefr_premium_daily_limit', '3', NOW())
+      ON CONFLICT (key) DO UPDATE SET value = '3', updated_at = NOW();
+
       CREATE TABLE IF NOT EXISTS cefr_tests (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -67,6 +76,7 @@ export async function ensureDbSchema(): Promise<void> {
         CONSTRAINT cefr_answers_test_id_step_key UNIQUE (test_id, step)
       );
     `);
+    clearSettingsCache();
     console.log('[DB] Schema auto-migration checked successfully');
   } catch (err: any) {
     console.error('[DB] Schema auto-migration warning:', err?.message);

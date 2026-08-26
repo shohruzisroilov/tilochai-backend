@@ -3,6 +3,10 @@ import { prisma } from '../db/prisma.js';
 const CACHE_TTL_MS = 60_000;
 const cache = new Map<string, { value: string; at: number }>();
 
+export function clearSettingsCache(): void {
+  cache.clear();
+}
+
 export const SETTING_DEFAULTS: Record<string, string> = {
   prime_time_hour: '20',
   daily_free_minutes: '10',
