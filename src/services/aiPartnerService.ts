@@ -398,13 +398,22 @@ export async function testAiConnection(): Promise<{ ok: boolean; provider?: stri
   }
 }
 
+// Phonetic correction for English TTS engine ("Suhbatdosh" -> "Soohbahtdosh")
+function formatPhoneticsForTTS(txt: string): string {
+  return txt
+    .replace(/Suhbatdosh AI/gi, 'Soohbahtdosh A I')
+    .replace(/Suhbatdosh/gi, 'Soohbahtdosh')
+    .replace(/Assalomu alaykum/gi, 'Ahssalohmoo ahlaykoom')
+    .replace(/Salom/gi, 'Sahlom')
+    .replace(/Rahmat/gi, 'Rahmat');
+}
+
 export async function generateTTSAudio(text: string): Promise<string | null> {
   const rawKey = await getSetting('openai_api_key');
   const apiKey = String(rawKey || '').trim();
   if (!apiKey) return null;
 
-  // Phonetic correction for English TTS engine ("Suhbatdosh" -> "Soh-bat-dosh")
-  const spokenText = text.replace(/Suhbatdosh/gi, 'Soh-bat-dosh');
+  const spokenText = formatPhoneticsForTTS(text);
 
   try {
     const res = await fetch('https://api.openai.com/v1/audio/speech', {
