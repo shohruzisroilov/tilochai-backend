@@ -197,7 +197,13 @@ async function isUserSubscribedToChannel(telegramId: string | bigint): Promise<b
   const botToken = appConfig.telegramBotToken;
   if (!botToken) return true;
   try {
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/getChatMember?chat_id=@shohruzblog&user_id=${telegramId.toString()}`);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 2500);
+    const res = await fetch(
+      `https://api.telegram.org/bot${botToken}/getChatMember?chat_id=@shohruzblog&user_id=${telegramId.toString()}`,
+      { signal: controller.signal }
+    );
+    clearTimeout(timeoutId);
     const data = (await res.json()) as any;
     if (data.ok && data.result) {
       const status = data.result.status;
