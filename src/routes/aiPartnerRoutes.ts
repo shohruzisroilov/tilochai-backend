@@ -1,6 +1,8 @@
 import { Router, Response, Request } from 'express';
 import { authMiddleware } from '../middleware/auth.js';
 import { processAIPartnerTurn, generateTTSAudio, isAIEnabled } from '../services/aiPartnerService.js';
+import { getSettingIntSync } from '../services/settingsService.js';
+import { sanitizeUser, getDailyResetDateString } from './authRoutes.js';
 import { prisma } from '../db/prisma.js';
 
 const router = Router();
@@ -22,6 +24,26 @@ router.post(
   authMiddleware,
   async (req: Request, res: Response) => {
     try {
+      const userId = (req as any).user?.userId || (req as any).user?.id || (req as any).userId;
+
+      if (userId) {
+        const dbUser = await prisma.user.findUnique({ where: { id: userId } });
+        if (dbUser && !dbUser.isPremium) {
+          const todayStr = new Date().toISOString().slice(0, 10);
+          const resetStr = getDailyResetDateString(dbUser.dailyResetAt);
+          const usedMinutes = resetStr === todayStr ? (dbUser.dailyMinutes || 0) : 0;
+          const dailyLimit = getSettingIntSync('daily_free_minutes');
+          if (usedMinutes >= dailyLimit) {
+            return res.status(403).json({
+              ok: false,
+              limitReached: true,
+              error: 'Kunlik bepul mashq limiti tugagan. Cheksiz muloqot uchun Premium oling!',
+              message: 'Kunlik bepul mashq limiti tugagan. Cheksiz muloqot uchun Premium oling!',
+            });
+          }
+        }
+      }
+
       const { text, audioBase64, audioMimeType, history, topic, speakingMode } = req.body || {};
 
       let parsedHistory: Array<{ role: 'user' | 'assistant'; content: string }> = [];
@@ -126,19 +148,34 @@ router.delete(
   }
 );
 
-// Convert text response to natural audio speech (TTS)
+// Record AI partner session duration into user's daily minutes
 router.post(
-  ['/tts', '/ai-partner/tts'],
+  ['/session-end', '/ai-partner/session-end'],
   authMiddleware,
   async (req: Request, res: Response) => {
     try {
-      const { text } = req.body || {};
-      if (!text) return res.status(400).json({ ok: false, error: 'text is required' });
-      const audioUrl = await generateTTSAudio(text);
-      return res.json({ ok: !!audioUrl, audioUrl });
+      const userId = (req as any).user?.userId || (req as any).user?.id || (req as any).userId;
+      const { durationSeconds } = req.body || {};
+      const durSec = parseInt(durationSeconds || '0', 10);
+      const minutesToAdd = durSec >= 30 ? Math.max(Math.floor(durSec / 60), 1) : 0;
+
+      if (userId && minutesToAdd > 0) {
+        await prisma.$executeRaw`
+          UPDATE users SET
+             daily_minutes = CASE
+               WHEN daily_reset_at < (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date THEN ${minutesToAdd}
+               ELSE daily_minutes + ${minutesToAdd}
+             END,
+             daily_reset_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date
+           WHERE id = ${userId}::uuid
+        `;
+      }
+
+      const dbUser = userId ? await prisma.user.findUnique({ where: { id: userId } }) : null;
+      return res.json({ ok: true, user: dbUser ? sanitizeUser(dbUser) : null, addedMinutes: minutesToAdd });
     } catch (err: any) {
-      console.error('[tts] Error:', err);
-      return res.status(500).json({ ok: false, error: 'TTS generation failed' });
+      console.error('[ai-partner-session-end] Error:', err);
+      return res.status(500).json({ ok: false, error: 'Failed to record session duration' });
     }
   }
 );
