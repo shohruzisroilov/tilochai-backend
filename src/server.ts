@@ -8,7 +8,7 @@ import { initSocketIO } from './services/socketService.js';
 import { createBot } from './bot.js';
 import { setBotInstance } from './services/notificationService.js';
 import { startEngagementScheduler } from './services/engagementService.js';
-import { prisma } from './db/prisma.js';
+import { prisma, ensureDbSchema } from './db/prisma.js';
 
 import { authRoutes } from './routes/authRoutes.js';
 import { userRoutes } from './routes/userRoutes.js';
@@ -126,6 +126,7 @@ initSocketIO(server);
 
 server.listen(PORT, '0.0.0.0', () => {
   logger.info(`🚀 Express backend running on http://0.0.0.0:${PORT}`);
+  ensureDbSchema().catch((err: any) => logger.error(`DB schema check failed: ${err.message}`));
 });
 
 const bot = createBot();

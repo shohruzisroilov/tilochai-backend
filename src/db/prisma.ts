@@ -25,3 +25,41 @@ export async function verifyPassword(hash: string, plain: string): Promise<boole
     return false;
   }
 }
+
+export async function ensureDbSchema(): Promise<void> {
+  try {
+    await prisma.$executeRawUnsafe(`
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS cefr_daily_count INT DEFAULT 0;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS cefr_daily_date DATE;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS cefr_trial_used INT DEFAULT 0;
+
+      CREATE TABLE IF NOT EXISTS cefr_tests (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        set_id VARCHAR NOT NULL,
+        status VARCHAR(16) NOT NULL DEFAULT 'active',
+        step INT NOT NULL DEFAULT 0,
+        mode VARCHAR(8) NOT NULL DEFAULT 'full',
+        started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        finished_at TIMESTAMPTZ,
+        feedback JSONB
+      );
+
+      CREATE TABLE IF NOT EXISTS cefr_answers (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        test_id UUID NOT NULL REFERENCES cefr_tests(id) ON DELETE CASCADE,
+        step INT NOT NULL,
+        part VARCHAR(16) NOT NULL,
+        question TEXT NOT NULL,
+        audio BYTEA,
+        audio_mime VARCHAR,
+        duration_ms INT NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        CONSTRAINT cefr_answers_test_id_step_key UNIQUE (test_id, step)
+      );
+    `);
+    console.log('[DB] Schema auto-migration checked successfully');
+  } catch (err: any) {
+    console.error('[DB] Schema auto-migration warning:', err?.message);
+  }
+}
