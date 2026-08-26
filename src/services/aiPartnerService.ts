@@ -83,14 +83,10 @@ export async function isAIEnabled(): Promise<boolean> {
   const enabledSetting = await getSetting('ai_enabled');
   if (enabledSetting === 'false') return false;
 
-  const provider = (await getSetting('ai_provider')) || 'openai';
-  if (provider === 'gemini') {
-    const key = await getSetting('gemini_api_key');
-    return !!key && key.trim().length > 0;
-  } else {
-    const key = await getSetting('openai_api_key');
-    return !!key && key.trim().length > 0;
-  }
+  const openaiKey = ((await getSetting('openai_api_key')) || process.env.OPENAI_API_KEY || '').trim();
+  const geminiKey = ((await getSetting('gemini_api_key')) || process.env.GEMINI_API_KEY || '').trim();
+
+  return openaiKey.length > 0 || geminiKey.length > 0;
 }
 
 export async function processAIPartnerTurn(options: {
@@ -102,15 +98,30 @@ export async function processAIPartnerTurn(options: {
 }): Promise<AIPartnerTurnResult> {
   const enabled = await isAIEnabled();
   if (!enabled) {
-    throw new Error('AI Partner is currently disabled by Admin.');
+    throw new Error('AI Partner is currently disabled by Admin or missing API keys.');
   }
 
-  const provider = (await getSetting('ai_provider')) || 'openai';
+  const primaryProvider = (await getSetting('ai_provider')) || 'openai';
+  const secondaryProvider = primaryProvider === 'openai' ? 'gemini' : 'openai';
 
-  if (provider === 'gemini') {
-    return processWithGemini(options);
-  } else {
-    return processWithOpenAI(options);
+  try {
+    if (primaryProvider === 'gemini') {
+      return await processWithGemini(options);
+    } else {
+      return await processWithOpenAI(options);
+    }
+  } catch (err: any) {
+    console.warn(`[AIPartner] Primary provider (${primaryProvider}) failed: ${err?.message}. Attempting fallback to ${secondaryProvider}...`);
+    try {
+      if (secondaryProvider === 'gemini') {
+        return await processWithGemini(options);
+      } else {
+        return await processWithOpenAI(options);
+      }
+    } catch (err2: any) {
+      console.error(`[AIPartner] Secondary provider (${secondaryProvider}) also failed: ${err2?.message}`);
+      throw err;
+    }
   }
 }
 
@@ -121,10 +132,10 @@ async function processWithOpenAI(options: {
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   userLevel?: string;
 }): Promise<AIPartnerTurnResult> {
-  const rawKey = await getSetting('openai_api_key');
+  const rawKey = (await getSetting('openai_api_key')) || process.env.OPENAI_API_KEY;
   const apiKey = String(rawKey || '').trim();
   if (!apiKey) {
-    throw new Error('OpenAI API Key is not configured. Please set the API key in Admin panel.');
+    throw new Error('OpenAI API Key is not configured. Please set OPENAI_API_KEY.');
   }
   const rawModel = (await getSetting('openai_model')) || 'gpt-4o-mini';
   const primaryModel = String(rawModel).trim() || 'gpt-4o-mini';
@@ -233,10 +244,10 @@ async function processWithGemini(options: {
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   userLevel?: string;
 }): Promise<AIPartnerTurnResult> {
-  const rawKey = await getSetting('gemini_api_key');
+  const rawKey = (await getSetting('gemini_api_key')) || process.env.GEMINI_API_KEY;
   const apiKey = String(rawKey || '').trim();
   if (!apiKey) {
-    throw new Error('Gemini API Key is not configured. Please set the API key in Admin panel.');
+    throw new Error('Gemini API Key is not configured. Please set GEMINI_API_KEY.');
   }
   const rawModel = (await getSetting('gemini_model')) || 'gemini-3.5-flash-lite';
   const primaryModel = String(rawModel).trim().replace(/^models\//, '') || 'gemini-3.5-flash-lite';
