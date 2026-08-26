@@ -37,6 +37,11 @@ export async function ensureDbSchema(): Promise<void> {
       ALTER TABLE users ADD COLUMN IF NOT EXISTS cefr_daily_date DATE;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS cefr_trial_used INT DEFAULT 0;
 
+      UPDATE users SET cefr_trial_used = 0 WHERE cefr_trial_used IS NULL;
+      UPDATE users SET cefr_daily_count = 0 WHERE cefr_daily_count IS NULL;
+      UPDATE users SET ielts_trial_used = 0 WHERE ielts_trial_used IS NULL;
+      UPDATE users SET ielts_daily_count = 0 WHERE ielts_daily_count IS NULL;
+
       CREATE TABLE IF NOT EXISTS cefr_tests (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,

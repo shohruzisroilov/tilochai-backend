@@ -49,11 +49,12 @@ export async function cefrQuota(user: CefrUserInfo): Promise<CefrQuotaStatus> {
 }
 
 export async function consumeCefrQuota(userId: string, isPremium: boolean): Promise<void> {
+  const user: any = await (prisma.user as any).findUnique({
+    where: { id: userId },
+    select: { cefrDailyCount: true, cefrDailyDate: true, cefrTrialUsed: true },
+  });
+
   if (isPremium) {
-    const user: any = await (prisma.user as any).findUnique({
-      where: { id: userId },
-      select: { cefrDailyCount: true, cefrDailyDate: true },
-    });
     const todayStr = new Date().toISOString().slice(0, 10);
     const userDateStr = user?.cefrDailyDate ? new Date(user.cefrDailyDate).toISOString().slice(0, 10) : null;
     const newCount = userDateStr === todayStr ? (user?.cefrDailyCount || 0) + 1 : 1;
@@ -66,10 +67,11 @@ export async function consumeCefrQuota(userId: string, isPremium: boolean): Prom
       },
     });
   } else {
+    const currentTrial = Number(user?.cefrTrialUsed || 0);
     await (prisma.user as any).update({
       where: { id: userId },
       data: {
-        cefrTrialUsed: { increment: 1 },
+        cefrTrialUsed: currentTrial + 1,
       },
     });
   }
