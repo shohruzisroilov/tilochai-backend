@@ -117,7 +117,9 @@ export async function processAIPartnerTurn(options: {
 
   if (turnResult?.aiResponse) {
     try {
-      const audioUrl = await generateTTSAudio(turnResult.aiResponse);
+      const ttsPromise = generateTTSAudio(turnResult.aiResponse);
+      const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200));
+      const audioUrl = await Promise.race([ttsPromise, timeoutPromise]);
       if (audioUrl) turnResult.audioUrl = audioUrl;
     } catch (ttsErr) {
       console.warn('[AIPartner] Pre-generating TTS audio failed:', ttsErr);
@@ -204,8 +206,8 @@ async function processWithOpenAI(options: {
       body: JSON.stringify({
         model: modelCandidate,
         messages,
-        temperature: 0.7,
-        max_tokens: 150,
+        temperature: 0.6,
+        max_tokens: 70,
         response_format: { type: 'json_object' },
       }),
     });
