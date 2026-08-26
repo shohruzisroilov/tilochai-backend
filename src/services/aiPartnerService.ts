@@ -1,4 +1,5 @@
 import { getSetting } from './settingsService.js';
+import { DEFAULT_GEMINI_MODEL, buildCandidateModels } from '../config/geminiModels.js';
 
 export interface AIPartnerFeedback {
   original: string;
@@ -254,9 +255,9 @@ async function processWithGemini(options: {
   if (!apiKey) {
     throw new Error('Gemini API Key is not configured. Please set GEMINI_API_KEY.');
   }
-  const rawModel = (await getSetting('gemini_model')) || 'gemini-3.5-flash-lite';
-  const primaryModel = String(rawModel).trim().replace(/^models\//, '') || 'gemini-3.5-flash-lite';
-  const candidateModels = Array.from(new Set([primaryModel, 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-pro']));
+  const rawModel = (await getSetting('gemini_model')) || DEFAULT_GEMINI_MODEL;
+  const primaryModel = String(rawModel).trim().replace(/^models\//, '') || DEFAULT_GEMINI_MODEL;
+  const candidateModels = buildCandidateModels(primaryModel);
 
   let userText = options.userInputText || '';
   const systemPrompt = buildLevelSystemPrompt(options.userLevel);
@@ -350,9 +351,9 @@ export async function testAiConnection(): Promise<{ ok: boolean; provider?: stri
     const rawKey = await getSetting('gemini_api_key');
     const apiKey = String(rawKey || '').trim();
     if (!apiKey) return { ok: false, error: 'Gemini API Key is not configured' };
-    const rawModel = (await getSetting('gemini_model')) || 'gemini-3.5-flash-lite';
-    const primaryModel = String(rawModel).trim().replace(/^models\//, '') || 'gemini-3.5-flash-lite';
-    const candidateModels = Array.from(new Set([primaryModel, 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-pro']));
+    const rawModel = (await getSetting('gemini_model')) || DEFAULT_GEMINI_MODEL;
+    const primaryModel = String(rawModel).trim().replace(/^models\//, '') || DEFAULT_GEMINI_MODEL;
+    const candidateModels = buildCandidateModels(primaryModel);
 
     let lastError = '';
     for (const modelCandidate of candidateModels) {

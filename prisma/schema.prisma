@@ -178,6 +178,11 @@ model Report {
   reported   User?     @relation("Reported", fields: [reportedId], references: [id], onDelete: SetNull)
   session    Session?  @relation(fields: [sessionId], references: [id], onDelete: SetNull)
 
+  // A PARTIAL unique index `reports_reporter_reported_session_key` on
+  // (reporter_id, reported_id, session_id) WHERE all three are NOT NULL is created in
+  // migrations/036_report_dedupe.sql and re-applied by ensureDbSchema(). Prisma cannot
+  // express partial indexes, so it lives in SQL — do not drop it with `db push`.
+  @@index([reportedId, createdAt])
   @@map("reports")
 }
 

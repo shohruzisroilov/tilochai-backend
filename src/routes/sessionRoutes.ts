@@ -5,8 +5,13 @@ import { deleteRoom } from '../services/livekitService.js';
 import { getIO } from '../services/socketService.js';
 import { prisma } from '../db/prisma.js';
 import { validateBody, validateParams } from '../middleware/validate.js';
+import { writeLimiter } from '../middleware/rateLimit.js';
+import { countedMinutes } from '../services/sessionDuration.js';
 
 const REPORT_REASONS = ['inappropriate', 'harassment', 'spam', 'fake', 'other'];
+
+/** How many *different* people must report a user within 24h before an auto-ban. */
+const AUTO_BAN_DISTINCT_REPORTERS = 3;
 
 async function getPartnerId(sessionId: string, userId: string): Promise<string | null> {
   const session = await prisma.session.findFirst({
@@ -107,10 +112,10 @@ router.post('/session/:id/end', validateParams(idParamSchema), async (req: Reque
   const durSec = session.endedAt && session.startedAt
     ? Math.floor((session.endedAt.getTime() - session.startedAt.getTime()) / 1000)
     : 0;
-  const durMin = Math.floor(durSec / 60);
 
-  if (durSec >= 30) {
-    const minutesToAdd = Math.max(durMin, 1);
+  const minutesToAdd = countedMinutes(durSec);
+
+  if (minutesToAdd > 0) {
     await prisma.$executeRaw`
       UPDATE users SET
          daily_minutes = CASE
@@ -148,7 +153,7 @@ const reportBodySchema = z.object({
   reason: z.string().optional(),
 });
 
-router.post('/session/:id/report', validateParams(idParamSchema), validateBody(reportBodySchema), async (req: Request, res: Response) => {
+router.post('/session/:id/report', writeLimiter, validateParams(idParamSchema), validateBody(reportBodySchema), async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const { id } = req.params as { id: string };
   const body = (req.body as any) || {};
@@ -159,14 +164,21 @@ router.post('/session/:id/report', validateParams(idParamSchema), validateBody(r
     return res.status(404).json({ error: 'Session not found' });
   }
 
-  await prisma.report.create({
-    data: {
-      reporterId: userId,
-      reportedId: partnerId,
-      sessionId: id,
-      reason,
-    },
-  });
+  // One report per (reporter, reported, session) — enforced by a partial unique index.
+  // A repeat call is a no-op rather than an error, so the client flow stays the same.
+  await prisma.report
+    .create({
+      data: {
+        reporterId: userId,
+        reportedId: partnerId,
+        sessionId: id,
+        reason,
+      },
+    })
+    .catch((err: any) => {
+      if (err?.code === 'P2002') return null;
+      throw err;
+    });
 
   await prisma.block.upsert({
     where: {
@@ -176,26 +188,32 @@ router.post('/session/:id/report', validateParams(idParamSchema), validateBody(r
     update: {},
   });
 
+  // Count DISTINCT reporters, not rows: the threshold is meant to represent
+  // "several different people flagged this user", not "one person clicked N times".
   const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const recentReportsCount = await prisma.report.count({
-    where: {
-      reportedId: partnerId,
-      createdAt: { gte: dayAgo },
-    },
-  });
+  const rows = await prisma.$queryRaw<Array<{ reporters: number }>>`
+    SELECT COUNT(DISTINCT reporter_id)::int AS reporters
+      FROM reports
+     WHERE reported_id = ${partnerId}::uuid
+       AND reporter_id IS NOT NULL
+       AND created_at >= ${dayAgo}
+  `;
+  const distinctReporters = rows[0]?.reporters ?? 0;
 
-  if (recentReportsCount >= 3) {
+  if (distinctReporters >= AUTO_BAN_DISTINCT_REPORTERS) {
     await prisma.user.update({
       where: { id: partnerId },
       data: { isBanned: true },
     });
-    console.log(`[Auto-Ban] User ${partnerId} auto-banned after ${recentReportsCount} reports in 24h`);
+    console.log(
+      `[Auto-Ban] User ${partnerId} auto-banned after ${distinctReporters} distinct reporters in 24h`
+    );
   }
 
   return res.json({ success: true, blocked: true });
 });
 
-router.post('/session/:id/block', validateParams(idParamSchema), async (req: Request, res: Response) => {
+router.post('/session/:id/block', writeLimiter, validateParams(idParamSchema), async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const { id } = req.params as { id: string };
 
@@ -219,7 +237,7 @@ const rateBodySchema = z.object({
   score: z.number().int().min(1).max(5),
 });
 
-router.post('/session/:id/rate', validateParams(idParamSchema), validateBody(rateBodySchema), async (req: Request, res: Response) => {
+router.post('/session/:id/rate', writeLimiter, validateParams(idParamSchema), validateBody(rateBodySchema), async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const { id } = req.params as { id: string };
   const { score } = req.body as { score: number };

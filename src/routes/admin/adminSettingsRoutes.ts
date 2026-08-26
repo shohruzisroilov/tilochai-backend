@@ -1,8 +1,13 @@
 import { Router, Request, Response } from 'express';
-import { getAllSettings, setSetting } from '../../services/settingsService.js';
+import { getAllSettings, setSetting, SECRET_SETTINGS } from '../../services/settingsService.js';
 import { describeKey, testConnection, listModels } from '../../services/ieltsService.js';
 import { testAiConnection } from '../../services/aiPartnerService.js';
 import { cleanPastedSecret } from './adminAuth.js';
+import {
+  isSupportedGeminiModel,
+  MIN_MAJOR_VERSION,
+  DEFAULT_GEMINI_MODEL,
+} from '../../config/geminiModels.js';
 
 const INT_SETTINGS = {
   prime_time_hour: { min: 0, max: 23 },
@@ -57,11 +62,18 @@ const TEXT_SETTINGS: Record<string, (raw: any) => string | { error: string }> = 
     if (!/^[a-z0-9.-]{3,80}$/i.test(v)) {
       return { error: `Invalid model name: "${v.slice(0, 40)}"` };
     }
+    // This key cannot call Gemini < 3, so saving one would silently break grading
+    // until someone read the logs. Reject it at the point of entry instead.
+    if (!isSupportedGeminiModel(v)) {
+      return {
+        error:
+          `"${v.slice(0, 40)}" is not supported — this API key only serves ` +
+          `Gemini ${MIN_MAJOR_VERSION}.x and newer (e.g. ${DEFAULT_GEMINI_MODEL}).`,
+      };
+    }
     return v;
   },
 };
-
-const SECRET_KEYS = new Set(['gemini_api_key', 'openai_api_key']);
 
 const router = Router();
 
@@ -92,7 +104,7 @@ router.put('/settings', async (req: Request, res: Response) => {
     }
     if (value === null) {
       return res.status(400).json({
-        error: SECRET_KEYS.has(key) ? 'Key was rejected' : `${key} is invalid`,
+        error: SECRET_SETTINGS.has(key) ? 'Key was rejected' : `${key} is invalid`,
       });
     }
     updates.push([key, value]);

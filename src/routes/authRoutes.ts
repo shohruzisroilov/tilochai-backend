@@ -7,6 +7,7 @@ import { getSettingIntSync } from '../services/settingsService.js';
 import appConfig from '../config/env.js';
 import { prisma } from '../db/prisma.js';
 import { validateBody } from '../middleware/validate.js';
+import { authenticate } from '../middleware/auth.js';
 
 export function getDailyResetDateString(dateVal: any): string | null {
   if (!dateVal) return null;
@@ -93,7 +94,11 @@ router.post('/telegram', validateBody(telegramAuthSchema), async (req: Request, 
   let telegramUser: any;
   let startParam: string | null = null;
 
-  if (!appConfig.isProduction && initData.startsWith('test')) {
+  // Dev-only impersonation shortcut. Gated on BOTH a non-production NODE_ENV and an
+  // explicit opt-in flag, so a misconfigured NODE_ENV alone can no longer open it.
+  const testLoginAllowed = !appConfig.isProduction && process.env.ALLOW_TEST_LOGIN === '1';
+
+  if (testLoginAllowed && initData.startsWith('test')) {
     const testId = initData.includes(':') ? parseInt(initData.split(':')[1]) : 1;
     telegramUser = {
       id: 100000000 + testId,
@@ -200,7 +205,9 @@ async function isUserSubscribedToChannel(telegramId: string | bigint): Promise<b
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 2500);
     const res = await fetch(
-      `https://api.telegram.org/bot${botToken}/getChatMember?chat_id=@shohruzblog&user_id=${telegramId.toString()}`,
+      `https://api.telegram.org/bot${botToken}/getChatMember` +
+        `?chat_id=${encodeURIComponent(appConfig.telegramChannel)}` +
+        `&user_id=${telegramId.toString()}`,
       { signal: controller.signal }
     );
     clearTimeout(timeoutId);
@@ -215,10 +222,15 @@ async function isUserSubscribedToChannel(telegramId: string | bigint): Promise<b
   }
 }
 
-router.post('/check-subscription', async (req: Request, res: Response) => {
-  const { telegramId } = req.body;
-  if (!telegramId) return res.status(400).json({ error: 'telegramId is required' });
-  const subscribed = await isUserSubscribedToChannel(telegramId);
+/**
+ * Reads the caller's own subscription state. The telegramId comes from the verified
+ * JWT rather than the request body — accepting an arbitrary id here let anyone probe
+ * channel membership for any Telegram account.
+ */
+router.post('/check-subscription', authenticate, async (req: Request, res: Response) => {
+  const telegramId = req.user!.telegramId;
+  if (!telegramId) return res.status(400).json({ error: 'Token is missing telegramId' });
+  const subscribed = await isUserSubscribedToChannel(String(telegramId));
   return res.json({ subscribed });
 });
 

@@ -127,15 +127,27 @@ router.post('/tests', validateBody(createTestSchema as any), async (req: Request
 
       const mode = (req.body?.mode as 'quick' | 'full') || 'full';
       const set = pickSet();
-      test = await prisma.ieltsTest.create({
-        data: {
-          userId,
-          setId: set.id,
-          mode,
-          status: 'active',
-          step: 0,
-        },
-      });
+      try {
+        test = await prisma.ieltsTest.create({
+          data: {
+            userId,
+            setId: set.id,
+            mode,
+            status: 'active',
+            step: 0,
+          },
+        });
+      } catch (err: any) {
+        // A concurrent request already created the user's active test — the
+        // "one active test per user" partial index rejected this one. Resume theirs
+        // instead of handing back two tests that both consume quota on finish.
+        if (err?.code === 'P2002') {
+          test = await prisma.ieltsTest.findFirst({ where: { userId, status: 'active' } });
+          if (!test) throw err;
+        } else {
+          throw err;
+        }
+      }
     }
 
     const fullTest = await loadTest(test.id, userId);

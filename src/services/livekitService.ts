@@ -42,13 +42,20 @@ export async function createLiveKitTokens(sessionId: string, userAId: string, us
   };
 }
 
+/**
+ * Must outlive the longest possible session. The stale-session sweeper in
+ * socketService only ends `active` sessions after 3 hours, so a 1h TTL expired
+ * mid-call with no refresh path and dropped the audio.
+ */
+const TOKEN_TTL = '4h';
+
 async function generateToken(roomName: string, userId: string): Promise<string> {
   const key = appConfig.livekitApiKey;
   const secret = appConfig.livekitApiSecret;
 
   const token = new AccessToken(key, secret, {
     identity: String(userId),
-    ttl: '1h',
+    ttl: TOKEN_TTL,
   });
 
   token.addGrant({

@@ -1,9 +1,13 @@
 import express, { Request, Response, NextFunction } from 'express';
 import http from 'http';
 import cors from 'cors';
+import helmet from 'helmet';
 import pino from 'pino';
 
 import appConfig from './config/env.js';
+import { globalLimiter, authLimiter, adminLimiter, aiLimiter } from './middleware/rateLimit.js';
+import { isOriginAllowed } from './config/cors.js';
+import { primeSettingsCache } from './services/settingsService.js';
 import { initSocketIO } from './services/socketService.js';
 import { createBot } from './bot.js';
 import { setBotInstance } from './services/notificationService.js';
@@ -39,24 +43,18 @@ const logger = pino({
 
 const app = express();
 
+// nginx sits in front in production; without this every request looks like it came
+// from 127.0.0.1 and the rate limiters would share one bucket across all users.
+app.set('trust proxy', 1);
+
 app.use(
   cors({
     origin: (origin, callback) => {
+      // Non-browser callers (curl, the Telegram webhook, health checks) send no Origin.
       if (!origin) return callback(null, true);
-      if (
-        origin === 'https://suhbatdosh-admin.vercel.app' ||
-        origin === 'https://suhbatdosh.vercel.app' ||
-        origin === 'https://suhbatdosh.shohruzisroilov.uz' ||
-        origin.endsWith('.shohruzisroilov.uz') ||
-        origin.endsWith('.vercel.app') ||
-        origin.includes('telegram.org') ||
-        origin.includes('t.me') ||
-        origin.startsWith('http://localhost:') ||
-        (appConfig.frontendUrl && origin === appConfig.frontendUrl)
-      ) {
-        return callback(null, true);
-      }
-      return callback(null, true);
+      if (isOriginAllowed(origin)) return callback(null, true);
+      logger.warn(`CORS blocked origin: ${origin}`);
+      return callback(null, false);
     },
     credentials: true,
     allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-secret'],
@@ -64,17 +62,26 @@ app.use(
   })
 );
 
-app.use((_req: Request, res: Response, next: NextFunction) => {
-  res.setHeader('X-DNS-Prefetch-Control', 'off');
-  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-XSS-Protection', '0');
-  res.setHeader('Referrer-Policy', 'no-referrer');
-  next();
-});
+app.use(
+  helmet({
+    // The mini app is loaded inside Telegram's webview and the API serves JSON,
+    // so a page-level CSP would only affect /docs. Keep the transport and
+    // sniffing protections, drop the cross-origin isolation that breaks the
+    // Swagger UI's CDN assets.
+    contentSecurityPolicy: false,
+    crossOriginEmbedderPolicy: false,
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    referrerPolicy: { policy: 'no-referrer' },
+    hsts: appConfig.isProduction
+      ? { maxAge: 31536000, includeSubDomains: true, preload: true }
+      : false,
+  })
+);
 
 app.use(express.json({ limit: '20mb' }));
 app.use(express.urlencoded({ extended: true, limit: '20mb' }));
+
+app.use(globalLimiter);
 
 app.get('/health', (_req: Request, res: Response) => {
   return res.json({ status: 'ok', timestamp: new Date().toISOString() });
@@ -92,16 +99,16 @@ app.get('/api-docs', (_req: Request, res: Response) => {
   return res.send(getSwaggerHtml('/docs/swagger.json'));
 });
 
-app.use('/auth', authRoutes);
-app.use('/admin', adminRoutes);
+app.use('/auth', authLimiter, authRoutes);
+app.use('/admin', adminLimiter, adminRoutes);
 app.use(userRoutes);
 app.use(sessionRoutes);
 app.use(reviewRoutes);
 app.use(leaderboardRoutes);
 app.use('/payments', paymentsRoutes);
-app.use('/ielts', ieltsRoutes);
-app.use('/cefr', cefrRoutes);
-app.use('/ai-partner', aiPartnerRoutes);
+app.use('/ielts', aiLimiter, ieltsRoutes);
+app.use('/cefr', aiLimiter, cefrRoutes);
+app.use('/ai-partner', aiLimiter, aiPartnerRoutes);
 
 app.use((req: Request, res: Response) => {
   return res.status(404).json({
@@ -126,7 +133,11 @@ initSocketIO(server);
 
 server.listen(PORT, '0.0.0.0', () => {
   logger.info(`🚀 Express backend running on http://0.0.0.0:${PORT}`);
-  ensureDbSchema().catch((err: any) => logger.error(`DB schema check failed: ${err.message}`));
+  ensureDbSchema()
+    // Warm the settings cache before serving traffic, so the first requests read
+    // real values instead of the hardcoded defaults in getSettingIntSync.
+    .then(() => primeSettingsCache())
+    .catch((err: any) => logger.error(`DB schema check failed: ${err.message}`));
 });
 
 const bot = createBot();
@@ -150,23 +161,59 @@ if (bot) {
         logger.error(`Bot error: ${err.message}`);
       }
     });
-
-  process.once('SIGINT', () => bot.stop('SIGINT'));
-  process.once('SIGTERM', () => bot.stop('SIGTERM'));
 }
 
-async function shutdown(signal: string) {
+let shuttingDown = false;
+
+/**
+ * Single shutdown path per signal. The previous code registered two independent
+ * `process.once` listeners, so `process.exit(0)` could fire before the bot had
+ * finished stopping.
+ */
+async function shutdown(signal: string, exitCode = 0) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+
   logger.info(`${signal} received — graceful shutdown...`);
+
+  const forceExit = setTimeout(() => {
+    logger.error('Graceful shutdown timed out after 10s — forcing exit');
+    process.exit(1);
+  }, 10_000);
+  forceExit.unref();
+
   try {
-    server.close();
+    if (bot) {
+      try {
+        bot.stop(signal);
+      } catch (err: any) {
+        logger.warn(`Bot stop failed: ${err?.message}`);
+      }
+    }
+
+    await new Promise<void>((resolve) => server.close(() => resolve()));
     await prisma.$disconnect();
+
     logger.info('Server and Prisma disconnected');
-    process.exit(0);
+    clearTimeout(forceExit);
+    process.exit(exitCode);
   } catch (err: any) {
     logger.error(err);
+    clearTimeout(forceExit);
     process.exit(1);
   }
 }
 
 process.once('SIGINT', () => shutdown('SIGINT'));
 process.once('SIGTERM', () => shutdown('SIGTERM'));
+
+// Without these a single unhandled rejection takes the whole process down with no
+// diagnostic, and on Node 18+ an unhandled rejection is fatal by default.
+process.on('unhandledRejection', (reason: any) => {
+  logger.error({ err: reason }, 'Unhandled promise rejection — continuing');
+});
+
+process.on('uncaughtException', (err: Error) => {
+  logger.error({ err }, 'Uncaught exception — shutting down');
+  shutdown('uncaughtException', 1);
+});

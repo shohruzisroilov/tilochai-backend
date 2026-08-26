@@ -1,17 +1,15 @@
 import { GoogleGenAI, ApiError, Type } from '@google/genai';
 import { getSetting, maskSecret } from './settingsService.js';
 import appConfig from '../config/env.js';
+import {
+  GEMINI_MODEL_CHAIN,
+  DEFAULT_GEMINI_MODEL,
+  isSupportedGeminiModel,
+} from '../config/geminiModels.js';
 
-const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
-
-const MODEL_PREFERENCE = [
-  'gemini-3.5-flash-lite',
-  'gemini-3.5-flash',
-  'gemini-2.5-flash',
-  'gemini-2.0-flash',
-  'gemini-1.5-flash',
-  'gemini-1.5-pro',
-];
+// Model chain lives in config/geminiModels.ts — this key cannot call Gemini < 3.
+const FALLBACK_MODEL = DEFAULT_GEMINI_MODEL;
+const MODEL_PREFERENCE: readonly string[] = GEMINI_MODEL_CHAIN;
 
 const PRICEY_RE = /(pro|ultra|thinking)/i;
 
@@ -67,7 +65,8 @@ async function resolveAutoModel(): Promise<string> {
   const models = list.models;
   const available = new Set(models);
   const usable = (m: string) => available.has(m) && !_badModels.has(m);
-  const ok = (m: string) => !isPreviewModel(m) && !PRICEY_RE.test(m) && !_badModels.has(m);
+  const ok = (m: string) =>
+    isSupportedGeminiModel(m) && !isPreviewModel(m) && !PRICEY_RE.test(m) && !_badModels.has(m);
 
   const picked =
     MODEL_PREFERENCE.find(usable) ||

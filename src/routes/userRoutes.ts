@@ -17,10 +17,25 @@ const VALID_LANGS = ['uz', 'ru', 'en'];
 const VALID_LEVELS = [1, 2, 3, 4, 5, 6];
 const VALID_GENDERS = ['male', 'female'];
 
+/** Adds `days` to a YYYY-MM-DD string without going through a Date's local timezone. */
+function shiftDayString(day: string, days: number): string {
+  const [y, m, d] = day.split('-').map(Number);
+  // Date.UTC keeps the arithmetic in UTC, so the result never depends on the host's
+  // timezone. Building a Date from a shifted epoch and calling setDate() — as this
+  // used to — mixes UTC and local semantics and drops or repeats a day when the
+  // server is not on UTC.
+  const shifted = new Date(Date.UTC(y, m - 1, d + days));
+  return shifted.toISOString().slice(0, 10);
+}
+
 async function getUserStreak(userId: string) {
   try {
-    const rows = await prisma.$queryRaw<Array<{ day: string }>>`
-      SELECT DISTINCT to_char((s.ended_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent', 'YYYY-MM-DD') AS day
+    const rows = await prisma.$queryRaw<Array<{ day: string; today: string }>>`
+      SELECT DISTINCT
+             to_char((s.ended_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent', 'YYYY-MM-DD') AS day,
+             -- Ask Postgres for "today in Tashkent" too, so the day strings being
+             -- compared always come from the same clock and timezone.
+             to_char((now() AT TIME ZONE 'Asia/Tashkent'), 'YYYY-MM-DD') AS today
        FROM sessions s
        WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
          AND s.status = 'ended'
@@ -29,30 +44,21 @@ async function getUserStreak(userId: string) {
        LIMIT 90
     `;
 
-    const daysSet = new Set(rows.map((r: any) => r.day));
+    const daysSet = new Set(rows.map((r) => r.day));
 
-    const now = new Date();
-    const tashkentOffset = 5 * 60 * 60 * 1000;
-    const tashkentNow = new Date(now.getTime() + tashkentOffset);
-    const formatDate = (d: Date) => d.toISOString().slice(0, 10);
-
-    const todayStr = formatDate(tashkentNow);
-    const yesterdayDate = new Date(tashkentNow);
-    yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+    const todayStr =
+      rows[0]?.today ??
+      // No sessions yet: fall back to computing the Tashkent date locally (UTC+5, no DST).
+      new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
     const hasPracticedToday = daysSet.has(todayStr);
 
     let streak = 0;
-    let checkDate = hasPracticedToday ? new Date(tashkentNow) : new Date(yesterdayDate);
+    let checkStr = hasPracticedToday ? todayStr : shiftDayString(todayStr, -1);
 
-    while (true) {
-      const checkStr = formatDate(checkDate);
-      if (daysSet.has(checkStr)) {
-        streak++;
-        checkDate.setDate(checkDate.getDate() - 1);
-      } else {
-        break;
-      }
+    while (daysSet.has(checkStr)) {
+      streak++;
+      checkStr = shiftDayString(checkStr, -1);
     }
 
     return { streakCount: streak, hasPracticedToday };

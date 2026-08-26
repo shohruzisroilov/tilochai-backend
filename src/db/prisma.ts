@@ -91,6 +91,57 @@ export async function ensureDbSchema(): Promise<void> {
         `ALTER TABLE user_vocabulary_bank ALTER COLUMN user_id TYPE UUID USING user_id::text::uuid;`
       );
     } catch {}
+
+    // See migrations/036_report_dedupe.sql — one report per (reporter, reported, session)
+    // so a single user cannot drive a partner past the auto-ban threshold alone.
+    try {
+      await prisma.$executeRawUnsafe(`
+        DELETE FROM reports r
+        USING reports keep
+        WHERE r.reporter_id IS NOT NULL
+          AND r.reported_id IS NOT NULL
+          AND r.session_id  IS NOT NULL
+          AND keep.reporter_id = r.reporter_id
+          AND keep.reported_id = r.reported_id
+          AND keep.session_id  = r.session_id
+          AND (keep.created_at, keep.id) < (r.created_at, r.id);
+      `);
+      await prisma.$executeRawUnsafe(`
+        CREATE UNIQUE INDEX IF NOT EXISTS reports_reporter_reported_session_key
+          ON reports (reporter_id, reported_id, session_id)
+          WHERE reporter_id IS NOT NULL
+            AND reported_id IS NOT NULL
+            AND session_id IS NOT NULL;
+      `);
+      await prisma.$executeRawUnsafe(`
+        CREATE INDEX IF NOT EXISTS idx_reports_reported_created
+          ON reports (reported_id, created_at DESC);
+      `);
+    } catch (err: any) {
+      console.error('[DB] Report dedupe index warning:', err?.message);
+    }
+
+    // See migrations/037_quota_race.sql — at most one active mock test per user, so
+    // two concurrent POST /tests cannot both slip past the quota check.
+    for (const table of ['ielts_tests', 'cefr_tests']) {
+      try {
+        await prisma.$executeRawUnsafe(`
+          DELETE FROM ${table} t
+          USING ${table} keep
+          WHERE t.status = 'active'
+            AND keep.status = 'active'
+            AND keep.user_id = t.user_id
+            AND (keep.started_at, keep.id) > (t.started_at, t.id);
+        `);
+        await prisma.$executeRawUnsafe(`
+          CREATE UNIQUE INDEX IF NOT EXISTS ${table}_one_active_per_user
+            ON ${table} (user_id) WHERE status = 'active';
+        `);
+      } catch (err: any) {
+        console.error(`[DB] ${table} active-test index warning:`, err?.message);
+      }
+    }
+
     clearSettingsCache();
     console.log('[DB] Schema auto-migration checked successfully');
   } catch (err: any) {

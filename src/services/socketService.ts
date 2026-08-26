@@ -8,6 +8,8 @@ import { getSettingInt } from './settingsService.js';
 import appConfig from '../config/env.js';
 import { Server as HttpServer } from 'http';
 import { findAllPairs } from './matchingService.js';
+import { isOriginAllowed } from '../config/cors.js';
+import { countedMinutes } from './sessionDuration.js';
 
 const MAX_MESSAGE_LENGTH = 4000;
 const userSockets = new Map<string, string>();
@@ -40,7 +42,14 @@ export function getDailyResetDateString(dateVal: any): string | null {
 export function initSocketIO(httpServer: HttpServer): Server {
   const io = new Server(httpServer, {
     cors: {
-      origin: true,
+      // Mirrors the HTTP allowlist. `origin: true` reflected whatever the caller sent,
+      // which with credentials:true means any site could open an authenticated socket.
+      origin: (origin, callback) => {
+        if (!origin) return callback(null, true);
+        if (isOriginAllowed(origin)) return callback(null, true);
+        console.warn('[socket] CORS blocked origin:', origin);
+        return callback(null, false);
+      },
       methods: ['GET', 'POST'],
       credentials: true,
     },
@@ -169,23 +178,33 @@ export function initSocketIO(httpServer: HttpServer): Server {
       }
     });
 
+    // Socket.IO lets a socket emit into any room name, member or not. Without this
+    // check a client could broadcast into arbitrary `session:<uuid>` rooms.
+    const isInSession = (session_id: string) =>
+      Boolean(session_id) &&
+      socket.currentSessionId === session_id &&
+      socket.rooms.has(`session:${session_id}`);
+
     socket.on('typing', ({ session_id }: { session_id: string }) => {
-      if (!session_id) return;
+      if (!isInSession(session_id)) return;
       socket.to(`session:${session_id}`).emit('partner_typing', {});
     });
 
     socket.on('change_speaking_topic', ({ session_id, topic_id, part, question_index }: any) => {
-      if (!session_id) return;
+      if (!isInSession(session_id)) return;
       socket.to(`session:${session_id}`).emit('speaking_topic_changed', { topic_id, part, question_index });
     });
 
     socket.on('start_call', async ({ session_id }: { session_id: string }) => {
+      if (!session_id) return;
+
       const sess = await prisma.session.findFirst({
-        where: { id: session_id, OR: [{ userAId: userId }, { userBId: userId }] },
+        // status must be 'active': an ended session should not be re-openable.
+        where: { id: session_id, status: 'active', OR: [{ userAId: userId }, { userBId: userId }] },
       }).catch(() => null);
 
       if (!sess || !sess.userAId || !sess.userBId) {
-        socket.emit('error', { message: 'Session not found' });
+        socket.emit('error', { message: 'Active session not found' });
         return;
       }
 
@@ -269,7 +288,11 @@ export function initSocketIO(httpServer: HttpServer): Server {
       if (socket.fallbackTimer) clearTimeout(socket.fallbackTimer);
       socket.isWaiting = false;
       socket.matchingUser = null;
-      await prisma.user.update({ where: { id: userId }, data: { isOnline: false } }).catch(() => null);
+      // The socket is still connected — cancelling the search does not make the user
+      // offline. Marking them offline here hid them from presence while they browsed.
+      await prisma.user
+        .update({ where: { id: userId }, data: { lastSeen: new Date() } })
+        .catch(() => null);
       socket.emit('match_cancelled', {});
       broadcastWaiting(io);
     });
@@ -308,8 +331,8 @@ export function initSocketIO(httpServer: HttpServer): Server {
 
           if (!updatedSess.minutesCounted && updatedSess.startedAt && updatedSess.endedAt) {
             const durSec = Math.floor((updatedSess.endedAt.getTime() - updatedSess.startedAt.getTime()) / 1000);
-            if (durSec >= 30) {
-              const minutesToAdd = Math.max(Math.floor(durSec / 60), 1);
+            const minutesToAdd = countedMinutes(durSec);
+            if (minutesToAdd > 0) {
               const partnerIds = [updatedSess.userAId, updatedSess.userBId].filter((id): id is string => Boolean(id));
 
               await prisma.$executeRaw`

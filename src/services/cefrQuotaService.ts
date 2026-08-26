@@ -48,6 +48,65 @@ export async function cefrQuota(user: CefrUserInfo): Promise<CefrQuotaStatus> {
   }
 }
 
+/**
+ * Atomically claims one unit of quota. Returns false when the caller is already at
+ * their limit.
+ *
+ * The read-then-write pair (cefrQuota + consumeCefrQuota) left a window where several
+ * concurrent requests all saw remaining > 0 and all consumed. Doing the check inside
+ * the UPDATE's WHERE clause closes it: Postgres serialises the row and only the
+ * updates that still satisfy the predicate report an affected row.
+ */
+export async function tryConsumeCefrQuota(user: CefrUserInfo): Promise<boolean> {
+  if (user.isPremium) {
+    const limit = await getSettingInt('cefr_premium_daily_limit', { min: 1, max: 50 });
+
+    const updated = await prisma.$executeRaw`
+      UPDATE users
+         SET cefr_daily_count = CASE
+               WHEN cefr_daily_date IS DISTINCT FROM (now() AT TIME ZONE ${TZ})::date THEN 1
+               ELSE COALESCE(cefr_daily_count, 0) + 1
+             END,
+             cefr_daily_date = (now() AT TIME ZONE ${TZ})::date
+       WHERE id = ${user.id}::uuid
+         AND (
+           cefr_daily_date IS DISTINCT FROM (now() AT TIME ZONE ${TZ})::date
+           OR COALESCE(cefr_daily_count, 0) < ${limit}
+         )
+    `;
+    return updated > 0;
+  }
+
+  const limit = await getSettingInt('cefr_free_trial', { min: 1, max: 50 });
+
+  const updated = await prisma.$executeRaw`
+    UPDATE users
+       SET cefr_trial_used = COALESCE(cefr_trial_used, 0) + 1
+     WHERE id = ${user.id}::uuid
+       AND COALESCE(cefr_trial_used, 0) < ${limit}
+  `;
+  return updated > 0;
+}
+
+/** Releases a unit claimed by tryConsumeCefrQuota when the work that needed it failed. */
+export async function refundCefrQuota(user: CefrUserInfo): Promise<void> {
+  if (user.isPremium) {
+    await prisma.$executeRaw`
+      UPDATE users
+         SET cefr_daily_count = GREATEST(COALESCE(cefr_daily_count, 0) - 1, 0)
+       WHERE id = ${user.id}::uuid
+         AND cefr_daily_date = (now() AT TIME ZONE ${TZ})::date
+    `.catch(() => {});
+    return;
+  }
+
+  await prisma.$executeRaw`
+    UPDATE users
+       SET cefr_trial_used = GREATEST(COALESCE(cefr_trial_used, 0) - 1, 0)
+     WHERE id = ${user.id}::uuid
+  `.catch(() => {});
+}
+
 export async function consumeCefrQuota(userId: string, isPremium: boolean): Promise<void> {
   const user: any = await (prisma.user as any).findUnique({
     where: { id: userId },

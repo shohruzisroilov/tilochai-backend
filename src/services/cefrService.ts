@@ -1,7 +1,8 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { getSetting } from './settingsService.js';
+import { DEFAULT_GEMINI_MODEL, buildCandidateModels } from '../config/geminiModels.js';
 
-const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_MODEL = DEFAULT_GEMINI_MODEL;
 
 async function resolveKey(): Promise<string> {
   const dbKey = String((await getSetting('gemini_api_key')) || '').trim();
@@ -133,7 +134,7 @@ Evaluate accurately and objectively. Output valid JSON in the requested schema.`
     }
   });
 
-  const candidateModels = Array.from(new Set([model, 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash']));
+  const candidateModels = buildCandidateModels(model);
   let lastErr: any = null;
   let responseText = '';
 

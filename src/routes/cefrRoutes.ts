@@ -4,7 +4,7 @@ import z from 'zod';
 import { authenticate } from '../middleware/auth.js';
 import { buildCefrScript, pickCefrSet, getCefrSet } from '../config/cefrBank.js';
 import { prisma } from '../db/prisma.js';
-import { cefrQuota, consumeCefrQuota, loadUser } from '../services/cefrQuotaService.js';
+import { cefrQuota, tryConsumeCefrQuota, refundCefrQuota, loadUser } from '../services/cefrQuotaService.js';
 import { gradeCefrTest } from '../services/cefrService.js';
 import { validateParams, validateQuery } from '../middleware/validate.js';
 import { isAiEnabled } from '../services/ieltsService.js';
@@ -90,14 +90,15 @@ router.post('/tests', async (req: Request, res: Response) => {
     const user = await loadUser(userId);
     if (!user) return res.status(404).json({ error: 'User not found' });
 
-    const q = await cefrQuota(user);
-
     let test = await prisma.cefrTest.findFirst({
       where: { userId, status: 'active' },
     });
 
     if (!test) {
-      if (q.remaining <= 0) {
+      // Claim the quota unit first: the check and the increment happen in one
+      // statement, so parallel requests cannot both pass.
+      const claimed = await tryConsumeCefrQuota(user);
+      if (!claimed) {
         return res.status(403).json({
           error: user.isPremium
             ? 'Bugungi CEFR Mock limiti tugadi (Kunlik limit: 3/3).'
@@ -107,17 +108,27 @@ router.post('/tests', async (req: Request, res: Response) => {
       }
 
       const set = pickCefrSet();
-      test = await prisma.cefrTest.create({
-        data: {
-          userId,
-          setId: set.id,
-          mode: 'full',
-          status: 'active',
-          step: 0,
-        },
-      });
-
-      await consumeCefrQuota(userId, Boolean(user.isPremium));
+      try {
+        test = await prisma.cefrTest.create({
+          data: {
+            userId,
+            setId: set.id,
+            mode: 'full',
+            status: 'active',
+            step: 0,
+          },
+        });
+      } catch (err: any) {
+        // A concurrent request won the "one active test per user" index. Give the
+        // quota back and resume their test rather than charging for both.
+        await refundCefrQuota(user);
+        if (err?.code === 'P2002') {
+          test = await prisma.cefrTest.findFirst({ where: { userId, status: 'active' } });
+          if (!test) throw err;
+        } else {
+          throw err;
+        }
+      }
     }
 
     const fullTest = await loadTest(test.id, userId);

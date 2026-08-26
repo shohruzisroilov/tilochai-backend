@@ -2,6 +2,8 @@ import { Telegraf, Markup } from 'telegraf';
 import { message } from 'telegraf/filters';
 import { Prisma } from '@prisma/client';
 import { prisma } from './db/prisma.js';
+import { STAR_PLANS } from './config/premiumPlans.js';
+import appConfig from './config/env.js';
 import { getLeaderboard } from './services/leaderboardService.js';
 import {
   savePendingReferral,
@@ -12,8 +14,11 @@ import {
 } from './services/referralService.js';
 
 const MINI_APP_URL = process.env.MINI_APP_URL;
-const REQUIRED_CHANNEL = '@shohruzblog';
-const REQUIRED_CHANNEL_URL = 'https://t.me/shohruzblog';
+
+// Configurable via TELEGRAM_CHANNEL so the channel is not baked into the source in
+// three separate places.
+const REQUIRED_CHANNEL = appConfig.telegramChannel;
+const REQUIRED_CHANNEL_URL = `https://t.me/${REQUIRED_CHANNEL.replace(/^@/, '')}`;
 
 const LEVEL_CODE: Record<number, string> = { 1: 'A1', 2: 'A2', 3: 'B1', 4: 'B2', 5: 'C1', 6: 'C2' };
 const MEDALS = ['1.', '2.', '3.'];
@@ -364,7 +369,44 @@ export function createBot(): Telegraf | null {
   });
 
   bot.on('pre_checkout_query', async (ctx) => {
+    const q = ctx.preCheckoutQuery;
     try {
+      // Approving unconditionally accepted any invoice payload, including one whose
+      // amount or plan no longer matches what we offer. Validate before confirming —
+      // once this returns true the charge goes through.
+      const match = /^prem:(\d+):([0-9a-fA-F-]{36})$/.exec(q?.invoice_payload || '');
+      if (!match) {
+        await ctx.answerPreCheckoutQuery(false, 'This invoice is no longer valid.');
+        return;
+      }
+
+      const months = parseInt(match[1], 10);
+      const plan = STAR_PLANS.find((p) => p.months === months);
+      if (!plan) {
+        await ctx.answerPreCheckoutQuery(false, 'This plan is no longer available.');
+        return;
+      }
+
+      if (q.currency !== 'XTR' || q.total_amount !== plan.stars) {
+        console.warn('pre_checkout_query: amount mismatch', {
+          expected: plan.stars,
+          got: q.total_amount,
+          currency: q.currency,
+        });
+        await ctx.answerPreCheckoutQuery(false, 'The price has changed — please reopen Premium.');
+        return;
+      }
+
+      const user = await prisma.user.findUnique({ where: { id: match[2] }, select: { isBanned: true } });
+      if (!user) {
+        await ctx.answerPreCheckoutQuery(false, 'Account not found.');
+        return;
+      }
+      if (user.isBanned) {
+        await ctx.answerPreCheckoutQuery(false, 'This account is suspended.');
+        return;
+      }
+
       await ctx.answerPreCheckoutQuery(true);
     } catch (err) {
       console.error('pre_checkout_query error:', err);
