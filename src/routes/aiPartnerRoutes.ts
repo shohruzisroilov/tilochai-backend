@@ -2,6 +2,7 @@ import { Router, Response, Request } from 'express';
 import { authMiddleware } from '../middleware/auth.js';
 import { processAIPartnerTurn, generateTTSAudio, isAIEnabled } from '../services/aiPartnerService.js';
 import { getSettingIntSync } from '../services/settingsService.js';
+import { countedMinutes, MAX_COUNTED_MINUTES } from '../services/sessionDuration.js';
 import { sanitizeUser, getDailyResetDateString } from './authRoutes.js';
 import { prisma } from '../db/prisma.js';
 
@@ -9,6 +10,7 @@ const router = Router();
 
 router.get(
   ['/status', '/ai-partner/status'],
+  authMiddleware,
   async (_req: Request, res: Response) => {
     try {
       const enabled = await isAIEnabled();
@@ -38,8 +40,8 @@ router.post(
             return res.status(403).json({
               ok: false,
               limitReached: true,
-              error: 'Kunlik bepul mashq limiti tugagan. Cheksiz muloqot uchun Premium oling!',
-              message: 'Kunlik bepul mashq limiti tugagan. Cheksiz muloqot uchun Premium oling!',
+              error: 'Daily free practice limit reached. Upgrade to Premium for unlimited talking.',
+              message: 'Daily free practice limit reached. Upgrade to Premium for unlimited talking.',
             });
           }
         }
@@ -184,9 +186,15 @@ router.post(
   async (req: Request, res: Response) => {
     try {
       const userId = (req as any).user?.userId || (req as any).user?.id || (req as any).userId;
+      // The client reports this, so it cannot be trusted upward or downward: clamp it
+      // through the same rule real sessions use (30s floor, 60min ceiling) rather than
+      // recomputing the maths a second time and drifting from it.
       const { durationSeconds } = req.body || {};
-      const durSec = parseInt(durationSeconds || '0', 10);
-      const minutesToAdd = durSec >= 30 ? Math.max(Math.floor(durSec / 60), 1) : 0;
+      const durSec = Math.min(
+        Math.max(parseInt(durationSeconds || '0', 10) || 0, 0),
+        MAX_COUNTED_MINUTES * 60
+      );
+      const minutesToAdd = countedMinutes(durSec);
 
       if (userId && minutesToAdd > 0) {
         await prisma.$executeRaw`

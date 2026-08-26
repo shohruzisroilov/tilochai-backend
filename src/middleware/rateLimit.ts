@@ -45,7 +45,7 @@ export const adminLoginLimiter = makeLimiter({
   limit: 10,
 });
 
-/** Paid/expensive upstream calls (Gemini, OpenAI, Whisper). */
+/** Paid/expensive upstream calls (OpenAI chat, Whisper, TTS). */
 export const aiLimiter = makeLimiter({
   windowMs: 60 * 1000,
   limit: 20,

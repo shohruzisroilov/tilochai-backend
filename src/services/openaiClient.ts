@@ -1,0 +1,360 @@
+import { getSetting, maskSecret } from './settingsService.js';
+
+/**
+ * Thin OpenAI wrapper shared by the AI partner and the IELTS/CEFR graders.
+ *
+ * Called over plain fetch rather than the `openai` package: the three calls used here
+ * (chat completions, transcription, speech) are small, and it keeps the dependency
+ * list to what the project actually needs.
+ */
+
+export const DEFAULT_CHAT_MODEL = 'gpt-4o-mini';
+export const DEFAULT_TRANSCRIBE_MODEL = 'whisper-1';
+export const DEFAULT_TTS_MODEL = 'tts-1';
+export const DEFAULT_TTS_VOICE = 'alloy';
+
+const API = 'https://api.openai.com/v1';
+
+let _lastError: string | null = null;
+
+export function noteError(message: string) {
+  _lastError = message ? String(message).slice(0, 300) : null;
+}
+
+export function clearError() {
+  _lastError = null;
+}
+
+export function lastError() {
+  return _lastError;
+}
+
+export async function resolveKey(): Promise<{ key: string; source: 'panel' | 'env' | null }> {
+  const fromPanel = String((await getSetting('openai_api_key')) || '').trim();
+  if (fromPanel) return { key: fromPanel, source: 'panel' };
+
+  const fromEnv = String(process.env.OPENAI_API_KEY || '').trim();
+  if (fromEnv) return { key: fromEnv, source: 'env' };
+
+  return { key: '', source: null };
+}
+
+export async function getChatModel(): Promise<string> {
+  const configured = String((await getSetting('openai_model')) || '').trim();
+  return configured || process.env.OPENAI_MODEL?.trim() || DEFAULT_CHAT_MODEL;
+}
+
+export async function isAiEnabled(): Promise<boolean> {
+  if ((await getSetting('ai_enabled')) === 'false') return false;
+  const { key } = await resolveKey();
+  return Boolean(key);
+}
+
+export async function describeKey() {
+  const { key, source } = await resolveKey();
+  return {
+    configured: Boolean(key),
+    source,
+    masked: maskSecret(key),
+    model: await getChatModel(),
+    modelAuto: false,
+    fallbackModel: DEFAULT_CHAT_MODEL,
+    lastError: _lastError,
+  };
+}
+
+/** Human-readable reason plus a retry hint, for surfacing to the client. */
+export function describeError(err: any): { message: string; status: number; retryAfter?: number } {
+  const raw = String(err?.message || err || 'Unknown error');
+  const status = Number(err?.status) || 0;
+
+  if (status === 401 || /invalid[_ ]api[_ ]key|incorrect api key/i.test(raw)) {
+    return { message: 'The OpenAI API key is missing or invalid.', status: 401 };
+  }
+  if (status === 429 || /rate limit|quota/i.test(raw)) {
+    const m = raw.match(/try again in ([\d.]+)s/i);
+    return {
+      message: 'OpenAI is rate limiting this key right now. Try again shortly.',
+      status: 429,
+      retryAfter: m ? Math.ceil(Number(m[1])) : 20,
+    };
+  }
+  if (status === 404 || /does not exist|model_not_found/i.test(raw)) {
+    return { message: 'The configured OpenAI model is not available to this key.', status: 404 };
+  }
+  if (/timeout|ETIMEDOUT|ECONNRESET|fetch failed/i.test(raw)) {
+    return { message: 'Could not reach OpenAI. Check the server connection.', status: 503 };
+  }
+  return { message: raw.slice(0, 200), status: status || 503 };
+}
+
+class OpenAiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function request(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const { key } = await resolveKey();
+  if (!key) throw new OpenAiError('OpenAI API key is not configured', 401);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(`${API}${path}`, {
+      ...init,
+      signal: controller.signal,
+      headers: { Authorization: `Bearer ${key}`, ...(init.headers || {}) },
+    });
+
+    if (!res.ok) {
+      const body = await res.text();
+      let detail = body.slice(0, 400);
+      try {
+        detail = JSON.parse(body)?.error?.message || detail;
+      } catch {
+        /* keep the raw body */
+      }
+      throw new OpenAiError(detail, res.status);
+    }
+
+    return res;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export interface ChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+/**
+ * Chat completion constrained to a JSON object.
+ *
+ * `json_object` mode requires the word "JSON" somewhere in the messages; the callers
+ * all spell out the shape they want, which satisfies it.
+ */
+export async function chatJSON<T = any>(opts: {
+  messages: ChatMessage[];
+  model?: string;
+  maxTokens?: number;
+  temperature?: number;
+  timeoutMs?: number;
+}): Promise<T> {
+  const model = opts.model || (await getChatModel());
+
+  const res = await request(
+    '/chat/completions',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        messages: opts.messages,
+        temperature: opts.temperature ?? 0.3,
+        max_tokens: opts.maxTokens ?? 1200,
+        response_format: { type: 'json_object' },
+      }),
+    },
+    opts.timeoutMs ?? 90_000
+  );
+
+  const data: any = await res.json();
+  const content = data?.choices?.[0]?.message?.content ?? '';
+  const finish = data?.choices?.[0]?.finish_reason;
+
+  if (finish === 'length') {
+    // Truncated output is not valid JSON; say so rather than surfacing a parse error.
+    throw new OpenAiError('The model ran out of output tokens before finishing.', 502);
+  }
+
+  try {
+    return JSON.parse(content) as T;
+  } catch {
+    throw new OpenAiError('The model did not return valid JSON.', 502);
+  }
+}
+
+/** Plain-text completion, for short generative tasks like a follow-up question. */
+export async function chatText(opts: {
+  messages: ChatMessage[];
+  model?: string;
+  maxTokens?: number;
+  temperature?: number;
+  timeoutMs?: number;
+}): Promise<string> {
+  const model = opts.model || (await getChatModel());
+
+  const res = await request(
+    '/chat/completions',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        messages: opts.messages,
+        temperature: opts.temperature ?? 0.6,
+        max_tokens: opts.maxTokens ?? 120,
+      }),
+    },
+    opts.timeoutMs ?? 30_000
+  );
+
+  const data: any = await res.json();
+  return String(data?.choices?.[0]?.message?.content || '').trim();
+}
+
+export interface Transcript {
+  text: string;
+  /** Seconds of audio, as reported by the model. */
+  duration: number;
+  /** Words per minute over the spoken portion — a fluency signal. */
+  wordsPerMinute: number;
+  /** Silences longer than 1.5s between segments — a hesitation signal. */
+  longPauses: number;
+  /**
+   * Mean segment log-probability. Closer to 0 means the model heard the speech
+   * clearly; strongly negative means it struggled. Used as an intelligibility proxy,
+   * which is the closest a transcript gets to pronunciation.
+   */
+  clarity: number | null;
+}
+
+const LONG_PAUSE_SECONDS = 1.5;
+
+/**
+ * Transcribes one answer and derives the delivery metrics the graders need.
+ *
+ * Grading from a transcript alone loses the audio, so these numbers carry what the
+ * text cannot: pace, hesitation, and how cleanly the words came through.
+ */
+export async function transcribeAudio(
+  audio: Buffer,
+  mime = 'audio/webm',
+  opts: { language?: string; prompt?: string } = {}
+): Promise<Transcript> {
+  const form = new FormData();
+  form.append('file', new Blob([new Uint8Array(audio)], { type: mime }), filenameFor(mime));
+  form.append('model', String((await getSetting('openai_transcribe_model')) || DEFAULT_TRANSCRIBE_MODEL));
+  form.append('response_format', 'verbose_json');
+  if (opts.language) form.append('language', opts.language);
+  if (opts.prompt) form.append('prompt', opts.prompt.slice(0, 220));
+
+  const res = await request('/audio/transcriptions', { method: 'POST', body: form }, 120_000);
+  const data: any = await res.json();
+
+  const text = String(data?.text || '').trim();
+  const duration = Number(data?.duration) || 0;
+  const segments: any[] = Array.isArray(data?.segments) ? data.segments : [];
+
+  let longPauses = 0;
+  let logprobSum = 0;
+  let logprobCount = 0;
+  let previousEnd: number | null = null;
+
+  for (const seg of segments) {
+    const start = Number(seg?.start);
+    const end = Number(seg?.end);
+    if (previousEnd !== null && Number.isFinite(start) && start - previousEnd >= LONG_PAUSE_SECONDS) {
+      longPauses += 1;
+    }
+    if (Number.isFinite(end)) previousEnd = end;
+
+    const lp = Number(seg?.avg_logprob);
+    if (Number.isFinite(lp)) {
+      logprobSum += lp;
+      logprobCount += 1;
+    }
+  }
+
+  const words = text ? text.split(/\s+/).filter(Boolean).length : 0;
+
+  return {
+    text,
+    duration,
+    wordsPerMinute: duration > 0 ? Math.round((words / duration) * 60) : 0,
+    longPauses,
+    clarity: logprobCount ? Number((logprobSum / logprobCount).toFixed(3)) : null,
+  };
+}
+
+function filenameFor(mime: string): string {
+  const m = String(mime || '').toLowerCase();
+  if (m.includes('webm')) return 'speech.webm';
+  if (m.includes('ogg') || m.includes('opus')) return 'speech.ogg';
+  if (m.includes('wav')) return 'speech.wav';
+  if (m.includes('mpeg') || m.includes('mp3')) return 'speech.mp3';
+  if (m.includes('flac')) return 'speech.flac';
+  // Whisper rejects unknown extensions, and mp4/m4a is what iOS produces.
+  return 'speech.m4a';
+}
+
+/** Text to speech. Returns a data URI, or null when speech is unavailable. */
+export async function speak(text: string): Promise<string | null> {
+  const trimmed = String(text || '').trim();
+  if (!trimmed) return null;
+
+  try {
+    const [model, voice] = await Promise.all([
+      getSetting('openai_tts_model'),
+      getSetting('openai_tts_voice'),
+    ]);
+
+    const res = await request(
+      '/audio/speech',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: model || DEFAULT_TTS_MODEL,
+          input: trimmed.slice(0, 4000),
+          voice: voice || DEFAULT_TTS_VOICE,
+          response_format: 'mp3',
+        }),
+      },
+      45_000
+    );
+
+    const buf = Buffer.from(await res.arrayBuffer());
+    return `data:audio/mp3;base64,${buf.toString('base64')}`;
+  } catch (err: any) {
+    console.error('[openai-tts]', err?.message);
+    return null;
+  }
+}
+
+/** Chat models available to this key, newest-looking first. */
+export async function listModels(): Promise<{ ok: boolean; models?: string[]; error?: string }> {
+  try {
+    const res = await request('/models', { method: 'GET' }, 20_000);
+    const data: any = await res.json();
+    const models = (Array.isArray(data?.data) ? data.data : [])
+      .map((m: any) => String(m?.id || ''))
+      .filter((id: string) => /^(gpt|o[13]|chatgpt)/i.test(id))
+      .sort();
+    return { ok: true, models };
+  } catch (err: any) {
+    return { ok: false, error: describeError(err).message };
+  }
+}
+
+/** Verifies the key and the configured model with one cheap call. */
+export async function testConnection(): Promise<{ ok: boolean; model?: string; error?: string }> {
+  const { key } = await resolveKey();
+  if (!key) return { ok: false, error: 'OpenAI API key is not configured' };
+
+  const model = await getChatModel();
+  try {
+    await chatText({ messages: [{ role: 'user', content: 'Reply with: ok' }], maxTokens: 5, timeoutMs: 20_000 });
+    clearError();
+    return { ok: true, model };
+  } catch (err: any) {
+    const described = describeError(err);
+    noteError(described.message);
+    return { ok: false, error: described.message };
+  }
+}

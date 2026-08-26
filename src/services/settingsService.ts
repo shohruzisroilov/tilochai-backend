@@ -1,5 +1,4 @@
 import { prisma } from '../db/prisma.js';
-import { DEFAULT_GEMINI_MODEL } from '../config/geminiModels.js';
 
 const CACHE_TTL_MS = 60_000;
 const cache = new Map<string, { value: string; at: number }>();
@@ -11,16 +10,12 @@ export function clearSettingsCache(): void {
 export const SETTING_DEFAULTS: Record<string, string> = {
   prime_time_hour: '20',
   daily_free_minutes: '10',
-  // OpenAI is the primary AI Partner provider; Gemini is the automatic fallback when
-  // it errors out (see processAIPartnerTurn in aiPartnerService.ts). OpenAI is called
-  // over raw fetch, so the absence of an `openai` package is expected, not a bug.
-  // Note: IELTS and CEFR grading are Gemini-only and ignore this setting.
-  ai_provider: 'openai',
+  // OpenAI is the only provider. Chat, transcription and speech all run on one key.
   openai_api_key: '',
   openai_model: 'gpt-4o-mini',
-  gemini_api_key: '',
-  // See config/geminiModels.ts. This key only serves Gemini 3.x and newer.
-  gemini_model: DEFAULT_GEMINI_MODEL,
+  openai_transcribe_model: 'whisper-1',
+  openai_tts_model: 'tts-1',
+  openai_tts_voice: 'alloy',
   ielts_free_trial: '3',
   ielts_premium_daily_limit: '3',
   cefr_free_trial: '3',
@@ -29,7 +24,7 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   examiner_name: 'Sarah',
 };
 
-export const SECRET_SETTINGS = new Set(['gemini_api_key', 'openai_api_key']);
+export const SECRET_SETTINGS = new Set(['openai_api_key']);
 
 export function maskSecret(value: string | null | undefined): string {
   const v = String(value || '');

@@ -3,11 +3,6 @@ import { getAllSettings, setSetting, SECRET_SETTINGS } from '../../services/sett
 import { describeKey, testConnection, listModels } from '../../services/ieltsService.js';
 import { testAiConnection } from '../../services/aiPartnerService.js';
 import { cleanPastedSecret } from './adminAuth.js';
-import {
-  isSupportedGeminiModel,
-  MIN_MAJOR_VERSION,
-  DEFAULT_GEMINI_MODEL,
-} from '../../config/geminiModels.js';
 
 const INT_SETTINGS = {
   prime_time_hour: { min: 0, max: 23 },
@@ -24,17 +19,34 @@ const TEXT_SETTINGS: Record<string, (raw: any) => string | { error: string }> = 
     return v === 'false' || v === '0' || v === 'off' ? 'false' : 'true';
   },
 
-  ai_provider: (raw) => {
-    const v = String(raw).trim().toLowerCase();
-    if (v !== 'openai' && v !== 'gemini') return { error: "AI Provider must be 'openai' or 'gemini'" };
-    return v;
-  },
 
   openai_api_key: (raw) => {
     const v = cleanPastedSecret(raw);
     if (!v) return '';
     if (/\s/.test(v)) return { error: "OpenAI API key contains whitespace — please copy the exact key" };
     if (v.length < 15) return { error: `OpenAI API key is too short (${v.length} characters, minimum 15 required)` };
+    return v;
+  },
+
+  openai_transcribe_model: (raw) => {
+    const v = String(raw).trim();
+    if (!v) return 'whisper-1';
+    if (!/^[a-z0-9.\-]{3,60}$/i.test(v)) return { error: `Invalid transcription model: "${v.slice(0, 40)}"` };
+    return v;
+  },
+
+  openai_tts_model: (raw) => {
+    const v = String(raw).trim();
+    if (!v) return 'tts-1';
+    if (!/^[a-z0-9.\-]{3,60}$/i.test(v)) return { error: `Invalid speech model: "${v.slice(0, 40)}"` };
+    return v;
+  },
+
+  openai_tts_voice: (raw) => {
+    const v = String(raw).trim().toLowerCase();
+    const voices = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer'];
+    if (!v) return 'alloy';
+    if (!voices.includes(v)) return { error: `Voice must be one of: ${voices.join(', ')}` };
     return v;
   },
 
@@ -47,32 +59,7 @@ const TEXT_SETTINGS: Record<string, (raw: any) => string | { error: string }> = 
     return v;
   },
 
-  gemini_api_key: (raw) => {
-    const v = cleanPastedSecret(raw);
-    if (!v) return '';
-    if (/\s/.test(v)) return { error: "Gemini API key contains whitespace — please copy the exact key" };
-    if (v.length < 20) return { error: `Gemini API key is too short (${v.length} characters, minimum 20 required)` };
-    if (v.length > 500) return { error: 'Gemini API key is too long' };
-    return v;
-  },
 
-  gemini_model: (raw) => {
-    const v = String(raw).trim();
-    if (!v) return '';
-    if (!/^[a-z0-9.-]{3,80}$/i.test(v)) {
-      return { error: `Invalid model name: "${v.slice(0, 40)}"` };
-    }
-    // This key cannot call Gemini < 3, so saving one would silently break grading
-    // until someone read the logs. Reject it at the point of entry instead.
-    if (!isSupportedGeminiModel(v)) {
-      return {
-        error:
-          `"${v.slice(0, 40)}" is not supported — this API key only serves ` +
-          `Gemini ${MIN_MAJOR_VERSION}.x and newer (e.g. ${DEFAULT_GEMINI_MODEL}).`,
-      };
-    }
-    return v;
-  },
 };
 
 const router = Router();

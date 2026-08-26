@@ -1,93 +1,16 @@
-import { GoogleGenAI, Type } from '@google/genai';
-import { getSetting } from './settingsService.js';
-import { DEFAULT_GEMINI_MODEL, buildCandidateModels } from '../config/geminiModels.js';
+import { chatJSON, transcribeAudio, type Transcript } from './openaiClient.js';
 
-const FALLBACK_MODEL = DEFAULT_GEMINI_MODEL;
+/**
+ * CEFR Multilevel Speaking grading, on OpenAI.
+ *
+ * Same two-stage shape as ieltsService: Whisper transcribes each answer, then the chat
+ * model marks the transcripts together with the delivery metrics that survive
+ * transcription (pace, hesitation, clarity). Pronunciation is marked on
+ * intelligibility rather than accent, and the prompt says so.
+ */
 
-async function resolveKey(): Promise<string> {
-  const dbKey = String((await getSetting('gemini_api_key')) || '').trim();
-  if (dbKey) return dbKey;
-  return String(process.env.GEMINI_API_KEY || '').trim();
-}
-
-async function getClient(): Promise<GoogleGenAI | null> {
-  const key = await resolveKey();
-  if (!key) return null;
-  return new GoogleGenAI({ apiKey: key });
-}
-
-async function getModel(): Promise<string> {
-  const dbModel = String((await getSetting('gemini_model')) || '').trim();
-  if (dbModel) return dbModel;
-  return String(process.env.GEMINI_MODEL || '').trim() || FALLBACK_MODEL;
-}
-
-const CRITERION_SCHEMA = {
-  type: Type.OBJECT,
-  properties: {
-    score: { type: Type.STRING, description: 'Score out of 18 or CEFR rating' },
-    comment: { type: Type.STRING, description: 'Detailed feedback comment' },
-  },
-  required: ['score', 'comment'],
-};
-
-const CEFR_FEEDBACK_SCHEMA = {
-  type: Type.OBJECT,
-  properties: {
-    cefrLevel: {
-      type: Type.STRING,
-      description: 'Estimated CEFR Level: A1, A2, B1, B2, or C1',
-    },
-    estimatedScore: {
-      type: Type.STRING,
-      description: 'Estimated score out of 75, e.g. "58 / 75 (AI ESTIMATED SPEAKING SCORE)"',
-    },
-    partPerformance: {
-      type: Type.OBJECT,
-      properties: {
-        part1_1: CRITERION_SCHEMA,
-        part1_2: CRITERION_SCHEMA,
-        part2: CRITERION_SCHEMA,
-        part3: CRITERION_SCHEMA,
-      },
-      required: ['part1_1', 'part1_2', 'part2', 'part3'],
-    },
-    skills: {
-      type: Type.OBJECT,
-      properties: {
-        fluency: CRITERION_SCHEMA,
-        vocabulary: CRITERION_SCHEMA,
-        grammar: CRITERION_SCHEMA,
-        pronunciation: CRITERION_SCHEMA,
-      },
-      required: ['fluency', 'vocabulary', 'grammar', 'pronunciation'],
-    },
-    strengths: {
-      type: Type.ARRAY,
-      items: { type: Type.STRING },
-      description: '3-5 specific strengths of the candidate',
-    },
-    weaknesses: {
-      type: Type.ARRAY,
-      items: { type: Type.STRING },
-      description: '3-5 main problem areas of the candidate',
-    },
-    improvementPlan: {
-      type: Type.ARRAY,
-      items: { type: Type.STRING },
-      description: '3-5 concrete actionable recommendations for improvement',
-    },
-  },
-  required: [
-    'cefrLevel',
-    'estimatedScore',
-    'partPerformance',
-    'skills',
-    'strengths',
-    'weaknesses',
-    'improvementPlan',
-  ],
-};
+/** Whisper is charged per second, so cap what one test can send. */
+const AUDIO_BUDGET_BYTES = 24 * 1024 * 1024;
 
 export interface CefrAnswerItem {
   part: string;
@@ -97,75 +20,106 @@ export interface CefrAnswerItem {
   durationMs?: number;
 }
 
-export async function gradeCefrTest(answers: CefrAnswerItem[]): Promise<any> {
-  const client = await getClient();
-  if (!client) {
-    throw new Error('Gemini API key is not configured');
-  }
+const SYSTEM = `You are an official examiner evaluating the Multilevel Speaking examination.
 
-  const model = await getModel();
-
-  const systemPrompt = `You are an official examiner evaluating the Multilevel Speaking examination.
+You receive a transcript of each answer with delivery metrics measured from the recording:
+wpm is words per minute (natural speech is roughly 120-160), pauses counts silences over
+1.5 seconds, and clarity is how cleanly the speech was recognised (above -0.3 is clear,
+below -0.6 means the recogniser struggled).
 
 Follow the official evaluation principles:
 1. Determine the estimated CEFR Level: A1, A2, B1, B2, or C1.
 2. Determine the Estimated Speaking Score out of 75 (clearly label it as "AI ESTIMATED SPEAKING SCORE").
 3. Evaluate Part 1.1 (A1/A2), Part 1.2 (B1), Part 2 (B2), and Part 3 (C1).
 4. Evaluate four skills: Fluency & Coherence, Vocabulary, Grammar, Pronunciation.
+   Mark Fluency from pace, pauses and coherence. Mark Pronunciation from clarity and any
+   evidence of words being mis-recognised, and say in that comment that it was assessed on
+   intelligibility from the recording, not on accent.
 5. Provide 3-5 specific strengths, 3-5 main weaknesses, and 3-5 actionable improvement recommendations.
 
-Evaluate accurately and objectively. Output valid JSON in the requested schema.`;
+Evaluate accurately and objectively. Never invent an answer the candidate did not give.
+No markdown, no bullet characters, no emoji — the app formats the output.
 
-  const contentsParts: any[] = [{ text: systemPrompt }];
+Reply with a JSON object and nothing else, in this exact shape:
+{"cefrLevel":"B1","estimatedScore":"58 / 75 (AI ESTIMATED SPEAKING SCORE)",
+"partPerformance":{"part1_1":{"score":"","comment":""},"part1_2":{"score":"","comment":""},
+"part2":{"score":"","comment":""},"part3":{"score":"","comment":""}},
+"skills":{"fluency":{"score":"","comment":""},"vocabulary":{"score":"","comment":""},
+"grammar":{"score":"","comment":""},"pronunciation":{"score":"","comment":""}},
+"strengths":[""],"weaknesses":[""],"improvementPlan":[""]}`;
 
-  answers.forEach((ans, idx) => {
-    contentsParts.push({
-      text: `\n--- Answer #${idx + 1} (Part ${ans.part}) ---\nQuestion: "${ans.question}"\nDuration: ${Math.round((ans.durationMs || 0) / 1000)} seconds`,
-    });
+function metricLine(t: Transcript): string {
+  const bits = [`${t.wordsPerMinute} wpm`, `${t.longPauses} long pause${t.longPauses === 1 ? '' : 's'}`];
+  if (t.clarity !== null) bits.push(`clarity ${t.clarity}`);
+  return bits.join(', ');
+}
 
-    if (ans.audio && ans.audio.length > 0) {
-      const mimeType = (ans.mime || 'audio/webm').split(';')[0].trim();
-      contentsParts.push({
-        inlineData: {
-          mimeType: mimeType.startsWith('audio/') ? mimeType : 'audio/webm',
-          data: ans.audio.toString('base64'),
-        },
-      });
+/** Sequential on purpose — a burst of parallel Whisper calls trips the rate limit. */
+async function transcribeAnswers(answers: CefrAnswerItem[]) {
+  const out: Array<{ answer: CefrAnswerItem; transcript: Transcript | null }> = [];
+  let used = 0;
+  let dropped = 0;
+
+  for (const answer of answers) {
+    if (!answer.audio || !answer.audio.length) {
+      out.push({ answer, transcript: null });
+      continue;
     }
+    if (used + answer.audio.length > AUDIO_BUDGET_BYTES) {
+      dropped += 1;
+      out.push({ answer, transcript: null });
+      continue;
+    }
+
+    used += answer.audio.length;
+
+    try {
+      const transcript = await transcribeAudio(answer.audio, answer.mime || 'audio/webm', {
+        language: 'en',
+        prompt: answer.question,
+      });
+      out.push({ answer, transcript });
+    } catch (err: any) {
+      console.warn('[cefr] transcription failed for one answer:', err?.message);
+      out.push({ answer, transcript: null });
+    }
+  }
+
+  if (dropped) console.warn(`[cefr] ${dropped} recordings exceeded the audio budget`);
+  return out;
+}
+
+export async function gradeCefrTest(answers: CefrAnswerItem[]): Promise<any> {
+  const transcribed = await transcribeAnswers(answers);
+
+  if (!transcribed.some((t) => t.transcript?.text)) {
+    throw new Error('No speech could be recognised in this test.');
+  }
+
+  const lines: string[] = [];
+
+  transcribed.forEach(({ answer, transcript }, idx) => {
+    lines.push(`--- Answer #${idx + 1} (Part ${answer.part}) ---`);
+    lines.push(`Question: "${answer.question}"`);
+    if (!transcript?.text) {
+      lines.push('Candidate: (no answer recorded)', '');
+      return;
+    }
+    lines.push(
+      `Duration: ${Math.round((answer.durationMs || 0) / 1000)} seconds, ${metricLine(transcript)}`,
+      `Candidate: ${transcript.text}`,
+      ''
+    );
   });
 
-  const candidateModels = buildCandidateModels(model);
-  let lastErr: any = null;
-  let responseText = '';
+  lines.push('Evaluate the candidate now.');
 
-  for (const m of candidateModels) {
-    try {
-      const response = await client.models.generateContent({
-        model: m,
-        contents: [{ role: 'user', parts: contentsParts }],
-        config: {
-          maxOutputTokens: 2500,
-          temperature: 0.2,
-          responseMimeType: 'application/json',
-          responseSchema: CEFR_FEEDBACK_SCHEMA as any,
-        },
-      });
-      responseText = String(response.text || '').trim();
-      if (responseText) break;
-    } catch (err: any) {
-      lastErr = err;
-      console.warn(`[cefr-service] Model "${m}" failed: ${err?.message}. Retrying next...`);
-    }
-  }
-
-  if (!responseText) {
-    throw lastErr || new Error('Failed to generate CEFR grading response from Gemini API');
-  }
-
-  try {
-    return JSON.parse(responseText);
-  } catch (err) {
-    console.error('[cefr-service] Json parse error:', responseText);
-    throw new Error('Failed to parse CEFR feedback JSON');
-  }
+  return chatJSON({
+    messages: [
+      { role: 'system', content: SYSTEM },
+      { role: 'user', content: lines.join('\n') },
+    ],
+    maxTokens: 2500,
+    temperature: 0.2,
+  });
 }

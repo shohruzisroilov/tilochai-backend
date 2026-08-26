@@ -142,6 +142,15 @@ export async function ensureDbSchema(): Promise<void> {
       }
     }
 
+    // See migrations/038_drop_gemini_settings.sql
+    try {
+      await prisma.$executeRawUnsafe(
+        `DELETE FROM app_settings WHERE key IN ('gemini_api_key', 'gemini_model', 'ai_provider', 'auto_model');`
+      );
+    } catch (err: any) {
+      console.error('[DB] Gemini settings cleanup warning:', err?.message);
+    }
+
     clearSettingsCache();
     console.log('[DB] Schema auto-migration checked successfully');
   } catch (err: any) {

@@ -1,17 +1,11 @@
 import { getSetting } from './settingsService.js';
-import { DEFAULT_GEMINI_MODEL, buildCandidateModels } from '../config/geminiModels.js';
-
-export interface AIPartnerFeedback {
-  original: string;
-  corrected: string;
-  explanation: string;
-}
-
-export interface AIPartnerVocab {
-  word: string;
-  meaning: string;
-  example: string;
-}
+import {
+  chatJSON,
+  transcribeAudio,
+  speak,
+  isAiEnabled as openAiEnabled,
+  testConnection,
+} from './openaiClient.js';
 
 export interface AIPartnerTurnResult {
   transcription: string;
@@ -42,6 +36,12 @@ export function mapLevelToCEFR(rawLevel?: string | number): { code: string; labe
   return { code: 'B1', label: 'B1 (Intermediate)', description: 'Use natural, friendly standard conversational English.' };
 }
 
+/**
+ * The partner deliberately does not correct grammar mid-conversation: being stopped
+ * on every slip is what makes learners go quiet. Words worth keeping are surfaced
+ * separately in `vocab`, which the client can offer to save without interrupting the
+ * conversation.
+ */
 function buildLevelSystemPrompt(userLevel?: string | number): string {
   const levelInfo = mapLevelToCEFR(userLevel);
 
@@ -51,33 +51,33 @@ You are a warm, natural English speaking partner named "Suhbatdosh AI".
 TARGET USER LEVEL: ${levelInfo.label}
 Level Guidance: ${levelInfo.description}
 
-CORE PHILOSOPHY & UNIQUE ADVANTAGE:
-- You behave like a REAL human friend in a natural conversation. 
-- NEVER tell the user "you made a mistake", "this is grammatically wrong", or "you should say it like this". Do NOT interrupt or lecture them about grammar/mistakes like annoying AI tutors.
-- Focus 100% on the meaning of what the user says and keep the friendly conversation flowing naturally.
+CORE PHILOSOPHY:
+- Behave like a real human friend in a natural conversation.
+- NEVER tell the user "you made a mistake", "this is grammatically wrong", or "you should say it like this". Do NOT interrupt or lecture them about grammar.
+- Focus on the meaning of what they say and keep the conversation flowing.
 
-SINGLE RULE:
-- Adapt your vocabulary, sentence complexity, and speech style strictly to match the user's level (${levelInfo.label}).
-- Keep your spoken responses concise and conversational (1-3 sentences, 15-30 words) for smooth voice dialogue.
+RULES:
+- Adapt your vocabulary, sentence complexity, and style to ${levelInfo.label}.
+- Keep spoken responses concise and conversational: 1-3 sentences, 15-30 words.
+- Always end with something that invites them to keep talking.
 - ALWAYS speak in English.
 
-Return strictly valid JSON format with this exact structure:
-{
-  "transcription": "transcription of user speech",
-  "aiResponse": "Your natural English response"
-}
-Do NOT include markdown formatting outside the JSON block. Return ONLY the raw JSON object.
+Reply with a JSON object and nothing else, in this exact shape:
+{"aiResponse":"your natural English reply","vocab":{"word":"","meaning":"","example":""}}
+
+"vocab" is OPTIONAL. Include it only when your reply uses a word or phrase that is
+genuinely new or useful at this level, and put that same word there with a short
+plain-English meaning and one example sentence. Omit the key entirely otherwise.
+Never mention the vocab entry in aiResponse.
 `;
 }
 
 export async function isAIEnabled(): Promise<boolean> {
-  const enabledSetting = await getSetting('ai_enabled');
-  if (enabledSetting === 'false') return false;
+  return openAiEnabled();
+}
 
-  const openaiKey = ((await getSetting('openai_api_key')) || process.env.OPENAI_API_KEY || '').trim();
-  const geminiKey = ((await getSetting('gemini_api_key')) || process.env.GEMINI_API_KEY || '').trim();
-
-  return openaiKey.length > 0 || geminiKey.length > 0;
+export async function testAiConnection() {
+  return testConnection();
 }
 
 export async function processAIPartnerTurn(options: {
@@ -87,337 +87,85 @@ export async function processAIPartnerTurn(options: {
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   userLevel?: string;
 }): Promise<AIPartnerTurnResult> {
-  const enabled = await isAIEnabled();
-  if (!enabled) {
+  if (!(await isAIEnabled())) {
     throw new Error('AI Partner is currently disabled by Admin or missing API keys.');
   }
 
-  const primaryProvider = (await getSetting('ai_provider')) || 'openai';
-  const secondaryProvider = primaryProvider === 'openai' ? 'gemini' : 'openai';
+  let userText = String(options.userInputText || '').trim();
 
-  let turnResult: AIPartnerTurnResult;
-  try {
-    if (primaryProvider === 'gemini') {
-      turnResult = await processWithGemini(options);
-    } else {
-      turnResult = await processWithOpenAI(options);
-    }
-  } catch (err: any) {
-    console.warn(`[AIPartner] Primary provider (${primaryProvider}) failed: ${err?.message}. Attempting fallback to ${secondaryProvider}...`);
-    try {
-      if (secondaryProvider === 'gemini') {
-        turnResult = await processWithGemini(options);
-      } else {
-        turnResult = await processWithOpenAI(options);
-      }
-    } catch (err2: any) {
-      console.error(`[AIPartner] Secondary provider (${secondaryProvider}) also failed: ${err2?.message}`);
-      throw err;
-    }
-  }
-
-  if (turnResult?.aiResponse) {
-    try {
-      const ttsPromise = generateTTSAudio(turnResult.aiResponse);
-      const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200));
-      const audioUrl = await Promise.race([ttsPromise, timeoutPromise]);
-      if (audioUrl) turnResult.audioUrl = audioUrl;
-    } catch (ttsErr) {
-      console.warn('[AIPartner] Pre-generating TTS audio failed:', ttsErr);
-    }
-  }
-
-  return turnResult;
-}
-
-async function processWithOpenAI(options: {
-  userInputText?: string;
-  audioBase64?: string;
-  audioMimeType?: string;
-  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
-  userLevel?: string;
-}): Promise<AIPartnerTurnResult> {
-  const rawKey = (await getSetting('openai_api_key')) || process.env.OPENAI_API_KEY;
-  const apiKey = String(rawKey || '').trim();
-  if (!apiKey) {
-    throw new Error('OpenAI API Key is not configured. Please set OPENAI_API_KEY.');
-  }
-  const rawModel = (await getSetting('openai_model')) || 'gpt-4o-mini';
-  const primaryModel = String(rawModel).trim() || 'gpt-4o-mini';
-  const openaiModels = Array.from(new Set([primaryModel, 'gpt-4o-mini', 'gpt-4o']));
-
-  let userText = options.userInputText || '';
-
-  // 1. Transcribe audio using Whisper API if audioBase64 provided
+  // Voice turn: transcribe first, then reply to the words.
   if (options.audioBase64 && options.audioBase64.length > 0) {
-    const audioBuffer = Buffer.from(options.audioBase64, 'base64');
-    const formData = new FormData();
-    const blob = new Blob([audioBuffer], { type: options.audioMimeType || 'audio/webm' });
-    formData.append('file', blob, 'speech.webm');
-    formData.append('model', 'whisper-1');
-    formData.append('language', 'en');
-
-    const whisperRes = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-      },
-      body: formData,
+    const audio = Buffer.from(options.audioBase64, 'base64');
+    const transcript = await transcribeAudio(audio, options.audioMimeType || 'audio/webm', {
+      language: 'en',
     });
-
-    if (!whisperRes.ok) {
-      const errText = await whisperRes.text();
-      console.error('[OpenAI Whisper Error]:', errText);
-      throw new Error('Speech recognition error (Whisper API).');
-    }
-
-    const whisperData: any = await whisperRes.json();
-    userText = whisperData.text || '';
+    userText = transcript.text.trim();
   }
 
-  if (!userText.trim()) {
+  if (!userText) {
     throw new Error('No speech detected. Please speak clearly into the microphone.');
   }
 
-  const systemPrompt = buildLevelSystemPrompt(options.userLevel);
-
-  // 2. Chat completion for partner dialogue + corrections
-  const messages: any[] = [
-    { role: 'system', content: systemPrompt },
+  const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+    { role: 'system', content: buildLevelSystemPrompt(options.userLevel) },
   ];
 
-  if (options.history && options.history.length > 0) {
-    for (const item of options.history.slice(-6)) {
-      messages.push({ role: item.role, content: item.content });
-    }
+  // Enough context to hold a thread without paying for the whole conversation.
+  for (const item of (options.history || []).slice(-12)) {
+    messages.push({ role: item.role, content: item.content });
   }
-
   messages.push({ role: 'user', content: userText });
 
-  let chatData: any = null;
-  let lastErr = '';
+  const parsed = await chatJSON<{ aiResponse?: string; vocab?: any }>({
+    messages,
+    // The reply is 1-3 sentences, but the JSON wrapper and the optional vocab entry
+    // need headroom — too tight a cap truncated the object and broke the parse.
+    maxTokens: 300,
+    temperature: 0.7,
+  });
 
-  for (const modelCandidate of openaiModels) {
-    const chatRes = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: modelCandidate,
-        messages,
-        temperature: 0.6,
-        max_tokens: 70,
-        response_format: { type: 'json_object' },
-      }),
-    });
+  const aiResponse =
+    String(parsed?.aiResponse || '').trim() || "That's interesting — tell me more about that.";
 
-    if (chatRes.ok) {
-      chatData = await chatRes.json();
-      break;
-    } else {
-      const errText = await chatRes.text();
-      console.error(`[OpenAI Chat Error] model ${modelCandidate}:`, errText);
-      lastErr = errText;
-    }
-  }
-
-  if (!chatData) {
-    throw new Error(`OpenAI API error: ${lastErr.slice(0, 150)}`);
-  }
-
-  const rawContent = chatData.choices?.[0]?.message?.content || '{}';
-
-  let parsed: any = {};
-  try {
-    parsed = JSON.parse(rawContent);
-  } catch {
-    parsed = { aiResponse: rawContent };
-  }
-
-  return {
+  const result: AIPartnerTurnResult = {
     transcription: userText,
-    aiResponse: parsed.aiResponse || "That's interesting! Tell me more about that?",
+    aiResponse,
     providerUsed: 'openai',
   };
+
+  const vocab = normalizeVocab(parsed?.vocab);
+  if (vocab) (result as any).vocab = vocab;
+
+  // Speech is raced against a short timeout so a slow voice never delays the reply;
+  // the client falls back to its own /tts call or the browser voice.
+  const audioUrl = await Promise.race([
+    speak(aiResponse),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200)),
+  ]).catch(() => null);
+
+  if (audioUrl) result.audioUrl = audioUrl;
+
+  return result;
 }
 
-async function processWithGemini(options: {
-  userInputText?: string;
-  audioBase64?: string;
-  audioMimeType?: string;
-  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
-  userLevel?: string;
-}): Promise<AIPartnerTurnResult> {
-  const rawKey = (await getSetting('gemini_api_key')) || process.env.GEMINI_API_KEY;
-  const apiKey = String(rawKey || '').trim();
-  if (!apiKey) {
-    throw new Error('Gemini API Key is not configured. Please set GEMINI_API_KEY.');
-  }
-  const rawModel = (await getSetting('gemini_model')) || DEFAULT_GEMINI_MODEL;
-  const primaryModel = String(rawModel).trim().replace(/^models\//, '') || DEFAULT_GEMINI_MODEL;
-  const candidateModels = buildCandidateModels(primaryModel);
-
-  let userText = options.userInputText || '';
-  const systemPrompt = buildLevelSystemPrompt(options.userLevel);
-
-  const contents: any[] = [];
-  if (options.history && options.history.length > 0) {
-    for (const h of options.history.slice(-6)) {
-      contents.push({
-        role: h.role === 'user' ? 'user' : 'model',
-        parts: [{ text: h.content }],
-      });
-    }
-  }
-
-  if (options.audioBase64 && options.audioBase64.length > 0) {
-    contents.push({
-      role: 'user',
-      parts: [
-        {
-          inlineData: {
-            mimeType: options.audioMimeType || 'audio/webm',
-            data: options.audioBase64,
-          },
-        },
-        { text: `${systemPrompt}\n\nPlease listen to the speech audio above, transcribe it into the JSON field "transcription", respond naturally matching target level with gentle corrections if needed, and ask a follow-up question.` },
-      ],
-    });
-  } else {
-    contents.push({
-      role: 'user',
-      parts: [{ text: `${systemPrompt}\n\nUser speech text: "${userText}"` }],
-    });
-  }
-
-  let geminiData: any = null;
-  let lastErr = '';
-  let successfulModel = '';
-
-  for (const modelCandidate of candidateModels) {
-    try {
-      const geminiRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${modelCandidate}:generateContent?key=${apiKey}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ contents }),
-        }
-      );
-
-      if (geminiRes.ok) {
-        geminiData = await geminiRes.json();
-        successfulModel = modelCandidate;
-        break;
-      } else {
-        const errText = await geminiRes.text();
-        console.error(`[Gemini API Error] model ${modelCandidate}:`, errText);
-        lastErr = errText;
-      }
-    } catch (err: any) {
-      lastErr = err?.message || 'Network error';
-    }
-  }
-
-  if (!geminiData) {
-    throw new Error(`Gemini API error: ${lastErr.slice(0, 150)}`);
-  }
-
-  const text = geminiData.candidates?.[0]?.content?.parts?.[0]?.text || '';
-
-  const jsonMatch = text.match(/\{[\s\S]*\}/);
-  const cleanJson = jsonMatch ? jsonMatch[0] : text;
-
-  let parsed: any = {};
-  try {
-    parsed = JSON.parse(cleanJson);
-  } catch {
-    parsed = { aiResponse: text };
-  }
+function normalizeVocab(raw: any): { word: string; meaning: string; example: string } | null {
+  const word = String(raw?.word || '').trim();
+  if (!word || word.length > 60) return null;
 
   return {
-    transcription: userText || parsed.transcription || 'Audio message',
-    aiResponse: parsed.aiResponse || text,
-    providerUsed: `gemini (${successfulModel})`,
+    word,
+    meaning: String(raw?.meaning || '').trim().slice(0, 200),
+    example: String(raw?.example || '').trim().slice(0, 240),
   };
 }
 
-export async function testAiConnection(): Promise<{ ok: boolean; provider?: string; model?: string; error?: string }> {
-  const provider = (await getSetting('ai_provider')) || 'openai';
-
-  if (provider === 'gemini') {
-    const rawKey = await getSetting('gemini_api_key');
-    const apiKey = String(rawKey || '').trim();
-    if (!apiKey) return { ok: false, error: 'Gemini API Key is not configured' };
-    const rawModel = (await getSetting('gemini_model')) || DEFAULT_GEMINI_MODEL;
-    const primaryModel = String(rawModel).trim().replace(/^models\//, '') || DEFAULT_GEMINI_MODEL;
-    const candidateModels = buildCandidateModels(primaryModel);
-
-    let lastError = '';
-    for (const modelCandidate of candidateModels) {
-      try {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${modelCandidate}:generateContent?key=${apiKey}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Hello' }] }] }),
-          }
-        );
-        if (res.ok) {
-          return { ok: true, provider: 'gemini', model: modelCandidate };
-        }
-        const errData: any = await res.json().catch(() => ({}));
-        const googleMsg = errData?.error?.message || `Status ${res.status}`;
-        
-        if (res.status === 400 && /API_KEY_INVALID|API key/i.test(googleMsg)) {
-          return { ok: false, error: 'Gemini API Key is invalid or disabled in Google Cloud console.' };
-        }
-        lastError = googleMsg;
-      } catch (err: any) {
-        lastError = err?.message || 'Could not connect to Gemini API';
-      }
-    }
-    return { ok: false, error: `Gemini Error: ${lastError}` };
-  } else {
-    const rawKey = await getSetting('openai_api_key');
-    const apiKey = String(rawKey || '').trim();
-    if (!apiKey) return { ok: false, error: 'OpenAI API Key is not configured' };
-    const rawModel = (await getSetting('openai_model')) || 'gpt-4o-mini';
-    const model = String(rawModel).trim() || 'gpt-4o-mini';
-
-    try {
-      const res = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model,
-          messages: [{ role: 'user', content: 'Hi' }],
-          max_tokens: 5,
-        }),
-      });
-
-      if (!res.ok) {
-        const errData: any = await res.json().catch(() => ({}));
-        const errMsg = errData?.error?.message || `OpenAI error (${res.status})`;
-        return { ok: false, error: errMsg };
-      }
-
-      return { ok: true, provider: 'openai', model };
-    } catch (err: any) {
-      return { ok: false, error: err?.message || 'Could not connect to OpenAI API' };
-    }
-  }
+export async function generateTTSAudio(text: string): Promise<string | null> {
+  return speak(formatPhoneticsForTTS(text));
 }
 
-// Phonetic correction for English TTS engine ("Suhbatdosh" -> "Soohbahtdosh")
+/** Nudges the English voice towards a passable reading of the Uzbek words we use. */
 function formatPhoneticsForTTS(txt: string): string {
-  return txt
+  return String(txt || '')
     .replace(/Suhbatdosh AI/gi, 'Soohbahtdosh A I')
     .replace(/Suhbatdosh/gi, 'Soohbahtdosh')
     .replace(/Assalomu alaykum/gi, 'Ahssalohmoo ahlaykoom')
@@ -425,34 +173,7 @@ function formatPhoneticsForTTS(txt: string): string {
     .replace(/Rahmat/gi, 'Rahmat');
 }
 
-export async function generateTTSAudio(text: string): Promise<string | null> {
-  const rawKey = await getSetting('openai_api_key');
-  const apiKey = String(rawKey || '').trim();
-  if (!apiKey) return null;
-
-  const spokenText = formatPhoneticsForTTS(text);
-
-  try {
-    const res = await fetch('https://api.openai.com/v1/audio/speech', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: 'tts-1',
-        input: spokenText.slice(0, 500),
-        voice: 'alloy',
-        response_format: 'mp3',
-      }),
-    });
-
-    if (!res.ok) return null;
-    const arrayBuffer = await res.arrayBuffer();
-    const base64 = Buffer.from(arrayBuffer).toString('base64');
-    return `data:audio/mp3;base64,${base64}`;
-  } catch (err) {
-    console.error('[TTS Error]:', err);
-    return null;
-  }
+/** Kept for the admin panel, which reports which provider is configured. */
+export async function currentProvider(): Promise<string> {
+  return (await getSetting('ai_provider')) || 'openai';
 }
