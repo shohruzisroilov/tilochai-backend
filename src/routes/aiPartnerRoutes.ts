@@ -81,6 +81,29 @@ router.post(
   }
 );
 
+// High-quality AI Voice TTS endpoint
+router.post(
+  ['/tts', '/ai-partner/tts'],
+  authMiddleware,
+  async (req: Request, res: Response) => {
+    try {
+      const { text } = req.body || {};
+      if (!text || !String(text).trim()) {
+        return res.status(400).json({ ok: false, error: 'text is required' });
+      }
+      const audioUrl = await generateTTSAudio(String(text).trim());
+      if (!audioUrl) {
+        return res.json({ ok: false, error: 'TTS audio generation failed' });
+      }
+      return res.json({ ok: true, audioUrl });
+    } catch (err: any) {
+      console.error('[ai-partner-tts] Error:', err);
+      return res.status(500).json({ ok: false, error: 'Failed to generate TTS audio' });
+    }
+  }
+);
+
+
 // Save word or correction to user's vocabulary bank
 router.post(
   ['/vocabulary', '/ai-partner/vocabulary'],
