@@ -165,7 +165,7 @@ export function buildCefrScript(set: CefrSet): CefrScriptStep[] {
     i: i++,
     part: 'intro',
     kind: 'frame',
-    say: "Good morning. We are going to conduct a mock Uzbekistan National Foreign Language Certificate Speaking test. Let's begin.",
+    say: "Good morning. My name is Sarah, your examiner. We are going to conduct a mock Uzbekistan National Foreign Language Certificate Speaking test. Let's begin.",
     maxSec: 0,
   });
 

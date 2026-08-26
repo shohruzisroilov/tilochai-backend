@@ -35,7 +35,7 @@ export interface ScriptStep {
 }
 
 const OPENING = [
-  "Good day. My name is Alex Morgan. Can you tell me your full name, please?",
+  "Good day. My name is Sarah Jenkins. Can you tell me your full name, please?",
   "And what can I call you?",
   "Can you tell me where you're from?",
 ];
