@@ -552,3 +552,51 @@ export async function testConnection() {
     return { ok: false, error: "Could not reach Google API" };
   }
 }
+
+export async function generateAdaptiveFollowUpQuestion(params: {
+  part: number;
+  currentQuestion: string;
+  userAnswerAudio?: Buffer | null;
+  mimeType?: string | null;
+  topicTitle?: string;
+}): Promise<string | null> {
+  try {
+    const client = await getClient();
+    if (!client) return null;
+
+    const model = await getModel();
+
+    const prompt = `You are an authentic, warm, human IELTS Speaking Examiner conducting Part ${params.part} of an IELTS speaking test.
+The candidate was just asked: "${params.currentQuestion}".
+Topic context: "${params.topicTitle || 'General Speaking'}".
+
+Listen to their audio response (if provided) or consider their likely answer, and generate ONE natural, concise follow-up question (1 sentence, max 20 words) that directly builds upon what they said like a real examiner.
+Output ONLY the question text in natural English, with no quotes or preamble.`;
+
+    const parts: any[] = [{ text: prompt }];
+
+    if (params.userAnswerAudio && params.userAnswerAudio.length > 0) {
+      parts.unshift({
+        inlineData: {
+          mimeType: normalizeMime(params.mimeType || 'audio/webm'),
+          data: params.userAnswerAudio.toString('base64'),
+        },
+      });
+    }
+
+    const response = await client.models.generateContent({
+      model,
+      contents: [{ role: 'user', parts }],
+      config: { maxOutputTokens: 60, temperature: 0.7 },
+    });
+
+    const question = String(response.text || '').trim().replace(/^["']|["']$/g, '');
+    if (question && question.length > 8 && question.endsWith('?')) {
+      return question;
+    }
+    return null;
+  } catch (err: any) {
+    console.warn('[ielts-adaptive-question] fallback:', err?.message);
+    return null;
+  }
+}

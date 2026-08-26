@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import express from 'express';
 import z from 'zod';
 import { authenticate } from '../middleware/auth.js';
-import { gradeTest, isAiEnabled, describeError } from '../services/ieltsService.js';
+import { gradeTest, isAiEnabled, describeError, generateAdaptiveFollowUpQuestion } from '../services/ieltsService.js';
 import { buildScript, pickSet, getSet } from '../config/ieltsBank.js';
 import { prisma } from '../db/prisma.js';
 import { quota, consumeQuota, loadUser } from '../services/ieltsQuotaService.js';
@@ -229,9 +229,27 @@ router.post(
        RETURNING step
     `;
     const next = advance[0]?.step ?? test.step;
+    const nextStep = stepPayload(test.script, next);
+
+    if (nextStep && (nextStep.kind === 'question' || nextStep.kind === 'rounding') && audio && audio.length > 0) {
+      try {
+        const adaptiveQuestion = await generateAdaptiveFollowUpQuestion({
+          part: nextStep.part,
+          currentQuestion: scriptStep.say,
+          userAnswerAudio: audio,
+          mimeType: contentTypeHeader,
+          topicTitle: test.set.title,
+        });
+        if (adaptiveQuestion) {
+          nextStep.say = adaptiveQuestion;
+        }
+      } catch (err) {
+        console.warn('[ielts-routes] adaptive question skipped:', err);
+      }
+    }
 
     return res.json({
-      step: stepPayload(test.script, next),
+      step: nextStep,
       done: next >= test.script.length,
     });
   }
