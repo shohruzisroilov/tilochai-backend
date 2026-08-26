@@ -9,6 +9,8 @@ import { gradeCefrTest } from '../services/cefrService.js';
 import { validateParams, validateQuery } from '../middleware/validate.js';
 import { isAiEnabled } from '../services/ieltsService.js';
 
+import { getSetting } from '../services/settingsService.js';
+
 const router = Router();
 router.use(authenticate);
 
@@ -16,6 +18,15 @@ const MAX_ANSWER_BYTES = 5 * 1024 * 1024;
 const MAX_TEST_BYTES = 25 * 1024 * 1024;
 
 const _grading = new Map<string, Promise<any>>();
+
+async function getExaminerName(): Promise<string> {
+  const customName = await getSetting('examiner_name');
+  const gender = await getSetting('examiner_gender');
+  if (gender === 'male' && (!customName || customName === 'Sarah')) {
+    return 'Alex';
+  }
+  return customName || 'Sarah';
+}
 
 async function loadTest(testId: string, userId: string) {
   const test = await prisma.cefrTest.findFirst({
@@ -26,7 +37,8 @@ async function loadTest(testId: string, userId: string) {
   const set = getCefrSet(test.setId);
   if (!set) return null;
 
-  return { ...test, set, script: buildCefrScript(set) };
+  const examinerName = await getExaminerName();
+  return { ...test, set, script: buildCefrScript(set, examinerName) };
 }
 
 function progress(script: any[]) {

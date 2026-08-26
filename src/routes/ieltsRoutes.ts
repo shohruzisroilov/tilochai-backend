@@ -8,8 +8,22 @@ import { prisma } from '../db/prisma.js';
 import { quota, consumeQuota, loadUser } from '../services/ieltsQuotaService.js';
 import { validateBody, validateParams, validateQuery } from '../middleware/validate.js';
 
+import { getSetting } from '../services/settingsService.js';
+
 const MAX_ANSWER_BYTES = 5 * 1024 * 1024;
 const MAX_TEST_BYTES = 25 * 1024 * 1024;
+
+async function getIeltsExaminerName(): Promise<string> {
+  const customName = await getSetting('examiner_name');
+  const gender = await getSetting('examiner_gender');
+  if (gender === 'male' && (!customName || customName === 'Sarah')) {
+    return 'Alex Jenkins';
+  }
+  if (customName && customName !== 'Sarah') {
+    return customName.includes(' ') ? customName : `${customName} Jenkins`;
+  }
+  return 'Sarah Jenkins';
+}
 
 async function loadTest(testId: string, userId: string) {
   const test = await prisma.ieltsTest.findFirst({
@@ -20,7 +34,8 @@ async function loadTest(testId: string, userId: string) {
   const set = getSet(test.setId);
   if (!set) return null;
 
-  return { ...test, set, script: buildScript(set, test.mode as 'quick' | 'full') };
+  const examinerName = await getIeltsExaminerName();
+  return { ...test, set, script: buildScript(set, test.mode as 'quick' | 'full', examinerName) };
 }
 
 function stepPayload(script: any[], index: number) {

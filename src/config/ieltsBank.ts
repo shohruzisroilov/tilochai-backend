@@ -34,8 +34,8 @@ export interface ScriptStep {
   maxSec: number;
 }
 
-const OPENING = [
-  "Good day. My name is Sarah Jenkins. Can you tell me your full name, please?",
+const getOpening = (examinerName: string = 'Sarah Jenkins') => [
+  `Good day. My name is ${examinerName}. Can you tell me your full name, please?`,
   "And what can I call you?",
   "Can you tell me where you're from?",
 ];
@@ -558,12 +558,13 @@ function topicTail(cue: string): string {
   return m ? m[1] : cue;
 }
 
-export function buildScript(set: IeltsSet, mode: 'full' | 'quick' = 'full'): ScriptStep[] {
+export function buildScript(set: IeltsSet, mode: 'full' | 'quick' = 'full', examinerName: string = 'Sarah Jenkins'): ScriptStep[] {
+  const opening = getOpening(examinerName);
   if (mode === 'quick') {
     const steps: ScriptStep[] = [];
     const push = (step: Omit<ScriptStep, 'i'>) => steps.push({ ...step, i: steps.length });
 
-    OPENING.slice(0, 2).forEach((say) => push({ part: 1, kind: 'frame', say, maxSec: TIMING.frame }));
+    opening.slice(0, 2).forEach((say) => push({ part: 1, kind: 'frame', say, maxSec: TIMING.frame }));
 
     const qList = set.part1[0]?.questions.slice(0, 3) || [];
     qList.forEach((q, i) => {
@@ -578,7 +579,7 @@ export function buildScript(set: IeltsSet, mode: 'full' | 'quick' = 'full'): Scr
   const steps: ScriptStep[] = [];
   const push = (step: Omit<ScriptStep, 'i'>) => steps.push({ ...step, i: steps.length });
 
-  OPENING.forEach((say) => push({ part: 1, kind: 'frame', say, maxSec: TIMING.frame }));
+  opening.forEach((say) => push({ part: 1, kind: 'frame', say, maxSec: TIMING.frame }));
 
   set.part1.forEach((block, b) => {
     block.questions.forEach((q, i) => {

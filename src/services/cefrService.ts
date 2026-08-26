@@ -104,7 +104,7 @@ export async function gradeCefrTest(answers: CefrAnswerItem[]): Promise<any> {
 
   const model = await getModel();
 
-  const systemPrompt = `You are an official examiner evaluating the Uzbekistan National Foreign Language Certificate (CEFR Multilevel) Speaking examination.
+  const systemPrompt = `You are an official examiner evaluating the Multilevel Speaking examination.
 
 Follow the official evaluation principles:
 1. Determine the estimated CEFR Level: A1, A2, B1, B2, or C1.

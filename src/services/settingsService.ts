@@ -19,6 +19,8 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   ielts_premium_daily_limit: '3',
   cefr_free_trial: '3',
   cefr_premium_daily_limit: '3',
+  examiner_gender: 'female',
+  examiner_name: 'Sarah',
 };
 
 export const SECRET_SETTINGS = new Set(['gemini_api_key', 'openai_api_key']);

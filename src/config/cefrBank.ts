@@ -156,7 +156,7 @@ export const CEFR_SETS: CefrSet[] = [
   },
 ];
 
-export function buildCefrScript(set: CefrSet): CefrScriptStep[] {
+export function buildCefrScript(set: CefrSet, examinerName: string = 'Sarah'): CefrScriptStep[] {
   const steps: CefrScriptStep[] = [];
   let i = 0;
 
@@ -165,7 +165,7 @@ export function buildCefrScript(set: CefrSet): CefrScriptStep[] {
     i: i++,
     part: 'intro',
     kind: 'frame',
-    say: "Good morning. My name is Sarah, your examiner. We are going to conduct a mock Uzbekistan National Foreign Language Certificate Speaking test. Let's begin.",
+    say: `Good morning. My name is ${examinerName}, your examiner. We are going to conduct a mock Multilevel Speaking test. Let's begin.`,
     maxSec: 0,
   });
 
@@ -227,7 +227,7 @@ export function buildCefrScript(set: CefrSet): CefrScriptStep[] {
     i: i++,
     part: 'closing',
     kind: 'closing',
-    say: 'Thank you. That is the end of your Uzbekistan Multilevel Speaking test.',
+    say: 'Thank you. That is the end of your Multilevel Speaking test.',
     maxSec: 0,
   });
 
