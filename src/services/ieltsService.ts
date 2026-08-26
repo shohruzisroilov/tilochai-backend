@@ -170,11 +170,30 @@ const FEEDBACK_SCHEMA = {
         required: ['said', 'better', 'why'],
       },
     },
+    strongPoints: {
+      type: Type.ARRAY,
+      description: 'The candidate strongest performance areas.',
+      items: { type: Type.STRING },
+    },
+    mainProblems: {
+      type: Type.ARRAY,
+      description: 'The candidate main weaknesses or key problem areas.',
+      items: { type: Type.STRING },
+    },
+    betterAnswer: {
+      type: Type.OBJECT,
+      description: 'A short example showing how the candidate could improve one of their weaker answers.',
+      properties: {
+        original: { type: Type.STRING },
+        improved: { type: Type.STRING },
+        explanation: { type: Type.STRING },
+      },
+      required: ['original', 'improved', 'explanation'],
+    },
     advice: {
       type: Type.STRING,
       description:
-        'The single most valuable thing to work on next, in one or two sentences. ' +
-        'Concrete enough to practise tomorrow, and encouraging in tone.',
+        'Three to five specific actionable recommendations on how to improve.',
     },
   },
   required: ['fluency', 'lexical', 'grammar', 'pronunciation', 'partNotes', 'fixes', 'advice'],
@@ -566,12 +585,20 @@ export async function generateAdaptiveFollowUpQuestion(params: {
 
     const model = await getModel();
 
-    const prompt = `You are an authentic, warm, human IELTS Speaking Examiner conducting Part ${params.part} of an IELTS speaking test.
-The candidate was just asked: "${params.currentQuestion}".
-Topic context: "${params.topicTitle || 'General Speaking'}".
+    const partRules = params.part === 3
+      ? "Part 3 (Two-way Discussion): Make the question abstract, analytical, requiring opinions, reasons, comparisons, or future trends."
+      : "Part 1 (Introduction & Interview): Keep the question familiar, personal, and simple.";
 
-Listen to their audio response (if provided) or consider their likely answer, and generate ONE natural, concise follow-up question (1 sentence, max 20 words) that directly builds upon what they said like a real examiner.
-Output ONLY the question text in natural English, with no quotes or preamble.`;
+    const prompt = `You are an official IELTS Speaking Examiner conducting Part ${params.part} of a formal Speaking test.
+Previous Question Asked: "${params.currentQuestion}".
+Topic: "${params.topicTitle || 'General Speaking'}".
+
+Rules for Examiner:
+- ${partRules}
+- Be strictly neutral, polite, and professional.
+- Do NOT praise ("Great answer!", "Excellent!"), correct mistakes, or converse casually.
+- Ask EXACTLY ONE clear follow-up question (1 sentence, maximum 20 words) based directly on what the candidate spoke in their audio answer.
+- Output ONLY the raw question text in natural British/International English. No quotation marks, no preamble.`;
 
     const parts: any[] = [{ text: prompt }];
 
@@ -587,7 +614,7 @@ Output ONLY the question text in natural English, with no quotes or preamble.`;
     const response = await client.models.generateContent({
       model,
       contents: [{ role: 'user', parts }],
-      config: { maxOutputTokens: 60, temperature: 0.7 },
+      config: { maxOutputTokens: 60, temperature: 0.6 },
     });
 
     const question = String(response.text || '').trim().replace(/^["']|["']$/g, '');
