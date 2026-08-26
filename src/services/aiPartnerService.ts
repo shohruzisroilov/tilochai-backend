@@ -403,6 +403,9 @@ export async function generateTTSAudio(text: string): Promise<string | null> {
   const apiKey = String(rawKey || '').trim();
   if (!apiKey) return null;
 
+  // Phonetic correction for English TTS engine ("Suhbatdosh" -> "Soh-bat-dosh")
+  const spokenText = text.replace(/Suhbatdosh/gi, 'Soh-bat-dosh');
+
   try {
     const res = await fetch('https://api.openai.com/v1/audio/speech', {
       method: 'POST',
@@ -412,7 +415,7 @@ export async function generateTTSAudio(text: string): Promise<string | null> {
       },
       body: JSON.stringify({
         model: 'tts-1',
-        input: text.slice(0, 500),
+        input: spokenText.slice(0, 500),
         voice: 'alloy',
         response_format: 'mp3',
       }),
