@@ -445,15 +445,15 @@ export async function listModels(): Promise<{ ok: boolean; models?: string[]; er
 }
 
 /** Verifies the key and the configured model with one cheap call. */
-export async function testConnection(): Promise<{ ok: boolean; model?: string; error?: string }> {
+export async function testConnection(): Promise<{ ok: boolean; model?: string; graderModel?: string; error?: string }> {
   const { key } = await resolveKey();
   if (!key) return { ok: false, error: 'OpenAI API key is not configured' };
 
-  const model = await getChatModel();
+  const [model, graderModel] = await Promise.all([getChatModel(), getGraderModel()]);
   try {
     await chatText({ messages: [{ role: 'user', content: 'Reply with: ok' }], maxTokens: 5, timeoutMs: 20_000 });
     clearError();
-    return { ok: true, model };
+    return { ok: true, model, graderModel };
   } catch (err: any) {
     const described = describeError(err);
     noteError(described.message);
