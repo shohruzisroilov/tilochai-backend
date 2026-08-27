@@ -51,10 +51,17 @@ export const aiLimiter = makeLimiter({
   limit: 20,
 });
 
-/** Everything else — a wide backstop, not a real throttle. */
+/**
+ * Everything else — a wide backstop, not a real throttle.
+ *
+ * This one runs before any route knows who is asking, so it can only key on the IP.
+ * Under the CGNAT the Uzbek mobile networks use, one address can carry thousands of
+ * subscribers, so the ceiling has to be high enough that ordinary shared traffic never
+ * reaches it. The per-user limiters are what actually throttle.
+ */
 export const globalLimiter = makeLimiter({
   windowMs: 60 * 1000,
-  limit: 300,
+  limit: 1000,
 });
 
 /** Writes that create rows on someone else's behalf (reports, blocks, reviews). */

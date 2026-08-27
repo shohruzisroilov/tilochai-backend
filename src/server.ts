@@ -6,6 +6,7 @@ import pino from 'pino';
 
 import appConfig from './config/env.js';
 import { globalLimiter, authLimiter, adminLimiter, aiLimiter } from './middleware/rateLimit.js';
+import { authenticate } from './middleware/auth.js';
 import { isOriginAllowed } from './config/cors.js';
 import { primeSettingsCache } from './services/settingsService.js';
 import { initSocketIO } from './services/socketService.js';
@@ -106,9 +107,14 @@ app.use(sessionRoutes);
 app.use(reviewRoutes);
 app.use(leaderboardRoutes);
 app.use('/payments', paymentsRoutes);
-app.use('/ielts', aiLimiter, ieltsRoutes);
-app.use('/cefr', aiLimiter, cefrRoutes);
-app.use('/ai-partner', aiLimiter, aiPartnerRoutes);
+// `authenticate` runs before the limiter so the limiter can see who is asking.
+// Mounted the other way round, req.user was still undefined when aiLimiter built its
+// key, so every request fell back to the IP — and Uzbek mobile networks put thousands
+// of subscribers behind one CGNAT address, where a handful of people sitting a mock
+// exam in the same evening would rate-limit each other off the product.
+app.use('/ielts', authenticate, aiLimiter, ieltsRoutes);
+app.use('/cefr', authenticate, aiLimiter, cefrRoutes);
+app.use('/ai-partner', authenticate, aiLimiter, aiPartnerRoutes);
 
 app.use((req: Request, res: Response) => {
   return res.status(404).json({
