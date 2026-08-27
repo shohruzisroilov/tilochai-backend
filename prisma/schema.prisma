@@ -256,6 +256,10 @@ model IeltsTest {
   /// Questions written by the model for this test. Null means the test was
   /// drawn from the static bank and is recomposed from setId instead.
   questions  Json?
+  /// Follow-up questions the examiner model wrote in place of a scripted one,
+  /// keyed by step index. Kept so a resumed test asks what the candidate already
+  /// heard, and so the marker sees the question that was actually put to them.
+  adaptive   Json?
   feedback   Json?
 
   user       User          @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -273,6 +277,9 @@ model IeltsAnswer {
   audio      Bytes?
   audioMime  String?   @map("audio_mime")
   durationMs Int       @default(0) @map("duration_ms")
+  /// Transcript plus delivery metrics, written while the test is still running so
+  /// marking does not have to transcribe a dozen clips from scratch at the end.
+  transcript Json?
   createdAt  DateTime  @default(now()) @map("created_at")
 
   test       IeltsTest @relation(fields: [testId], references: [id], onDelete: Cascade)
@@ -310,6 +317,9 @@ model CefrAnswer {
   audio      Bytes?
   audioMime  String?   @map("audio_mime")
   durationMs Int       @default(0) @map("duration_ms")
+  /// Transcript plus delivery metrics, written while the test is still running so
+  /// marking does not have to transcribe every clip from scratch at the end.
+  transcript Json?
   createdAt  DateTime  @default(now()) @map("created_at")
 
   test       CefrTest  @relation(fields: [testId], references: [id], onDelete: Cascade)

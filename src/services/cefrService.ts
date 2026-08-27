@@ -1,4 +1,4 @@
-import { chatJSON, transcribeAudio, type Transcript } from './openaiClient.js';
+import { chatJSON, type Transcript } from './openaiClient.js';
 
 /**
  * CEFR Multilevel Speaking grading, on OpenAI.
@@ -9,15 +9,18 @@ import { chatJSON, transcribeAudio, type Transcript } from './openaiClient.js';
  * intelligibility rather than accent, and the prompt says so.
  */
 
-/** Whisper is charged per second, so cap what one test can send. */
-const AUDIO_BUDGET_BYTES = 24 * 1024 * 1024;
-
 export interface CefrAnswerItem {
   part: string;
   question: string;
   audio?: Buffer | null;
   mime?: string;
   durationMs?: number;
+  /**
+   * Transcribed while the test was running. Present for every answer in a normal test;
+   * absent only when that work failed, in which case the answer is reported as
+   * unrecorded rather than transcribed a second time here.
+   */
+  transcript?: Transcript | null;
 }
 
 const SYSTEM = `You are an official examiner evaluating the Multilevel Speaking examination.
@@ -54,43 +57,8 @@ function metricLine(t: Transcript): string {
   return bits.join(', ');
 }
 
-/** Sequential on purpose — a burst of parallel Whisper calls trips the rate limit. */
-async function transcribeAnswers(answers: CefrAnswerItem[]) {
-  const out: Array<{ answer: CefrAnswerItem; transcript: Transcript | null }> = [];
-  let used = 0;
-  let dropped = 0;
-
-  for (const answer of answers) {
-    if (!answer.audio || !answer.audio.length) {
-      out.push({ answer, transcript: null });
-      continue;
-    }
-    if (used + answer.audio.length > AUDIO_BUDGET_BYTES) {
-      dropped += 1;
-      out.push({ answer, transcript: null });
-      continue;
-    }
-
-    used += answer.audio.length;
-
-    try {
-      const transcript = await transcribeAudio(answer.audio, answer.mime || 'audio/webm', {
-        language: 'en',
-        prompt: answer.question,
-      });
-      out.push({ answer, transcript });
-    } catch (err: any) {
-      console.warn('[cefr] transcription failed for one answer:', err?.message);
-      out.push({ answer, transcript: null });
-    }
-  }
-
-  if (dropped) console.warn(`[cefr] ${dropped} recordings exceeded the audio budget`);
-  return out;
-}
-
 export async function gradeCefrTest(answers: CefrAnswerItem[]): Promise<any> {
-  const transcribed = await transcribeAnswers(answers);
+  const transcribed = answers.map((answer) => ({ answer, transcript: answer.transcript ?? null }));
 
   if (!transcribed.some((t) => t.transcript?.text)) {
     throw new Error('No speech could be recognised in this test.');
@@ -122,4 +90,38 @@ export async function gradeCefrTest(answers: CefrAnswerItem[]): Promise<any> {
     maxTokens: 2500,
     temperature: 0.2,
   });
+}
+
+/**
+ * What the candidate is shown when nothing they said could be made out.
+ *
+ * Marking used to throw here, which reached the client as a bare "Evaluation failed"
+ * on a test that had in fact run to the end. A candidate whose microphone was muted
+ * deserves to be told that, not an error.
+ */
+export function cefrNoSpeechFeedback(reason: string) {
+  const flat = (comment: string) => ({ score: 'A1', comment });
+  return {
+    cefrLevel: 'A1',
+    estimatedScore: '0 / 75 (AI ESTIMATED SPEAKING SCORE)',
+    partPerformance: {
+      part1_1: flat('No answer recorded.'),
+      part1_2: flat('No answer recorded.'),
+      part2: flat('No answer recorded.'),
+      part3: flat('No answer recorded.'),
+    },
+    skills: {
+      fluency: flat(reason),
+      vocabulary: flat('Not enough vocabulary recorded to assess.'),
+      grammar: flat('Not enough grammatical structures recorded to assess.'),
+      pronunciation: flat('No audible speech to evaluate pronunciation.'),
+    },
+    strengths: [],
+    weaknesses: ['Nothing was recorded, so no part of the test could be assessed.'],
+    improvementPlan: [
+      'Check that the microphone is allowed and not muted before starting.',
+      'Speak close to the microphone, in a quiet room.',
+      'Answer each question in full sentences rather than single words.',
+    ],
+  };
 }

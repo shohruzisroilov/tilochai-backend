@@ -1,7 +1,6 @@
 import {
   chatJSON,
   chatText,
-  transcribeAudio,
   getChatModel,
   describeError as describeOpenAiError,
   noteError,
@@ -31,9 +30,6 @@ const BAND_VALUES = [
   '0.0', '1.0', '2.0', '2.5', '3.0', '3.5', '4.0', '4.5', '5.0',
   '5.5', '6.0', '6.5', '7.0', '7.5', '8.0', '8.5', '9.0',
 ];
-
-/** Whisper is charged per second, so cap what a single test can send. */
-const AUDIO_BUDGET_BYTES = 24 * 1024 * 1024;
 
 export const isAiEnabled = openAiEnabled;
 export const describeKey = openAiDescribeKey;
@@ -102,6 +98,12 @@ export interface AnswerItem {
   audio?: Buffer | null;
   mime?: string;
   durationMs?: number;
+  /**
+   * Transcribed while the test was running. Present for every answer in a normal
+   * test; absent only when that work failed, in which case the answer is marked as
+   * unrecorded rather than transcribed a second time here.
+   */
+  transcript?: Transcript | null;
 }
 
 function secs(ms?: number): number {
@@ -166,47 +168,8 @@ function metricLine(t: Transcript): string {
   return bits.join(', ');
 }
 
-/**
- * Transcribes every answer. Runs sequentially rather than in parallel: a full test is
- * up to a dozen clips, and firing them at once is what trips OpenAI's per-minute limit.
- */
-async function transcribeAnswers(answers: AnswerItem[]): Promise<Array<{ answer: AnswerItem; transcript: Transcript | null }>> {
-  const out: Array<{ answer: AnswerItem; transcript: Transcript | null }> = [];
-  let used = 0;
-  let dropped = 0;
-
-  for (const answer of answers) {
-    if (!answer.audio || !answer.audio.length) {
-      out.push({ answer, transcript: null });
-      continue;
-    }
-    if (used + answer.audio.length > AUDIO_BUDGET_BYTES) {
-      dropped += 1;
-      out.push({ answer, transcript: null });
-      continue;
-    }
-
-    used += answer.audio.length;
-
-    try {
-      const transcript = await transcribeAudio(answer.audio, answer.mime || 'audio/webm', {
-        language: 'en',
-        // Seeding with the question steers Whisper towards the expected vocabulary.
-        prompt: answer.question,
-      });
-      out.push({ answer, transcript });
-    } catch (err: any) {
-      console.warn('[ielts] transcription failed for one answer:', err?.message);
-      out.push({ answer, transcript: null });
-    }
-  }
-
-  if (dropped) console.warn(`[ielts] ${dropped} recordings exceeded the audio budget`);
-  return out;
-}
-
 export async function gradeTest({ answers, mode = 'full' }: { answers: AnswerItem[]; mode?: 'quick' | 'full' }) {
-  const transcribed = await transcribeAnswers(answers);
+  const transcribed = answers.map((answer) => ({ answer, transcript: answer.transcript ?? null }));
 
   const spoken = transcribed.filter((t) => t.transcript?.text);
   if (!spoken.length) {
@@ -259,27 +222,18 @@ export async function gradeTest({ answers, mode = 'full' }: { answers: AnswerIte
 export async function generateAdaptiveFollowUpQuestion(params: {
   part: number;
   currentQuestion: string;
-  userAnswerAudio?: Buffer | null;
-  mimeType?: string | null;
+  /** What the candidate just said, from the transcript the answer route started. */
+  answerText?: string;
   topicTitle?: string;
 }): Promise<string | null> {
   try {
-    let answerText = '';
-    if (params.userAnswerAudio && params.userAnswerAudio.length > 0) {
-      try {
-        const t = await transcribeAudio(params.userAnswerAudio, params.mimeType || 'audio/webm', {
-          language: 'en',
-          prompt: params.currentQuestion,
-        });
-        answerText = t.text;
-      } catch (err: any) {
-        console.warn('[ielts-adaptive-question] transcription failed:', err?.message);
-      }
-    }
+    const answerText = String(params.answerText || '').trim();
 
     const partRules =
       params.part === 3
         ? 'Part 3 (Two-way Discussion): make the question abstract and analytical, calling for opinions, reasons, comparisons or future trends.'
+        : params.part === 2
+        ? 'Part 2 (rounding off the cue card): ask one short question about what the candidate just described. It closes the long turn, so keep it brief and concrete.'
         : 'Part 1 (Introduction & Interview): keep the question familiar, personal and simple.';
 
     const question = await chatText({

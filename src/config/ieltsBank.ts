@@ -241,6 +241,30 @@ function topicTail(cue: string): string {
   return cue.replace(/^Describe\s+/i, '').replace(/\.$/, '');
 }
 
+/**
+ * Overlays the follow-up questions the examiner model wrote onto a rebuilt script.
+ *
+ * The script is recomposed from the paper on every read, so a generated question would
+ * otherwise exist only in the one response that first carried it: the candidate heard
+ * it, a resumed test asked the scripted line instead, and the marker was shown a third
+ * version. Storing the overrides and replaying them here keeps all three the same.
+ */
+export function applyAdaptive(
+  script: ScriptStep[],
+  adaptive: Record<string, unknown> | null | undefined
+): ScriptStep[] {
+  if (!adaptive || typeof adaptive !== 'object') return script;
+
+  const out = [...script];
+  for (const [index, say] of Object.entries(adaptive)) {
+    const i = Number(index);
+    if (!Number.isInteger(i) || !out[i]) continue;
+    if (typeof say !== 'string' || !say.trim()) continue;
+    out[i] = { ...out[i], say: say.trim() };
+  }
+  return out;
+}
+
 export function buildScript(
   set: IeltsSet,
   mode: 'full' | 'quick' = 'full',

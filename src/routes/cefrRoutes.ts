@@ -6,9 +6,11 @@ import { buildCefrScript, pickCefrSet, getCefrSet } from '../config/cefrBank.js'
 import { generateCefrPaper } from '../services/examGenerator.js';
 import { prisma } from '../db/prisma.js';
 import { cefrQuota, tryConsumeCefrQuota, refundCefrQuota, loadUser } from '../services/cefrQuotaService.js';
-import { gradeCefrTest } from '../services/cefrService.js';
+import { gradeCefrTest, cefrNoSpeechFeedback } from '../services/cefrService.js';
 import { validateParams, validateQuery } from '../middleware/validate.js';
-import { isAiEnabled } from '../services/ieltsService.js';
+import { isAiEnabled, describeError } from '../services/ieltsService.js';
+import { startTranscription, pendingTranscription, readStored, fillMissing } from '../services/answerTranscripts.js';
+import type { CefrSet } from '../config/cefrBank.js';
 
 import { getSetting } from '../services/settingsService.js';
 
@@ -41,6 +43,65 @@ async function loadTest(testId: string, userId: string) {
 
   const examinerName = await getExaminerName();
   return { ...test, set, script: buildCefrScript(set, examinerName) };
+}
+
+/**
+ * Resolves a value, or null once the budget runs out. The work is not cancelled — only
+ * the candidate's wait is bounded.
+ */
+function withBudget<T>(ms: number, work: Promise<T>): Promise<T | null> {
+  return Promise.race([
+    work.catch(() => null),
+    new Promise<null>((resolve) => {
+      const timer = setTimeout(() => resolve(null), ms);
+      timer.unref?.();
+    }),
+  ]);
+}
+
+/** How long starting a test may wait for a freshly written paper before using the bank. */
+const PAPER_BUDGET_MS = 15_000;
+
+/**
+ * Papers that finished generating after the candidate had already started on a bank
+ * paper. Their next test opens instantly on one of these.
+ */
+const warmPapers = new Map<string, CefrSet>();
+const WARM_PAPER_LIMIT = 500;
+
+function storeWarmPaper(userId: string, paper: CefrSet | null) {
+  if (!paper) return;
+  if (warmPapers.size >= WARM_PAPER_LIMIT) {
+    const oldest = warmPapers.keys().next().value;
+    if (oldest) warmPapers.delete(oldest);
+  }
+  warmPapers.set(userId, paper);
+}
+
+/**
+ * A paper for this candidate, without making them wait for one.
+ *
+ * Generation is two attempts at 45 seconds, far longer than anyone holds a start
+ * button — and the client gave up at 25 seconds, reporting a failure for a test that
+ * had been created. Give generation a short window, fall back to the bank, and keep
+ * whatever arrives late for next time.
+ */
+async function takePaper(userId: string, recentTitles: string[]): Promise<CefrSet | null> {
+  const warm = warmPapers.get(userId);
+  if (warm) {
+    warmPapers.delete(userId);
+    void generateCefrPaper([warm.title, ...recentTitles])
+      .then((paper) => storeWarmPaper(userId, paper))
+      .catch(() => {});
+    return warm;
+  }
+
+  const pending = generateCefrPaper(recentTitles);
+  const paper = await withBudget(PAPER_BUDGET_MS, pending);
+  if (paper) return paper;
+
+  void pending.then((late) => storeWarmPaper(userId, late)).catch(() => {});
+  return null;
 }
 
 function progress(script: any[]) {
@@ -124,7 +185,7 @@ router.post('/tests', async (req: Request, res: Response) => {
         .map((t) => (t.questions as any)?.title)
         .filter(Boolean) as string[];
 
-      const generated = await generateCefrPaper(recentTitles);
+      const generated = await takePaper(userId, recentTitles);
       const set = generated || pickCefrSet(previous.map((t) => t.setId));
       try {
         test = await prisma.cefrTest.create({
@@ -223,11 +284,30 @@ router.post(
       });
     }
 
+    // A step ahead of the server's was silently accepted: the advance matched nothing,
+    // the response handed back the step the candidate had just been on, and the test
+    // walked in a circle. Say so instead, the way IELTS does.
+    if (step > test.step) {
+      return res.status(409).json({ error: 'Out of order', expected: test.step });
+    }
+
     const scriptStep = test.script[step];
     const bodyBuffer = Buffer.isBuffer(req.body) ? req.body : null;
     const audio = bodyBuffer && bodyBuffer.length ? bodyBuffer : null;
     const durationMs = Math.min(Math.max(ms || 0, 0), 600_000);
     const contentTypeHeader = (req.headers['content-type'] || 'audio/webm').slice(0, 80);
+
+    if (audio) {
+      // MAX_TEST_BYTES was declared and never checked, so one test could store as much
+      // audio as it liked, five megabytes at a time.
+      const totalRow = await prisma.$queryRaw<Array<{ total: bigint }>>`
+        SELECT COALESCE(sum(octet_length(audio)), 0)::bigint AS total
+         FROM cefr_answers WHERE test_id = ${test.id}::uuid
+      `;
+      if (Number(totalRow[0]?.total || 0) + audio.length > MAX_TEST_BYTES) {
+        return res.status(413).json({ error: 'Recording quota for this test exceeded' });
+      }
+    }
 
     await prisma.$executeRaw`
       INSERT INTO cefr_answers (test_id, step, part, question, audio, audio_mime, duration_ms)
@@ -242,6 +322,20 @@ router.post(
     `;
     const next = advance[0]?.step ?? test.step;
     const nextStep = stepPayload(test.script, next);
+
+    // Transcribed here, while the candidate moves on to the next question, rather than
+    // all at once at the end. Deliberately not awaited: the next question is already
+    // known and nothing in this response depends on the words.
+    if (audio) {
+      void startTranscription({
+        table: 'cefr_answers',
+        testId: test.id,
+        step,
+        audio,
+        mime: contentTypeHeader,
+        question: scriptStep.say,
+      });
+    }
 
     return res.json({
       step: nextStep,
@@ -258,37 +352,13 @@ router.post('/tests/:id/finish', validateParams(idParamSchema), async (req: Requ
   if (!test) return res.status(404).json({ error: 'Test not found' });
   if (test.feedback) return res.json({ feedback: test.feedback, cached: true });
 
-  const rawAnswers = await prisma.cefrAnswer.findMany({
-    where: { testId: test.id },
-    orderBy: { step: 'asc' },
-  });
-
-  const answersList = rawAnswers.map((a) => ({
-    part: a.part,
-    question: a.question,
-    audio: a.audio,
-    mime: a.audioMime ?? 'audio/webm',
-    durationMs: a.durationMs,
-  }));
+  if (!(await isAiEnabled())) {
+    return res.status(503).json({ error: 'Marking is unavailable right now' });
+  }
 
   let gradingPromise = _grading.get(test.id);
   if (!gradingPromise) {
-    gradingPromise = (async () => {
-      try {
-        const result = await gradeCefrTest(answersList);
-        await prisma.cefrTest.update({
-          where: { id: test.id },
-          data: {
-            status: 'finished',
-            finishedAt: new Date(),
-            feedback: result,
-          },
-        });
-        return result;
-      } finally {
-        _grading.delete(test.id);
-      }
-    })();
+    gradingPromise = markCefrTest(test).finally(() => _grading.delete(test.id));
     _grading.set(test.id, gradingPromise);
   }
 
@@ -297,9 +367,95 @@ router.post('/tests/:id/finish', validateParams(idParamSchema), async (req: Requ
     return res.json({ feedback, cached: false });
   } catch (err: any) {
     console.error('[cefr-finish] grading error:', err);
-    return res.status(500).json({ error: 'Evaluation failed' });
+    // "Evaluation failed" told the candidate nothing and gave the client nothing to
+    // decide with — a rate limit and a bad key looked identical.
+    const { status, message, retryAfter } = describeError(err);
+    if (retryAfter) res.setHeader('Retry-After', String(retryAfter));
+    return res.status(status).json({ error: message });
   }
 });
+
+async function markCefrTest(test: any) {
+  const rows = await prisma.$queryRaw<Array<{ step: number; part: string; question: string; audio: Buffer | null; audio_mime: string | null; duration_ms: number; transcript: any }>>`
+    SELECT step, part, question, audio, audio_mime, duration_ms, transcript
+     FROM cefr_answers WHERE test_id = ${test.id}::uuid ORDER BY step ASC
+  `;
+
+  // Framing and the closing line are spoken at the candidate, not asked of them. They
+  // still get a row, so without this the marker was handed "EXAMINER: that is the end
+  // of your test / CANDIDATE: (no answer recorded)" and asked to make something of it.
+  const graded = rows.filter((r) => {
+    const kind = test.script[r.step]?.kind;
+    return kind !== 'frame' && kind !== 'closing';
+  });
+  const transcripts = new Map<number, any>();
+
+  for (const row of graded) {
+    // A job still in flight is joined rather than duplicated: the last answer is
+    // normally still being transcribed when finish arrives.
+    const inFlight = pendingTranscription('cefr_answers', test.id, row.step);
+    if (inFlight) {
+      transcripts.set(row.step, await inFlight);
+      continue;
+    }
+    const stored = readStored(row.transcript);
+    if (stored) transcripts.set(row.step, stored);
+  }
+
+  const missing = graded.filter((r) => r.audio && r.audio.length && !transcripts.has(r.step));
+  if (missing.length) {
+    console.warn(`[cefr] catching up ${missing.length} untranscribed answers for ${test.id}`);
+    const caught = await fillMissing(
+      missing.map((r) => ({
+        step: r.step,
+        audio: r.audio as Buffer,
+        mime: r.audio_mime || 'audio/webm',
+        question: r.question,
+      })),
+      'cefr_answers',
+      test.id
+    );
+    for (const [step, value] of caught) transcripts.set(step, value);
+  }
+
+  const heard = graded.filter((r) => transcripts.get(r.step)?.text);
+  const attempted = graded.filter((r) => r.audio && r.audio.length && r.duration_ms > 1500);
+  const allFailed = attempted.length > 0 && attempted.every((r) => transcripts.get(r.step)?.failed);
+
+  // Transcription failing outright is a service problem, not an A1 performance — say
+  // so and let the candidate retry rather than handing them a fabricated level.
+  if (allFailed) {
+    throw new Error('Could not transcribe this test. Please try marking it again.');
+  }
+
+  const feedback = heard.length
+    ? await gradeCefrTest(
+        graded.map((r) => ({
+          part: r.part,
+          question: r.question,
+          durationMs: r.duration_ms,
+          transcript: transcripts.get(r.step)?.text ? transcripts.get(r.step) : null,
+        }))
+      )
+    : cefrNoSpeechFeedback(
+        attempted.length
+          ? 'Nothing audible could be made out in the recordings. Check the microphone level and speak close to it.'
+          : 'No speech was recorded during the test. Please speak clearly for each question.'
+      );
+
+  await prisma.cefrTest.update({
+    where: { id: test.id },
+    data: { status: 'finished', finishedAt: new Date(), feedback },
+  });
+
+  // The audio has done its job. Left behind, every finished test kept up to
+  // twenty-five megabytes of it in the database for good.
+  await prisma.$executeRaw`
+    UPDATE cefr_answers SET audio = NULL WHERE test_id = ${test.id}::uuid
+  `.catch((e: any) => console.warn('[cefr] audio cleanup warning:', e?.message));
+
+  return feedback;
+}
 
 router.post('/tests/:id/abandon', validateParams(idParamSchema), async (req: Request, res: Response) => {
   const userId = req.user!.userId;
@@ -315,6 +471,10 @@ router.post('/tests/:id/abandon', validateParams(idParamSchema), async (req: Req
     where: { id: test.id },
     data: { status: 'abandoned', finishedAt: new Date() },
   });
+
+  await prisma.$executeRaw`
+    UPDATE cefr_answers SET audio = NULL WHERE test_id = ${test.id}::uuid
+  `.catch(() => {});
 
   return res.json({ success: true, status: 'abandoned' });
 });

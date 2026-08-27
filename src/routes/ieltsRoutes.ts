@@ -3,8 +3,10 @@ import express from 'express';
 import z from 'zod';
 import { authenticate } from '../middleware/auth.js';
 import { gradeTest, isAiEnabled, describeError, generateAdaptiveFollowUpQuestion } from '../services/ieltsService.js';
-import { buildScript, pickSet, getSet } from '../config/ieltsBank.js';
+import { buildScript, pickSet, getSet, applyAdaptive } from '../config/ieltsBank.js';
 import { generateIeltsPaper } from '../services/examGenerator.js';
+import { startTranscription, pendingTranscription, readStored, fillMissing } from '../services/answerTranscripts.js';
+import type { IeltsSet } from '../config/ieltsBank.js';
 import { prisma } from '../db/prisma.js';
 import { quota, consumeQuota, loadUser } from '../services/ieltsQuotaService.js';
 import { validateBody, validateParams, validateQuery } from '../middleware/validate.js';
@@ -38,7 +40,90 @@ async function loadTest(testId: string, userId: string) {
   if (!set) return null;
 
   const examinerName = await getIeltsExaminerName();
-  return { ...test, set, script: buildScript(set, test.mode as 'quick' | 'full', examinerName) };
+  const script = applyAdaptive(
+    buildScript(set, test.mode as 'quick' | 'full', examinerName),
+    test.adaptive as Record<string, unknown> | null
+  );
+
+  return { ...test, set, script };
+}
+
+/** Remembers a generated follow-up so every later read of the script agrees with it. */
+async function saveAdaptiveQuestion(testId: string, step: number, say: string) {
+  await prisma.$executeRaw`
+    UPDATE ielts_tests
+       SET adaptive = COALESCE(adaptive, '{}'::jsonb) || jsonb_build_object(${String(step)}, ${say}::text)
+     WHERE id = ${testId}::uuid
+  `.catch((e: any) => console.warn('[ielts] adaptive save warning:', e?.message));
+}
+
+/**
+ * Resolves a value, or null once the budget runs out.
+ *
+ * The work is not cancelled — a transcription that misses the budget still lands on
+ * its row for marking to use. Only the candidate's wait is bounded.
+ */
+function withBudget<T>(ms: number, work: Promise<T>): Promise<T | null> {
+  return Promise.race([
+    work.catch(() => null),
+    new Promise<null>((resolve) => {
+      const timer = setTimeout(() => resolve(null), ms);
+      timer.unref?.();
+    }),
+  ]);
+}
+
+/**
+ * How long the candidate may be kept waiting for a follow-up written from what they
+ * just said. Past this the scripted question is asked instead — a slightly less
+ * tailored test beats a candidate staring at a spinner.
+ */
+const ADAPTIVE_BUDGET_MS = 6_000;
+
+/** How long starting a test may wait for a freshly written paper before using the bank. */
+const PAPER_BUDGET_MS = 15_000;
+
+/**
+ * Papers that finished generating after the candidate had already started on a bank
+ * paper. Their next test opens instantly on one of these.
+ */
+const warmPapers = new Map<string, IeltsSet>();
+const WARM_PAPER_LIMIT = 500;
+
+function storeWarmPaper(userId: string, paper: IeltsSet | null) {
+  if (!paper) return;
+  if (warmPapers.size >= WARM_PAPER_LIMIT) {
+    const oldest = warmPapers.keys().next().value;
+    if (oldest) warmPapers.delete(oldest);
+  }
+  warmPapers.set(userId, paper);
+}
+
+/**
+ * A paper for this candidate, without making them wait for one.
+ *
+ * Generation takes as long as it takes, and two attempts at 45 seconds each is far
+ * longer than anyone will hold a start button. So: use a paper left warm by the last
+ * run if there is one, otherwise give generation a short window and fall back to the
+ * bank, keeping whatever arrives late for next time.
+ */
+async function takePaper(userId: string, recentTitles: string[]): Promise<IeltsSet | null> {
+  const warm = warmPapers.get(userId);
+  if (warm) {
+    warmPapers.delete(userId);
+    // Refill in the background so the run after this one is instant too.
+    void generateIeltsPaper([warm.title, ...recentTitles])
+      .then((paper) => storeWarmPaper(userId, paper))
+      .catch(() => {});
+    return warm;
+  }
+
+  const pending = generateIeltsPaper(recentTitles);
+  const paper = await withBudget(PAPER_BUDGET_MS, pending);
+  if (paper) return paper;
+
+  void pending.then((late) => storeWarmPaper(userId, late)).catch(() => {});
+  return null;
 }
 
 function stepPayload(script: any[], index: number) {
@@ -153,7 +238,7 @@ router.post('/tests', validateBody(createTestSchema as any), async (req: Request
         .map((t) => (t.questions as any)?.title)
         .filter(Boolean) as string[];
 
-      const generated = await generateIeltsPaper(recentTitles);
+      const generated = await takePaper(userId, recentTitles);
       const set = generated || pickSet(recentIds);
 
       try {
@@ -289,20 +374,55 @@ router.post(
     const next = advance[0]?.step ?? test.step;
     const nextStep = stepPayload(test.script, next);
 
-    if (nextStep && (nextStep.kind === 'question' || nextStep.kind === 'rounding') && audio && audio.length > 0) {
-      try {
-        const adaptiveQuestion = await generateAdaptiveFollowUpQuestion({
-          part: nextStep.part,
-          currentQuestion: scriptStep.say,
-          userAnswerAudio: audio,
-          mimeType: contentTypeHeader,
-          topicTitle: test.set.title,
-        });
-        if (adaptiveQuestion) {
-          nextStep.say = adaptiveQuestion;
-        }
-      } catch (err) {
-        console.warn('[ielts-routes] adaptive question skipped:', err);
+    // Transcribe now, not at marking time. The words are wanted twice — once for the
+    // follow-up question below, once for the band at the end — and starting here
+    // means the second use costs nothing, because it happens while the candidate is
+    // busy answering. This promise is deliberately not awaited on its own.
+    const transcribing = audio
+      ? startTranscription({
+          table: 'ielts_answers',
+          testId: test.id,
+          step,
+          audio,
+          mime: contentTypeHeader,
+          question: scriptStep.say,
+        })
+      : null;
+
+    // Part 1 keeps the paper it was given. A real Part 1 works through set topics, and
+    // the generator builds three of them with three questions each precisely so the
+    // candidate is asked about a spread of subjects; replacing each one with a
+    // follow-up to the last answer collapsed that into a single chain. Probing what
+    // the candidate actually said is what Parts 2 and 3 are for, so that is where the
+    // examiner model is allowed to write.
+    // The first Part 3 question is the one carrying the move away from the cue card
+    // ("We've been talking about ... I'd like to discuss ..."). Overwriting it drops
+    // the transition and the discussion opens out of nowhere.
+    const firstPart3 = test.script.findIndex((s: any) => s.part === 3 && s.kind === 'question');
+    const canFollowUp =
+      !!nextStep &&
+      nextStep.part >= 2 &&
+      (nextStep.kind === 'question' || nextStep.kind === 'rounding') &&
+      next !== firstPart3;
+
+    if (nextStep && canFollowUp && transcribing) {
+      const followUp = await withBudget(
+        ADAPTIVE_BUDGET_MS,
+        (async () => {
+          const t = await transcribing;
+          if (!t?.text) return null;
+          return generateAdaptiveFollowUpQuestion({
+            part: nextStep.part,
+            currentQuestion: scriptStep.say,
+            answerText: t.text,
+            topicTitle: test.set.title,
+          });
+        })()
+      );
+
+      if (followUp) {
+        nextStep.say = followUp;
+        await saveAdaptiveQuestion(test.id, next, followUp);
       }
     }
 
@@ -367,45 +487,97 @@ router.post('/tests/:id/abandon', validateParams(idParamSchema), async (req: Req
   return res.json({ ok: true });
 });
 
+function noSpeechFeedback(test: any, reason: string) {
+  return {
+    overall: '2.0',
+    fluency: { band: '2.0', comment: reason },
+    lexical: { band: '2.0', comment: 'Not enough vocabulary recorded to assess.' },
+    grammar: { band: '2.0', comment: 'Not enough grammatical structures recorded to assess.' },
+    pronunciation: { band: '2.0', comment: 'No audible speech to evaluate pronunciation.' },
+    partNotes: test.mode === 'quick'
+      ? { part1: 'No answers recorded.', part2: '', part3: '' }
+      : {
+          part1: 'No answers recorded.',
+          part2: 'No cue card talk recorded.',
+          part3: 'No answers recorded.',
+        },
+    fixes: [],
+    advice: 'Check your microphone and answer each question in full sentences to receive a full band evaluation.',
+  };
+}
+
 async function markTest(test: any, user: any) {
-  const rows = await prisma.$queryRaw<Array<{ step: number; part: number; question: string; audio: Buffer | null; audio_mime: string | null; duration_ms: number }>>`
-    SELECT step, part, question, audio, audio_mime, duration_ms
+  const rows = await prisma.$queryRaw<Array<{ step: number; part: number; question: string; audio: Buffer | null; audio_mime: string | null; duration_ms: number; transcript: any }>>`
+    SELECT step, part, question, audio, audio_mime, duration_ms, transcript
      FROM ielts_answers WHERE test_id = ${test.id}::uuid ORDER BY step ASC
   `;
 
-  const graded = rows.filter((r: any) => test.script[r.step]?.kind !== 'frame');
-  const spoken = graded.filter((r: any) => r.audio && r.duration_ms > 1500);
+  // Framing and the closing line are spoken at the candidate, not asked of them. They
+  // still get a row, so without this the marker was handed "EXAMINER: that is the end
+  // of your test / CANDIDATE: (no answer recorded)" and asked to make something of it.
+  const graded = rows.filter((r) => {
+    const kind = test.script[r.step]?.kind;
+    return kind !== 'frame' && kind !== 'closing';
+  });
+  const transcripts = new Map<number, any>();
 
-  let feedback: any;
-  if (spoken.length === 0) {
-    feedback = {
-      overall: '2.0',
-      fluency: { band: '2.0', comment: 'No speech was recorded during the test. Please speak clearly for each question.' },
-      lexical: { band: '2.0', comment: 'Not enough vocabulary recorded to assess.' },
-      grammar: { band: '2.0', comment: 'Not enough grammatical structures recorded to assess.' },
-      pronunciation: { band: '2.0', comment: 'No audio detected to evaluate pronunciation.' },
-      partNotes: test.mode === 'quick'
-        ? { part1: 'No answers recorded.', part2: '', part3: '' }
-        : {
-            part1: 'No answers recorded.',
-            part2: 'No cue card talk recorded.',
-            part3: 'No answers recorded.',
-          },
-      fixes: [],
-      advice: 'Check your microphone and answer each question in full sentences to receive a full band evaluation.',
-    };
-  } else {
-    feedback = await gradeTest({
-      mode: test.mode === 'quick' ? 'quick' : 'full',
-      answers: graded.map((r: any) => ({
-        part: r.part,
-        question: r.question,
-        audio: r.audio,
-        mime: r.audio_mime || undefined,
-        durationMs: r.duration_ms,
-      })),
-    });
+  for (const row of graded) {
+    // A job still in flight is joined rather than duplicated: finishing the moment
+    // the last answer lands is the normal case, not the exception.
+    const inFlight = pendingTranscription('ielts_answers', test.id, row.step);
+    if (inFlight) {
+      transcripts.set(row.step, await inFlight);
+      continue;
+    }
+    const stored = readStored(row.transcript);
+    if (stored) transcripts.set(row.step, stored);
   }
+
+  // Anything transcription never reached — a restart mid-test, an answer stored
+  // before this ran — is caught up here rather than silently marked as silence.
+  const missing = graded.filter((r) => r.audio && r.audio.length && !transcripts.has(r.step));
+  if (missing.length) {
+    console.warn(`[ielts] catching up ${missing.length} untranscribed answers for ${test.id}`);
+    const caught = await fillMissing(
+      missing.map((r) => ({
+        step: r.step,
+        audio: r.audio as Buffer,
+        mime: r.audio_mime || 'audio/webm',
+        question: r.question,
+      })),
+      'ielts_answers',
+      test.id
+    );
+    for (const [step, value] of caught) transcripts.set(step, value);
+  }
+
+  const heard = graded.filter((r) => transcripts.get(r.step)?.text);
+  const attempted = graded.filter((r) => r.audio && r.audio.length && r.duration_ms > 1500);
+  const allFailed =
+    attempted.length > 0 && attempted.every((r) => transcripts.get(r.step)?.failed);
+
+  // Transcription failing outright is a service problem, not a band 2 performance —
+  // say so and let the candidate retry rather than handing them a fabricated score.
+  if (allFailed) {
+    throw new Error('Could not transcribe this test. Please try marking it again.');
+  }
+
+  const feedback = heard.length
+    ? await gradeTest({
+        mode: test.mode === 'quick' ? 'quick' : 'full',
+        answers: graded.map((r) => ({
+          part: r.part,
+          question: r.question,
+          durationMs: r.duration_ms,
+          transcript: transcripts.get(r.step)?.text ? transcripts.get(r.step) : null,
+        })),
+      })
+    : noSpeechFeedback(
+        test,
+        attempted.length
+          ? 'Nothing audible could be made out in the recordings. Check the microphone level and speak close to it.'
+          : 'No speech was recorded during the test. Please speak clearly for each question.'
+      );
 
   await prisma.ieltsTest.update({
     where: { id: test.id },

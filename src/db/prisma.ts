@@ -27,9 +27,114 @@ export async function verifyPassword(hash: string, plain: string): Promise<boole
   }
 }
 
+/**
+ * Splits a SQL script into the individual statements it is made of.
+ *
+ * `$executeRawUnsafe` sends its string as a prepared statement, and Postgres refuses
+ * more than one command in one of those. So a script passed in whole failed on arrival
+ * with "cannot insert multiple commands into a prepared statement" — and because the
+ * caller only logged a warning, every statement in it was skipped, silently, on every
+ * boot. Splitting here keeps the migration readable as one script while sending it the
+ * way the driver actually accepts.
+ *
+ * Quoting and comments are tracked because a semicolon inside either does not end a
+ * statement.
+ */
+export function splitSqlStatements(sql: string): string[] {
+  const out: string[] = [];
+  let current = '';
+  let i = 0;
+
+  const push = () => {
+    const trimmed = current.trim();
+    if (trimmed) out.push(trimmed);
+    current = '';
+  };
+
+  while (i < sql.length) {
+    const ch = sql[i];
+    const next = sql[i + 1];
+
+    // Comments are dropped rather than carried: the statement is sent on its own and
+    // the explanation belongs in this file, not in the wire traffic.
+    if (ch === '-' && next === '-') {
+      const end = sql.indexOf('\n', i);
+      i = end === -1 ? sql.length : end;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      const end = sql.indexOf('*/', i + 2);
+      i = end === -1 ? sql.length : end + 2;
+      continue;
+    }
+
+    if (ch === "'" || ch === '"') {
+      current += ch;
+      i += 1;
+      while (i < sql.length) {
+        current += sql[i];
+        if (sql[i] === ch) {
+          // A doubled quote inside a literal is an escaped quote, not its end.
+          if (sql[i + 1] === ch) {
+            current += sql[i + 1];
+            i += 2;
+            continue;
+          }
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+
+    // Dollar quoting, so a function body full of semicolons survives intact.
+    if (ch === '$') {
+      const tag = /^\$[A-Za-z_]*\$/.exec(sql.slice(i));
+      if (tag) {
+        const close = sql.indexOf(tag[0], i + tag[0].length);
+        const end = close === -1 ? sql.length : close + tag[0].length;
+        current += sql.slice(i, end);
+        i = end;
+        continue;
+      }
+    }
+
+    if (ch === ';') {
+      push();
+      i += 1;
+      continue;
+    }
+
+    current += ch;
+    i += 1;
+  }
+
+  push();
+  return out;
+}
+
+/**
+ * Runs a migration script one statement at a time.
+ *
+ * A statement that fails is reported and the rest still run: an ALTER for a table this
+ * deployment does not have yet must not cost it every migration that follows.
+ */
+async function runScript(label: string, sql: string): Promise<void> {
+  for (const statement of splitSqlStatements(sql)) {
+    try {
+      await prisma.$executeRawUnsafe(statement);
+    } catch (err: any) {
+      console.error(
+        `[DB] ${label}: statement failed — ${err?.message}\n      ${statement.replace(/\s+/g, ' ').slice(0, 140)}`
+      );
+    }
+  }
+}
+
 export async function ensureDbSchema(): Promise<void> {
   try {
-    await prisma.$executeRawUnsafe(`
+    await runScript('core schema', `
       ALTER TABLE users ADD COLUMN IF NOT EXISTS ielts_daily_count INT DEFAULT 0;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS ielts_daily_date DATE;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS ielts_trial_used INT DEFAULT 0;
@@ -50,6 +155,23 @@ export async function ensureDbSchema(): Promise<void> {
         ('cefr_free_trial', '3', NOW()),
         ('cefr_premium_daily_limit', '3', NOW())
       ON CONFLICT (key) DO NOTHING;
+
+      -- The four quota keys above shipped as 5 before the limit was lowered to 3, and
+      -- the insert only seeds a fresh database, so one created back then still serves
+      -- 5. Correct the stale value once. The marker row keeps this from running again,
+      -- so a limit an admin sets from the panel later is never stomped on the next boot.
+      UPDATE app_settings SET value = '3', updated_at = NOW()
+       WHERE key IN ('ielts_free_trial', 'ielts_premium_daily_limit',
+                     'cefr_free_trial', 'cefr_premium_daily_limit')
+         AND value = '5'
+         AND NOT EXISTS (SELECT 1 FROM app_settings WHERE key = 'quota_defaults_lowered_to_3');
+
+      INSERT INTO app_settings (key, value, updated_at)
+      VALUES ('quota_defaults_lowered_to_3', '1', NOW())
+      ON CONFLICT (key) DO NOTHING;
+
+      ALTER TABLE ielts_answers ADD COLUMN IF NOT EXISTS transcript JSONB;
+      ALTER TABLE ielts_tests ADD COLUMN IF NOT EXISTS adaptive JSONB;
 
       CREATE TABLE IF NOT EXISTS cefr_tests (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -75,6 +197,10 @@ export async function ensureDbSchema(): Promise<void> {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         CONSTRAINT cefr_answers_test_id_step_key UNIQUE (test_id, step)
       );
+
+      -- Added after the table shipped, so it needs its own statement for a database
+      -- that already has the table.
+      ALTER TABLE cefr_answers ADD COLUMN IF NOT EXISTS transcript JSONB;
 
       CREATE TABLE IF NOT EXISTS user_vocabulary_bank (
         id SERIAL PRIMARY KEY,
@@ -143,14 +269,10 @@ export async function ensureDbSchema(): Promise<void> {
     }
 
     // See migrations/041_generated_questions.sql
-    try {
-      await prisma.$executeRawUnsafe(`
-        ALTER TABLE ielts_tests ADD COLUMN IF NOT EXISTS questions JSONB;
-        ALTER TABLE cefr_tests  ADD COLUMN IF NOT EXISTS questions JSONB;
-      `);
-    } catch (err: any) {
-      console.error('[DB] generated questions column warning:', err?.message);
-    }
+    await runScript('generated questions column', `
+      ALTER TABLE ielts_tests ADD COLUMN IF NOT EXISTS questions JSONB;
+      ALTER TABLE cefr_tests  ADD COLUMN IF NOT EXISTS questions JSONB;
+    `);
 
     // See migrations/039_ai_sessions.sql
     try {
@@ -166,21 +288,16 @@ export async function ensureDbSchema(): Promise<void> {
     }
 
     // See migrations/040_ai_session_notes.sql
-    try {
-      await prisma.$executeRawUnsafe(`
-        ALTER TABLE sessions ADD COLUMN IF NOT EXISTS summary TEXT;
-        ALTER TABLE sessions ADD COLUMN IF NOT EXISTS turn_count INT;
-        ALTER TABLE sessions ADD COLUMN IF NOT EXISTS words_spoken INT;
-        ALTER TABLE sessions ADD COLUMN IF NOT EXISTS avg_wpm INT;
-      `);
-      await prisma.$executeRawUnsafe(`
-        CREATE INDEX IF NOT EXISTS idx_sessions_ai_recent
-          ON sessions (user_a_id, ended_at DESC)
-          WHERE kind = 'ai' AND summary IS NOT NULL;
-      `);
-    } catch (err: any) {
-      console.error('[DB] ai session notes warning:', err?.message);
-    }
+    await runScript('ai session notes', `
+      ALTER TABLE sessions ADD COLUMN IF NOT EXISTS summary TEXT;
+      ALTER TABLE sessions ADD COLUMN IF NOT EXISTS turn_count INT;
+      ALTER TABLE sessions ADD COLUMN IF NOT EXISTS words_spoken INT;
+      ALTER TABLE sessions ADD COLUMN IF NOT EXISTS avg_wpm INT;
+
+      CREATE INDEX IF NOT EXISTS idx_sessions_ai_recent
+        ON sessions (user_a_id, ended_at DESC)
+        WHERE kind = 'ai' AND summary IS NOT NULL;
+    `);
 
     // See migrations/038_drop_gemini_settings.sql
     try {
