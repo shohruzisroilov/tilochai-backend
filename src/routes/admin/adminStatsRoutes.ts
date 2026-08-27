@@ -76,8 +76,10 @@ router.get('/sessions', validateQuery(sessionsQuerySchema), async (req: Request,
             ub.display_name AS user_b_name, ub.username AS user_b_username,
             (SELECT AVG(score) FROM ratings WHERE session_id = s.id) AS avg_rating
      FROM sessions s
-     JOIN users ua ON ua.id = s.user_a_id
-     JOIN users ub ON ub.id = s.user_b_id
+     -- Inner joins hid every AI session from this list while the count above still
+     -- included them, so the totals never matched what the page could show.
+     LEFT JOIN users ua ON ua.id = s.user_a_id
+     LEFT JOIN users ub ON ub.id = s.user_b_id
      ORDER BY s.started_at DESC
      LIMIT ${parsedLimit} OFFSET ${offset}
   `;

@@ -45,8 +45,11 @@ router.get('/session/:id', validateParams(idParamSchema), async (req: Request, r
        CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.learning_lang ELSE ua.learning_lang END AS partner_learning_lang,
        CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.level         ELSE ua.level         END AS partner_level
      FROM sessions s
-     JOIN users ua ON ua.id = s.user_a_id
-     JOIN users ub ON ub.id = s.user_b_id
+     -- An AI session has no second person, so an inner join dropped the row and the
+     -- endpoint answered 404 for a session that exists. schema.prisma says as much on
+     -- Session.kind.
+     LEFT JOIN users ua ON ua.id = s.user_a_id
+     LEFT JOIN users ub ON ub.id = s.user_b_id
      WHERE s.id = ${id}::uuid
        AND (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
   `;
@@ -69,6 +72,9 @@ router.get('/session/:id', validateParams(idParamSchema), async (req: Request, r
     session: {
       id: session.id,
       status: session.status,
+      // Lets the client tell an AI session from one with a person, rather than
+      // inferring it from a partner name that is simply absent.
+      kind: session.kind,
       startedAt: session.started_at,
       endedAt: session.ended_at,
       roomUrl: session.daily_room_url,
