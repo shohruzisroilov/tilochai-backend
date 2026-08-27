@@ -299,6 +299,13 @@ export async function ensureDbSchema(): Promise<void> {
         WHERE kind = 'ai' AND summary IS NOT NULL;
     `);
 
+    // See migrations/042_drop_speaking_club.sql — the feature was never built, but
+    // the Prisma models kept `db push` recreating the tables after 030 dropped them.
+    await runScript('drop speaking club', `
+      DROP TABLE IF EXISTS club_attendance;
+      DROP TABLE IF EXISTS club_sessions;
+    `);
+
     // See migrations/038_drop_gemini_settings.sql
     try {
       await prisma.$executeRawUnsafe(

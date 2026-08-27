@@ -6,7 +6,31 @@ on:
       - main
 
 jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The test suite imports the generated client, so it has to exist first.
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Run tests
+        run: npm test
+
   deploy:
+    name: Deploy
+    # A red suite must not reach the VPS. The whole point of running them.
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - name: Deploy via SSH to Contabo VPS
@@ -17,10 +41,31 @@ jobs:
           key: ${{ secrets.VPS_SSH_KEY }}
           port: 22
           script: |
+            set -e
             cd /opt/projects/suhbatdosh-backend
             git pull origin main
             npm install
             npx prisma generate
-            npx prisma db push --accept-data-loss
+
+            # Speaking Club was dropped from the schema, so `db push` would want to
+            # drop its tables — a destructive change it refuses to make on its own now
+            # that --accept-data-loss is gone. Clear them first and the push is clean.
+            npx prisma db execute \
+              --file ./src/db/migrations/042_drop_speaking_club.sql \
+              --schema ./prisma/schema.prisma
+
+            # No --accept-data-loss. That flag let Prisma delete anything the schema
+            # did not describe, and user_vocabulary_bank was exactly that: created in
+            # raw SQL, invisible to Prisma, wiped on every single deploy and quietly
+            # recreated empty at boot. If this step ever fails, something is in the
+            # database that the schema does not know about — fix the schema, do not
+            # add the flag back.
+            npx prisma db push
+
             npm run build
             pm2 restart suhbatdosh-backend
+
+            # pm2 reports success the moment it spawns the process, which says nothing
+            # about whether the app came up. Ask the app itself.
+            sleep 5
+            curl -fsS http://localhost:3001/health

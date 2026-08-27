@@ -60,7 +60,7 @@ model User {
   reportsGiven           Report[]         @relation("Reporter")
   reportsReceived        Report[]         @relation("Reported")
   payments               Payment[]
-  clubAttendances        ClubAttendance[]
+  vocabulary             UserVocabularyBank[]
   ieltsTests             IeltsTest[]
   cefrTests              CefrTest[]
   referrerUser           User?            @relation("ReferralTree", fields: [referredBy], references: [id])
@@ -218,30 +218,24 @@ model AppSetting {
   @@map("app_settings")
 }
 
-model ClubSession {
-  id          String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  startsAt    DateTime         @unique @map("starts_at")
-  endsAt      DateTime         @map("ends_at")
-  roomName    String           @map("room_name")
-  topic       String?
-  createdAt   DateTime?        @default(now()) @map("created_at")
+/// Words the AI partner taught, kept by the learner.
+///
+/// The table was created only in raw SQL, which left it invisible to Prisma — and so
+/// `prisma db push --accept-data-loss` deleted it on every deploy, silently, because
+/// ensureDbSchema() recreated it empty at boot. Declaring it here is what stops that.
+/// Mirrors the DDL in db/prisma.ts.
+model UserVocabularyBank {
+  id        Int       @id @default(autoincrement())
+  userId    String    @map("user_id") @db.Uuid
+  word      String    @db.VarChar(255)
+  meaning   String?
+  example   String?
+  category  String?   @default("vocab") @db.VarChar(50)
+  createdAt DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  attendances ClubAttendance[]
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@map("club_sessions")
-}
-
-model ClubAttendance {
-  clubSessionId String      @map("club_session_id") @db.Uuid
-  userId        String      @map("user_id") @db.Uuid
-  joinedAt      DateTime?   @default(now()) @map("joined_at")
-  leftAt        DateTime?   @map("left_at")
-
-  clubSession   ClubSession @relation(fields: [clubSessionId], references: [id], onDelete: Cascade)
-  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@id([clubSessionId, userId])
-  @@map("club_attendance")
+  @@map("user_vocabulary_bank")
 }
 
 model IeltsTest {
