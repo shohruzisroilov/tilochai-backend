@@ -51,6 +51,72 @@ Reply with a JSON object and nothing else, in this exact shape:
 "grammar":{"score":"","comment":""},"pronunciation":{"score":"","comment":""}},
 "strengths":[""],"weaknesses":[""],"improvementPlan":[""]}`;
 
+const CEFR_LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1'];
+
+/** The nearest valid level, or null when the model wrote something unusable. */
+function normalizeLevel(raw: any): string | null {
+  const found = String(raw ?? '').toUpperCase().match(/\b(A1|A2|B1|B2|C1|C2)\b/);
+  if (!found) return null;
+  // C2 is above what this exam reports; the ceiling here is C1.
+  return found[1] === 'C2' ? 'C1' : found[1];
+}
+
+function parseBand(obj: any) {
+  return {
+    score: normalizeLevel(obj?.score) || '',
+    comment: String(obj?.comment || '').slice(0, 1200),
+  };
+}
+
+function parseList(raw: any): string[] {
+  return Array.isArray(raw)
+    ? raw.map((x: any) => String(x || '').slice(0, 400)).filter(Boolean).slice(0, 5)
+    : [];
+}
+
+/**
+ * Puts the model's reply into the exact shape the results screen reads.
+ *
+ * The screen walks into `partPerformance.part1_1.score` and friends, so a reply that
+ * omits a section — or writes a level the exam does not use — would otherwise render
+ * blank panels. IELTS has done this since the start; CEFR was passing the raw object
+ * straight through.
+ */
+function parseCefrFeedback(obj: any) {
+  const parts = obj?.partPerformance ?? {};
+  const skills = obj?.skills ?? {};
+
+  const level =
+    normalizeLevel(obj?.cefrLevel) ||
+    // Fall back to the strongest thing the model did manage to say about the parts.
+    CEFR_LEVELS.filter((lvl) =>
+      Object.values(parts).some((p: any) => normalizeLevel(p?.score) === lvl)
+    ).pop() ||
+    'A1';
+
+  const score = String(obj?.estimatedScore || '').slice(0, 80);
+
+  return {
+    cefrLevel: level,
+    estimatedScore: /\d/.test(score) ? score : `— / 75 (AI ESTIMATED SPEAKING SCORE)`,
+    partPerformance: {
+      part1_1: parseBand(parts.part1_1),
+      part1_2: parseBand(parts.part1_2),
+      part2: parseBand(parts.part2),
+      part3: parseBand(parts.part3),
+    },
+    skills: {
+      fluency: parseBand(skills.fluency),
+      vocabulary: parseBand(skills.vocabulary),
+      grammar: parseBand(skills.grammar),
+      pronunciation: parseBand(skills.pronunciation),
+    },
+    strengths: parseList(obj?.strengths),
+    weaknesses: parseList(obj?.weaknesses),
+    improvementPlan: parseList(obj?.improvementPlan),
+  };
+}
+
 function metricLine(t: Transcript): string {
   const bits = [`${t.wordsPerMinute} wpm`, `${t.longPauses} long pause${t.longPauses === 1 ? '' : 's'}`];
   if (t.clarity !== null) bits.push(`clarity ${t.clarity}`);
@@ -83,7 +149,7 @@ export async function gradeCefrTest(answers: CefrAnswerItem[]): Promise<any> {
   lines.push('Evaluate the candidate now.');
 
   const graderModel = await getGraderModel();
-  return chatJSON({
+  const raw = await chatJSON({
     model: graderModel,
     messages: [
       { role: 'system', content: SYSTEM },
@@ -92,6 +158,8 @@ export async function gradeCefrTest(answers: CefrAnswerItem[]): Promise<any> {
     maxTokens: 2500,
     temperature: 0.2,
   });
+
+  return parseCefrFeedback(raw);
 }
 
 /**
