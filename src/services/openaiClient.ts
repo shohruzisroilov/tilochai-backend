@@ -9,7 +9,7 @@ import { getSetting, maskSecret } from './settingsService.js';
  */
 
 export const DEFAULT_CHAT_MODEL = 'gpt-4o-mini';
-export const DEFAULT_GRADER_MODEL = 'gpt-5-mini';
+export const DEFAULT_GRADER_MODEL = 'gpt-5.5';
 
 // The faster transcription and speech models. Both fall back to the older, universally
 // available model if this key cannot reach them, so a key without access degrades in
@@ -143,6 +143,52 @@ async function request(path: string, init: RequestInit, timeoutMs: number): Prom
   }
 }
 
+/**
+ * The GPT-5 and o-series models reject the sampling parameters the 4o-era chat models
+ * expect: `max_tokens` has to be sent as `max_completion_tokens`, and `temperature`
+ * only accepts its default. Sending the older shape earns a 400, so the body is built
+ * per model rather than once for all of them.
+ */
+function isReasoningModel(model: string): boolean {
+  return /^(gpt-5|o[1345])/i.test(model);
+}
+
+function completionParams(
+  model: string,
+  opts: { maxTokens: number; temperature: number }
+): Record<string, any> {
+  if (!isReasoningModel(model)) {
+    return { model, max_tokens: opts.maxTokens, temperature: opts.temperature };
+  }
+  // Reasoning tokens are drawn from the same ceiling as the visible answer, and they
+  // are spent first: a budget sized for the answer alone comes back empty with
+  // finish_reason "length". Give the thinking its own headroom.
+  return { model, max_completion_tokens: Math.max(opts.maxTokens * 2, 4000) };
+}
+
+/**
+ * True when the failure is about the model rather than the content of the request —
+ * the key cannot reach it, or it speaks a different dialect than the body we built.
+ * Only these are worth retrying on a different model.
+ */
+function isModelUnusable(err: any): boolean {
+  const msg = String(err?.message || '');
+  if (err?.status === 404) return true;
+  if (/does not exist|model_not_found|do not have access/i.test(msg)) return true;
+  return (
+    err?.status === 400 &&
+    /unsupported[_ ](parameter|value)|not supported with this model/i.test(msg)
+  );
+}
+
+/** The requested model first, then the one every key is known to carry. */
+function candidatesFor(requested: string): string[] {
+  const list = unavailableModels.has(requested)
+    ? [DEFAULT_CHAT_MODEL]
+    : [requested, DEFAULT_CHAT_MODEL];
+  return [...new Set(list)];
+}
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;
@@ -162,13 +208,10 @@ export async function chatJSON<T = any>(opts: {
   timeoutMs?: number;
 }): Promise<T> {
   const requestedModel = opts.model || (await getChatModel());
-  const candidates = unavailableModels.has(requestedModel)
-    ? [DEFAULT_CHAT_MODEL]
-    : [requestedModel, DEFAULT_CHAT_MODEL];
 
   let lastErr: any = null;
 
-  for (const model of [...new Set(candidates)]) {
+  for (const model of candidatesFor(requestedModel)) {
     try {
       const res = await request(
         '/chat/completions',
@@ -176,10 +219,11 @@ export async function chatJSON<T = any>(opts: {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            model,
+            ...completionParams(model, {
+              maxTokens: opts.maxTokens ?? 1200,
+              temperature: opts.temperature ?? 0.3,
+            }),
             messages: opts.messages,
-            temperature: opts.temperature ?? 0.3,
-            max_tokens: opts.maxTokens ?? 1200,
             response_format: { type: 'json_object' },
           }),
         },
@@ -202,12 +246,12 @@ export async function chatJSON<T = any>(opts: {
       }
     } catch (err: any) {
       lastErr = err;
-      if (
-        (err?.status === 404 || /does not exist|model_not_found/i.test(err?.message)) &&
-        model !== DEFAULT_CHAT_MODEL
-      ) {
+      if (isModelUnusable(err) && model !== DEFAULT_CHAT_MODEL) {
         unavailableModels.add(model);
-        console.warn(`[openai] chat/grader model "${model}" unavailable — falling back to "${DEFAULT_CHAT_MODEL}"`);
+        console.warn(
+          `[openai] chat/grader model "${model}" unusable (${err?.status}: ` +
+            `${String(err?.message || '').slice(0, 120)}) — falling back to "${DEFAULT_CHAT_MODEL}"`
+        );
         continue;
       }
       throw err;
@@ -226,13 +270,10 @@ export async function chatText(opts: {
   timeoutMs?: number;
 }): Promise<string> {
   const requestedModel = opts.model || (await getChatModel());
-  const candidates = unavailableModels.has(requestedModel)
-    ? [DEFAULT_CHAT_MODEL]
-    : [requestedModel, DEFAULT_CHAT_MODEL];
 
   let lastErr: any = null;
 
-  for (const model of [...new Set(candidates)]) {
+  for (const model of candidatesFor(requestedModel)) {
     try {
       const res = await request(
         '/chat/completions',
@@ -240,10 +281,11 @@ export async function chatText(opts: {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            model,
+            ...completionParams(model, {
+              maxTokens: opts.maxTokens ?? 120,
+              temperature: opts.temperature ?? 0.6,
+            }),
             messages: opts.messages,
-            temperature: opts.temperature ?? 0.6,
-            max_tokens: opts.maxTokens ?? 120,
           }),
         },
         opts.timeoutMs ?? 30_000
@@ -253,12 +295,12 @@ export async function chatText(opts: {
       return String(data?.choices?.[0]?.message?.content || '').trim();
     } catch (err: any) {
       lastErr = err;
-      if (
-        (err?.status === 404 || /does not exist|model_not_found/i.test(err?.message)) &&
-        model !== DEFAULT_CHAT_MODEL
-      ) {
+      if (isModelUnusable(err) && model !== DEFAULT_CHAT_MODEL) {
         unavailableModels.add(model);
-        console.warn(`[openai] chat/grader model "${model}" unavailable — falling back to "${DEFAULT_CHAT_MODEL}"`);
+        console.warn(
+          `[openai] chat/grader model "${model}" unusable (${err?.status}: ` +
+            `${String(err?.message || '').slice(0, 120)}) — falling back to "${DEFAULT_CHAT_MODEL}"`
+        );
         continue;
       }
       throw err;
@@ -444,14 +486,43 @@ export async function listModels(): Promise<{ ok: boolean; models?: string[]; er
   }
 }
 
-/** Verifies the key and the configured model with one cheap call. */
-export async function testConnection(): Promise<{ ok: boolean; model?: string; graderModel?: string; error?: string }> {
+/**
+ * Verifies the key and both configured models with one cheap call each.
+ *
+ * The grader is checked separately rather than assumed: it is usually a different
+ * family than the chat model and takes a different request shape, so a working chat
+ * model says nothing about whether grading will run.
+ */
+export async function testConnection(): Promise<{
+  ok: boolean;
+  model?: string;
+  graderModel?: string;
+  warning?: string;
+  error?: string;
+}> {
   const { key } = await resolveKey();
   if (!key) return { ok: false, error: 'OpenAI API key is not configured' };
 
   const [model, graderModel] = await Promise.all([getChatModel(), getGraderModel()]);
+  const ping = { role: 'user' as const, content: 'Reply with: ok' };
+
   try {
-    await chatText({ messages: [{ role: 'user', content: 'Reply with: ok' }], maxTokens: 5, timeoutMs: 20_000 });
+    await chatText({ messages: [ping], model, maxTokens: 5, timeoutMs: 20_000 });
+    if (graderModel !== model) {
+      // A reasoning grader spends tokens thinking before it answers, so allow longer.
+      await chatText({ messages: [ping], model: graderModel, maxTokens: 5, timeoutMs: 45_000 });
+    }
+
+    // chatText degrades to DEFAULT_CHAT_MODEL rather than throwing, so a green result
+    // can still hide a grader the key cannot reach. Say so instead of implying it works.
+    if (unavailableModels.has(graderModel)) {
+      const warning =
+        `Grader model "${graderModel}" is not available to this key — ` +
+        `grading is falling back to "${DEFAULT_CHAT_MODEL}", which scores noticeably worse.`;
+      noteError(warning);
+      return { ok: true, model, graderModel, warning };
+    }
+
     clearError();
     return { ok: true, model, graderModel };
   } catch (err: any) {

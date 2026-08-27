@@ -66,7 +66,7 @@ const TEXT_SETTINGS: Record<string, (raw: any) => string | { error: string }> = 
 
   openai_grader_model: (raw) => {
     const v = String(raw).trim();
-    if (!v) return 'gpt-5-mini';
+    if (!v) return 'gpt-5.5';
     if (!/^[a-z0-9.-]{3,80}$/i.test(v)) {
       return { error: `Invalid grader model name: "${v.slice(0, 40)}"` };
     }
