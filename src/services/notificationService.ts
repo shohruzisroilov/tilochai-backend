@@ -129,46 +129,60 @@ export async function deliver(
 let lastGlobalPingTime = 0;
 const GLOBAL_PING_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes
 
+interface MatchPingVars {
+  recipientName: string;
+  seekerLevel: string;
+}
+
+/**
+ * The person searching is described by level, never by name.
+ *
+ * These go to twenty strangers at once. Naming the seeker handed their real display
+ * name to twenty people who had not been introduced to them and who they never agreed
+ * to be named to — which sits badly beside the women-only matching filter this app
+ * offers for exactly the opposite reason. The recipient's own name stays: seeing your
+ * name in a message addressed to you is not a disclosure.
+ */
 const MATCH_PING_TEMPLATES = [
-  ({ recipientName, seekerName, seekerLevel }: { recipientName: string; seekerName: string; seekerLevel: string }) =>
+  ({ recipientName, seekerLevel }: MatchPingVars) =>
     `<b>${recipientName}</b>, up for a chat?\n\n` +
-    `<b>${seekerName}</b> is online and looking for a partner.\n\n` +
+    `Someone is online and looking for a partner.\n\n` +
     `<b>Level:</b> ${seekerLevel}\n\n` +
     `Ready to join?`,
 
-  ({ recipientName, seekerName, seekerLevel }: { recipientName: string; seekerName: string; seekerLevel: string }) =>
-    `<b>${seekerName}</b> noticed you're practicing English too.\n\n` +
-    `<b>${recipientName}</b>, they are hoping you'll join.\n\n` +
+  ({ recipientName, seekerLevel }: MatchPingVars) =>
+    `Another learner is practicing English right now.\n\n` +
+    `<b>${recipientName}</b>, they are hoping someone will join.\n\n` +
     `<b>Level:</b> ${seekerLevel}\n\n` +
     `Ready to chat?`,
 
-  ({ recipientName, seekerName, seekerLevel }: { recipientName: string; seekerName: string; seekerLevel: string }) =>
+  ({ recipientName, seekerLevel }: MatchPingVars) =>
     `<b>${recipientName}</b> — you've got a match waiting!\n\n` +
-    `<b>${seekerName}</b> is hoping you'll join.\n\n` +
+    `Someone is hoping you'll join.\n\n` +
     `<b>Level:</b> ${seekerLevel}\n\n` +
     `Wanna practice?`,
 
-  ({ recipientName, seekerName, seekerLevel }: { recipientName: string; seekerName: string; seekerLevel: string }) =>
+  ({ recipientName, seekerLevel }: MatchPingVars) =>
     `Practice makes perfect, <b>${recipientName}</b>.\n\n` +
-    `<b>${seekerName}</b> is ready when you are.\n\n` +
+    `Someone is ready when you are.\n\n` +
     `<b>Level:</b> ${seekerLevel}\n\n` +
     `You in?`,
 
-  ({ recipientName, seekerName, seekerLevel }: { recipientName: string; seekerName: string; seekerLevel: string }) =>
+  ({ recipientName, seekerLevel }: MatchPingVars) =>
     `Got 5 minutes?\n\n` +
-    `<b>${seekerName}</b> wants to practice with you, <b>${recipientName}</b>.\n\n` +
+    `Someone wants to practice with you, <b>${recipientName}</b>.\n\n` +
     `<b>Level:</b> ${seekerLevel}\n\n` +
     `Join now?`,
 
-  ({ recipientName, seekerName, seekerLevel }: { recipientName: string; seekerName: string; seekerLevel: string }) =>
+  ({ recipientName, seekerLevel }: MatchPingVars) =>
     `Hey <b>${recipientName}</b>!\n\n` +
-    `<b>${seekerName}</b> is looking for a partner just like you.\n\n` +
+    `Someone is looking for a partner just like you.\n\n` +
     `<b>Level:</b> ${seekerLevel}\n\n` +
     `Ready to join?`,
 
-  ({ recipientName, seekerName, seekerLevel }: { recipientName: string; seekerName: string; seekerLevel: string }) =>
+  ({ recipientName, seekerLevel }: MatchPingVars) =>
     `Yo <b>${recipientName}</b>!\n\n` +
-    `<b>${seekerName}</b> just started looking for a partner.\n\n` +
+    `Someone just started looking for a partner.\n\n` +
     `<b>Level:</b> ${seekerLevel}\n\n` +
     `Don't leave them hanging`,
 ];
@@ -191,7 +205,6 @@ export async function triggerMatchPingNotification(seekerUserId: string, seekerU
     return;
   }
 
-  const seekerName = escapeHtml(seekerUser.displayName || seekerUser.username || 'A user');
   const seekerLevel = getLevelLabel(seekerUser.level);
 
   try {
@@ -216,7 +229,7 @@ export async function triggerMatchPingNotification(seekerUserId: string, seekerU
     for (const candidate of candidates) {
       const recipientName = escapeHtml(candidate.displayName || candidate.username || 'there');
       const template = pick(MATCH_PING_TEMPLATES);
-      const text = template({ recipientName, seekerName, seekerLevel });
+      const text = template({ recipientName, seekerLevel });
 
       const success = await deliver(
         { id: candidate.id, telegramId: candidate.telegramId },
@@ -229,7 +242,7 @@ export async function triggerMatchPingNotification(seekerUserId: string, seekerU
       }
     }
 
-    console.log(`[matchPing] Sent notifications to ${sentCount}/${candidates.length} users for seeker ${seekerName}`);
+    console.log(`[matchPing] Sent notifications to ${sentCount}/${candidates.length} users for seeker ${seekerUserId}`);
   } catch (err: any) {
     console.error('[matchPing] Error triggering notifications:', err?.message);
   }
