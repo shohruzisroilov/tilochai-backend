@@ -36,4 +36,59 @@ describe('Matching Service', () => {
     assert.equal(pairs[0][0].userId, 'u1');
     assert.equal(pairs[0][1].userId, 'u2');
   });
+  test('findAllPairs pairs a premium user before a free one competing for the same partner', () => {
+    // u1 and u3 have blocked each other, so neither can pair with the other and both
+    // want the one partner left. u1 joined first; u3 is paying for priority.
+    const waiting: MatchableSocket[] = [
+      {
+        userId: 'u1',
+        isWaiting: true,
+        blockedSet: new Set(['u3']),
+        matchingUser: { gender: 'male', partnerPref: 'any', level: 2 },
+      },
+      {
+        userId: 'u2',
+        isWaiting: true,
+        blockedSet: new Set(),
+        matchingUser: { gender: 'female', partnerPref: 'any', level: 2 },
+      },
+      {
+        userId: 'u3',
+        isWaiting: true,
+        blockedSet: new Set(['u1']),
+        matchingUser: { gender: 'male', partnerPref: 'any', level: 2, isPremium: true },
+      },
+    ];
+
+    const pairs = findAllPairs(waiting);
+    assert.equal(pairs.length, 1);
+
+    const matched = [pairs[0][0].userId, pairs[0][1].userId].sort();
+    assert.deepEqual(matched, ['u2', 'u3'], 'the premium user should get the partner');
+  });
+
+  test('findAllPairs keeps arrival order among users of the same tier', () => {
+    // Nobody is premium, so the queue must behave exactly as it did before.
+    const waiting: MatchableSocket[] = [
+      { userId: 'u1', isWaiting: true, matchingUser: { gender: 'male', partnerPref: 'any', level: 2 } },
+      { userId: 'u2', isWaiting: true, matchingUser: { gender: 'female', partnerPref: 'any', level: 2 } },
+      { userId: 'u3', isWaiting: true, matchingUser: { gender: 'female', partnerPref: 'any', level: 2 } },
+    ];
+
+    const pairs = findAllPairs(waiting);
+    assert.equal(pairs.length, 1);
+    assert.equal(pairs[0][0].userId, 'u1');
+    assert.equal(pairs[0][1].userId, 'u2');
+  });
+
+  test('findAllPairs does not reorder the array it was given', () => {
+    // The caller's queue is live state that other code reads for "who is next".
+    const waiting: MatchableSocket[] = [
+      { userId: 'u1', isWaiting: true, matchingUser: { gender: 'male', partnerPref: 'any', level: 2 } },
+      { userId: 'u2', isWaiting: true, matchingUser: { gender: 'female', partnerPref: 'any', level: 5, isPremium: true } },
+    ];
+
+    findAllPairs(waiting);
+    assert.deepEqual(waiting.map((w) => w.userId), ['u1', 'u2']);
+  });
 });

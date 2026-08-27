@@ -2,6 +2,8 @@ export interface SocketUserPref {
   gender?: string | null;
   partnerPref?: string | null;
   level?: number;
+  /** Premium is sold partly on reaching a partner sooner; see byPremiumFirst. */
+  isPremium?: boolean | null;
 }
 
 export interface MatchableSocket {
@@ -29,9 +31,27 @@ export function canPair<T extends MatchableSocket>(a: T, b: T): boolean {
   return !isBlockedPair(a, b) && genderCompatible(a, b);
 }
 
+/**
+ * Premium first, and within each group the order they arrived in.
+ *
+ * The paywall advertises priority matching, and until now the queue did not know the
+ * difference — everyone was swept in arrival order. Array.prototype.sort is stable in
+ * every runtime this targets, so returning 0 for equal cases keeps the queue fair
+ * inside each group rather than reshuffling people who have already been waiting.
+ */
+function byPremiumFirst<T extends MatchableSocket>(a: T, b: T): number {
+  const premiumA = a.matchingUser?.isPremium ? 1 : 0;
+  const premiumB = b.matchingUser?.isPremium ? 1 : 0;
+  return premiumB - premiumA;
+}
+
 export function findAllPairs<T extends MatchableSocket>(waiting: T[]): Array<[T, T]> {
   const pairs: Array<[T, T]> = [];
   const used = new Set<string>();
+
+  // Sorted on a copy: the caller's queue is live state, and reordering it in place
+  // would change who is "next" for everything else that reads it.
+  waiting = [...waiting].sort(byPremiumFirst);
 
   const lock = (a: T, b: T) => {
     a.isWaiting = false;
