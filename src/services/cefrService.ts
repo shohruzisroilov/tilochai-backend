@@ -1,4 +1,4 @@
-import { chatJSON, type Transcript } from './openaiClient.js';
+import { chatJSON, getGraderModel, type Transcript } from './openaiClient.js';
 
 /**
  * CEFR Multilevel Speaking grading, on OpenAI.
@@ -82,7 +82,9 @@ export async function gradeCefrTest(answers: CefrAnswerItem[]): Promise<any> {
 
   lines.push('Evaluate the candidate now.');
 
+  const graderModel = await getGraderModel();
   return chatJSON({
+    model: graderModel,
     messages: [
       { role: 'system', content: SYSTEM },
       { role: 'user', content: lines.join('\n') },

@@ -2,6 +2,7 @@ import {
   chatJSON,
   chatText,
   getChatModel,
+  getGraderModel,
   describeError as describeOpenAiError,
   noteError,
   clearError,
@@ -198,12 +199,14 @@ export async function gradeTest({ answers, mode = 'full' }: { answers: AnswerIte
   lines.push('Mark the candidate now.');
 
   try {
+    const graderModel = await getGraderModel();
     const raw = await chatJSON({
+      model: graderModel,
       messages: [
         { role: 'system', content: SYSTEM + (MODE_NOTE[mode] || MODE_NOTE.full) + JSON_INSTRUCTION },
         { role: 'user', content: lines.join('\n') },
       ],
-      maxTokens: 1800,
+      maxTokens: 2000,
       temperature: 0.2,
     });
 

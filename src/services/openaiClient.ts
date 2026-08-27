@@ -9,6 +9,7 @@ import { getSetting, maskSecret } from './settingsService.js';
  */
 
 export const DEFAULT_CHAT_MODEL = 'gpt-4o-mini';
+export const DEFAULT_GRADER_MODEL = 'gpt-5-mini';
 
 // The faster transcription and speech models. Both fall back to the older, universally
 // available model if this key cannot reach them, so a key without access degrades in
@@ -53,6 +54,11 @@ export async function getChatModel(): Promise<string> {
   return configured || process.env.OPENAI_MODEL?.trim() || DEFAULT_CHAT_MODEL;
 }
 
+export async function getGraderModel(): Promise<string> {
+  const configured = String((await getSetting('openai_grader_model')) || '').trim();
+  return configured || process.env.OPENAI_GRADER_MODEL?.trim() || DEFAULT_GRADER_MODEL;
+}
+
 export async function isAiEnabled(): Promise<boolean> {
   if ((await getSetting('ai_enabled')) === 'false') return false;
   const { key } = await resolveKey();
@@ -66,6 +72,7 @@ export async function describeKey() {
     source,
     masked: maskSecret(key),
     model: await getChatModel(),
+    graderModel: await getGraderModel(),
     modelAuto: false,
     fallbackModel: DEFAULT_CHAT_MODEL,
     lastError: _lastError,
@@ -154,38 +161,60 @@ export async function chatJSON<T = any>(opts: {
   temperature?: number;
   timeoutMs?: number;
 }): Promise<T> {
-  const model = opts.model || (await getChatModel());
+  const requestedModel = opts.model || (await getChatModel());
+  const candidates = unavailableModels.has(requestedModel)
+    ? [DEFAULT_CHAT_MODEL]
+    : [requestedModel, DEFAULT_CHAT_MODEL];
 
-  const res = await request(
-    '/chat/completions',
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model,
-        messages: opts.messages,
-        temperature: opts.temperature ?? 0.3,
-        max_tokens: opts.maxTokens ?? 1200,
-        response_format: { type: 'json_object' },
-      }),
-    },
-    opts.timeoutMs ?? 90_000
-  );
+  let lastErr: any = null;
 
-  const data: any = await res.json();
-  const content = data?.choices?.[0]?.message?.content ?? '';
-  const finish = data?.choices?.[0]?.finish_reason;
+  for (const model of [...new Set(candidates)]) {
+    try {
+      const res = await request(
+        '/chat/completions',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model,
+            messages: opts.messages,
+            temperature: opts.temperature ?? 0.3,
+            max_tokens: opts.maxTokens ?? 1200,
+            response_format: { type: 'json_object' },
+          }),
+        },
+        opts.timeoutMs ?? 90_000
+      );
 
-  if (finish === 'length') {
-    // Truncated output is not valid JSON; say so rather than surfacing a parse error.
-    throw new OpenAiError('The model ran out of output tokens before finishing.', 502);
+      const data: any = await res.json();
+      const content = data?.choices?.[0]?.message?.content ?? '';
+      const finish = data?.choices?.[0]?.finish_reason;
+
+      if (finish === 'length') {
+        // Truncated output is not valid JSON; say so rather than surfacing a parse error.
+        throw new OpenAiError('The model ran out of output tokens before finishing.', 502);
+      }
+
+      try {
+        return JSON.parse(content) as T;
+      } catch {
+        throw new OpenAiError('The model did not return valid JSON.', 502);
+      }
+    } catch (err: any) {
+      lastErr = err;
+      if (
+        (err?.status === 404 || /does not exist|model_not_found/i.test(err?.message)) &&
+        model !== DEFAULT_CHAT_MODEL
+      ) {
+        unavailableModels.add(model);
+        console.warn(`[openai] chat/grader model "${model}" unavailable — falling back to "${DEFAULT_CHAT_MODEL}"`);
+        continue;
+      }
+      throw err;
+    }
   }
 
-  try {
-    return JSON.parse(content) as T;
-  } catch {
-    throw new OpenAiError('The model did not return valid JSON.', 502);
-  }
+  throw lastErr || new OpenAiError('Chat completion failed', 500);
 }
 
 /** Plain-text completion, for short generative tasks like a follow-up question. */
@@ -196,25 +225,47 @@ export async function chatText(opts: {
   temperature?: number;
   timeoutMs?: number;
 }): Promise<string> {
-  const model = opts.model || (await getChatModel());
+  const requestedModel = opts.model || (await getChatModel());
+  const candidates = unavailableModels.has(requestedModel)
+    ? [DEFAULT_CHAT_MODEL]
+    : [requestedModel, DEFAULT_CHAT_MODEL];
 
-  const res = await request(
-    '/chat/completions',
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model,
-        messages: opts.messages,
-        temperature: opts.temperature ?? 0.6,
-        max_tokens: opts.maxTokens ?? 120,
-      }),
-    },
-    opts.timeoutMs ?? 30_000
-  );
+  let lastErr: any = null;
 
-  const data: any = await res.json();
-  return String(data?.choices?.[0]?.message?.content || '').trim();
+  for (const model of [...new Set(candidates)]) {
+    try {
+      const res = await request(
+        '/chat/completions',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model,
+            messages: opts.messages,
+            temperature: opts.temperature ?? 0.6,
+            max_tokens: opts.maxTokens ?? 120,
+          }),
+        },
+        opts.timeoutMs ?? 30_000
+      );
+
+      const data: any = await res.json();
+      return String(data?.choices?.[0]?.message?.content || '').trim();
+    } catch (err: any) {
+      lastErr = err;
+      if (
+        (err?.status === 404 || /does not exist|model_not_found/i.test(err?.message)) &&
+        model !== DEFAULT_CHAT_MODEL
+      ) {
+        unavailableModels.add(model);
+        console.warn(`[openai] chat/grader model "${model}" unavailable — falling back to "${DEFAULT_CHAT_MODEL}"`);
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw lastErr || new OpenAiError('Chat text failed', 500);
 }
 
 export interface Transcript {
