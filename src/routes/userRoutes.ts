@@ -134,6 +134,10 @@ router.get('/me', async (req: Request, res: Response) => {
      LEFT JOIN users ub ON ub.id = s.user_b_id
      WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
        AND s.status = 'ended'
+       -- Practice with the AI still counts towards the streak and the daily minutes,
+       -- but this list is about who you have spoken to. A row with no second person
+       -- reads as a partner whose name failed to load, so keep it to real sessions.
+       AND s.kind <> 'ai'
      ORDER BY s.ended_at DESC
      LIMIT 10
   `;
