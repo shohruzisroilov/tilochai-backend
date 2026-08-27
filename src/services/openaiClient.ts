@@ -9,9 +9,18 @@ import { getSetting, maskSecret } from './settingsService.js';
  */
 
 export const DEFAULT_CHAT_MODEL = 'gpt-4o-mini';
-export const DEFAULT_TRANSCRIBE_MODEL = 'whisper-1';
-export const DEFAULT_TTS_MODEL = 'tts-1';
+
+// The faster transcription and speech models. Both fall back to the older, universally
+// available model if this key cannot reach them, so a key without access degrades in
+// latency rather than breaking.
+export const DEFAULT_TRANSCRIBE_MODEL = 'gpt-4o-mini-transcribe';
+export const LEGACY_TRANSCRIBE_MODEL = 'whisper-1';
+export const DEFAULT_TTS_MODEL = 'gpt-4o-mini-tts';
+export const LEGACY_TTS_MODEL = 'tts-1';
 export const DEFAULT_TTS_VOICE = 'alloy';
+
+/** Models this key turned out not to have; avoids paying the 404 on every call. */
+const unavailableModels = new Set<string>();
 
 const API = 'https://api.openai.com/v1';
 
@@ -237,15 +246,40 @@ export async function transcribeAudio(
   mime = 'audio/webm',
   opts: { language?: string; prompt?: string } = {}
 ): Promise<Transcript> {
-  const form = new FormData();
-  form.append('file', new Blob([new Uint8Array(audio)], { type: mime }), filenameFor(mime));
-  form.append('model', String((await getSetting('openai_transcribe_model')) || DEFAULT_TRANSCRIBE_MODEL));
-  form.append('response_format', 'verbose_json');
-  if (opts.language) form.append('language', opts.language);
-  if (opts.prompt) form.append('prompt', opts.prompt.slice(0, 220));
+  const configured = String((await getSetting('openai_transcribe_model')) || DEFAULT_TRANSCRIBE_MODEL);
+  const candidates = unavailableModels.has(configured)
+    ? [LEGACY_TRANSCRIBE_MODEL]
+    : [configured, LEGACY_TRANSCRIBE_MODEL];
 
-  const res = await request('/audio/transcriptions', { method: 'POST', body: form }, 120_000);
-  const data: any = await res.json();
+  let data: any = null;
+  let lastErr: any = null;
+
+  for (const model of [...new Set(candidates)]) {
+    const form = new FormData();
+    form.append('file', new Blob([new Uint8Array(audio)], { type: mime }), filenameFor(mime));
+    form.append('model', model);
+    // verbose_json is what carries the segment timings and log-probabilities the
+    // graders use; the newer models only support it for some formats, hence the retry.
+    form.append('response_format', 'verbose_json');
+    if (opts.language) form.append('language', opts.language);
+    if (opts.prompt) form.append('prompt', opts.prompt.slice(0, 220));
+
+    try {
+      const res = await request('/audio/transcriptions', { method: 'POST', body: form }, 120_000);
+      data = await res.json();
+      break;
+    } catch (err: any) {
+      lastErr = err;
+      if (err?.status === 404 || err?.status === 400) {
+        unavailableModels.add(model);
+        console.warn(`[openai] transcription model "${model}" unavailable — falling back`);
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  if (!data) throw lastErr || new Error('Transcription failed');
 
   const text = String(data?.text || '').trim();
   const duration = Number(data?.duration) || 0;
@@ -304,23 +338,40 @@ export async function speak(text: string): Promise<string | null> {
       getSetting('openai_tts_voice'),
     ]);
 
-    const res = await request(
-      '/audio/speech',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: model || DEFAULT_TTS_MODEL,
-          input: trimmed.slice(0, 4000),
-          voice: voice || DEFAULT_TTS_VOICE,
-          response_format: 'mp3',
-        }),
-      },
-      45_000
-    );
+    const configured = String(model || DEFAULT_TTS_MODEL);
+    const candidates = unavailableModels.has(configured)
+      ? [LEGACY_TTS_MODEL]
+      : [configured, LEGACY_TTS_MODEL];
 
-    const buf = Buffer.from(await res.arrayBuffer());
-    return `data:audio/mp3;base64,${buf.toString('base64')}`;
+    for (const ttsModel of [...new Set(candidates)]) {
+      try {
+        const res = await request(
+          '/audio/speech',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              model: ttsModel,
+              input: trimmed.slice(0, 4000),
+              voice: voice || DEFAULT_TTS_VOICE,
+              response_format: 'mp3',
+            }),
+          },
+          45_000
+        );
+        const buf = Buffer.from(await res.arrayBuffer());
+        return `data:audio/mp3;base64,${buf.toString('base64')}`;
+      } catch (err: any) {
+        if (err?.status === 404 || err?.status === 400) {
+          unavailableModels.add(ttsModel);
+          console.warn(`[openai] speech model "${ttsModel}" unavailable — falling back`);
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    return null;
   } catch (err: any) {
     console.error('[openai-tts]', err?.message);
     return null;

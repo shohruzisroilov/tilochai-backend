@@ -66,6 +66,8 @@ export async function getMostActive({
      FROM users u
      JOIN sessions s
        ON (s.user_a_id = u.id OR s.user_b_id = u.id)
+       -- The leaderboard ranks practice with real people, so AI sessions are excluded.
+       AND s.kind = 'human'
       AND s.status = 'ended'
       AND s.ended_at IS NOT NULL
       AND s.started_at IS NOT NULL

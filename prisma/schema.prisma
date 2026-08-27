@@ -79,6 +79,15 @@ model Session {
   dailyRoomUrl   String?   @map("daily_room_url")
   dailyRoomName  String?   @map("daily_room_name")
   minutesCounted Boolean?  @default(false) @map("minutes_counted")
+  /// 'human' or 'ai'. AI sessions have a null userBId, so any query joining the
+  /// partner must LEFT JOIN. See migrations/039_ai_sessions.sql.
+  kind           String    @default("human") @db.VarChar(8)
+  /// AI sessions only: a short recap written at the end and read back into the next
+  /// session's prompt, plus the metrics the end screen reports.
+  summary        String?
+  turnCount      Int?      @map("turn_count")
+  wordsSpoken    Int?      @map("words_spoken")
+  avgWpm         Int?      @map("avg_wpm")
   createdAt      DateTime? @default(now()) @map("created_at")
 
   userA          User?     @relation("UserA", fields: [userAId], references: [id], onDelete: SetNull)

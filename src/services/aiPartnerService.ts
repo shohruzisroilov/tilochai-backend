@@ -1,6 +1,8 @@
 import { getSetting } from './settingsService.js';
+import { prisma } from '../db/prisma.js';
 import {
   chatJSON,
+  chatText,
   transcribeAudio,
   speak,
   isAiEnabled as openAiEnabled,
@@ -42,8 +44,42 @@ export function mapLevelToCEFR(rawLevel?: string | number): { code: string; labe
  * separately in `vocab`, which the client can offer to save without interrupting the
  * conversation.
  */
-function buildLevelSystemPrompt(userLevel?: string | number): string {
-  const levelInfo = mapLevelToCEFR(userLevel);
+export interface TurnContext {
+  userLevel?: string | number;
+  /** Display name, so the partner can greet someone by name. */
+  userName?: string | null;
+  /** Recaps of the last few sessions, newest first. */
+  recentSummaries?: string[];
+  /** Chosen conversation topic, if any. */
+  topic?: string | null;
+  /** True when the last few answers were very short — the user is struggling. */
+  struggling?: boolean;
+}
+
+function buildLevelSystemPrompt(ctx: TurnContext): string {
+  const levelInfo = mapLevelToCEFR(ctx.userLevel);
+
+  const memory = ctx.recentSummaries?.length
+    ? `\n\nWHAT YOU REMEMBER (most recent first):\n` +
+      ctx.recentSummaries.slice(0, 3).map((line, i) => `${i + 1}. ${line}`).join('\n') +
+      `\nRefer back to this naturally if it fits. Do not recite it or announce that you remember.`
+    : '';
+
+  const name = ctx.userName
+    ? `\n\nThe person you are talking to is called ${ctx.userName}. Use their name occasionally, not every turn.`
+    : '';
+
+  const topic = ctx.topic
+    ? `\n\nTOPIC FOR THIS SESSION: ${ctx.topic}\nKeep the conversation around this, but let it wander naturally rather than working through a list.`
+    : '';
+
+  // A learner who has gone quiet needs the ground lowered, not the same question again.
+  const scaffold = ctx.struggling
+    ? `\n\nTHEY ARE STRUGGLING RIGHT NOW: the last few answers were very short.\n` +
+      `Make your next turn easier to answer — ask something concrete and closed rather than open,\n` +
+      `offer two options to choose between, or supply the word they seem to be reaching for.\n` +
+      `Do not point out that they are struggling.`
+    : '';
 
   return `
 You are a warm, natural English speaking partner named "Suhbatdosh AI".
@@ -59,8 +95,9 @@ CORE PHILOSOPHY:
 RULES:
 - Adapt your vocabulary, sentence complexity, and style to ${levelInfo.label}.
 - Keep spoken responses concise and conversational: 1-3 sentences, 15-30 words.
+  The person should be doing most of the talking, not you.
 - Always end with something that invites them to keep talking.
-- ALWAYS speak in English.
+- ALWAYS speak in English.${name}${memory}${topic}${scaffold}
 
 Reply with a JSON object and nothing else, in this exact shape:
 {"aiResponse":"your natural English reply","vocab":{"word":"","meaning":"","example":""}}
@@ -86,12 +123,16 @@ export async function processAIPartnerTurn(options: {
   audioMimeType?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   userLevel?: string;
+  userName?: string | null;
+  recentSummaries?: string[];
+  topic?: string | null;
 }): Promise<AIPartnerTurnResult> {
   if (!(await isAIEnabled())) {
     throw new Error('AI Partner is currently disabled by Admin or missing API keys.');
   }
 
   let userText = String(options.userInputText || '').trim();
+  let metrics: { wordsPerMinute: number; longPauses: number; clarity: number | null } | null = null;
 
   // Voice turn: transcribe first, then reply to the words.
   if (options.audioBase64 && options.audioBase64.length > 0) {
@@ -100,18 +141,41 @@ export async function processAIPartnerTurn(options: {
       language: 'en',
     });
     userText = transcript.text.trim();
+    metrics = {
+      wordsPerMinute: transcript.wordsPerMinute,
+      longPauses: transcript.longPauses,
+      clarity: transcript.clarity,
+    };
   }
 
   if (!userText) {
     throw new Error('No speech detected. Please speak clearly into the microphone.');
   }
 
+  const history = options.history || [];
+
+  // Three consecutive answers under five words is the signal that someone has run out
+  // of things to say, rather than one short reply that just happened to be short.
+  const recentUserTurns = history.filter((h) => h.role === 'user').slice(-2).map((h) => h.content);
+  const struggling =
+    recentUserTurns.length === 2 &&
+    [...recentUserTurns, userText].every((txt) => txt.trim().split(/\s+/).filter(Boolean).length < 5);
+
   const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
-    { role: 'system', content: buildLevelSystemPrompt(options.userLevel) },
+    {
+      role: 'system',
+      content: buildLevelSystemPrompt({
+        userLevel: options.userLevel,
+        userName: options.userName,
+        recentSummaries: options.recentSummaries,
+        topic: options.topic,
+        struggling,
+      }),
+    },
   ];
 
   // Enough context to hold a thread without paying for the whole conversation.
-  for (const item of (options.history || []).slice(-12)) {
+  for (const item of history.slice(-12)) {
     messages.push({ role: item.role, content: item.content });
   }
   messages.push({ role: 'user', content: userText });
@@ -136,11 +200,20 @@ export async function processAIPartnerTurn(options: {
   const vocab = normalizeVocab(parsed?.vocab);
   if (vocab) (result as any).vocab = vocab;
 
-  // Speech is raced against a short timeout so a slow voice never delays the reply;
-  // the client falls back to its own /tts call or the browser voice.
+  // The client accumulates these across the session for the end screen.
+  if (metrics) (result as any).metrics = metrics;
+
+  // Wait for the voice rather than racing it.
+  //
+  // This used to give up after 1200ms and let the client fetch the audio itself —
+  // which made the slow case slower, not faster: 1200ms wasted, then a fresh round
+  // trip for the same synthesis the server had already started. Since the reply is
+  // one to three sentences, synthesis is quick, and holding the response until it is
+  // ready costs less than the extra request. The timeout is only a backstop for a
+  // genuinely stuck call, and the client still falls back to the browser voice.
   const audioUrl = await Promise.race([
     speak(aiResponse),
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200)),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
   ]).catch(() => null);
 
   if (audioUrl) result.audioUrl = audioUrl;
@@ -176,4 +249,65 @@ function formatPhoneticsForTTS(txt: string): string {
 /** Kept for the admin panel, which reports which provider is configured. */
 export async function currentProvider(): Promise<string> {
   return (await getSetting('ai_provider')) || 'openai';
+}
+
+/**
+ * Writes the two-sentence recap that the next session reads back.
+ *
+ * Kept deliberately short and factual: it goes into a system prompt, so anything
+ * longer costs tokens on every turn of the following conversation.
+ */
+export async function summariseSession(
+  history: Array<{ role: 'user' | 'assistant'; content: string }>
+): Promise<string | null> {
+  const userTurns = history.filter((h) => h.role === 'user');
+  if (userTurns.length < 2) return null;
+
+  try {
+    const summary = await chatText({
+      messages: [
+        {
+          role: 'system',
+          content: [
+            'Summarise this English practice conversation in at most two sentences.',
+            'Write it as a note to yourself for next time, in the second person:',
+            'what they talked about, and anything personal worth remembering.',
+            'No preamble, no quotes, no bullet points.',
+            'Example: "You talked about their new job at a bank in Tashkent. They are nervous about presenting in English."',
+          ].join('\n'),
+        },
+        {
+          role: 'user',
+          content: history
+            .slice(-24)
+            .map((h) => `${h.role === 'user' ? 'Them' : 'You'}: ${h.content}`)
+            .join('\n'),
+        },
+      ],
+      maxTokens: 120,
+      temperature: 0.3,
+    });
+
+    const cleaned = summary.trim().replace(/^["']|["']$/g, '');
+    return cleaned.length > 10 ? cleaned.slice(0, 600) : null;
+  } catch (err: any) {
+    console.warn('[ai-partner] summary failed:', err?.message);
+    return null;
+  }
+}
+
+/** The recaps of this user's last few AI sessions, newest first. */
+export async function recentSummaries(userId: string, limit = 3): Promise<string[]> {
+  try {
+    const rows = await prisma.session.findMany({
+      where: { userAId: userId, kind: 'ai', summary: { not: null } },
+      orderBy: { endedAt: 'desc' },
+      take: limit,
+      select: { summary: true },
+    });
+    return rows.map((r) => r.summary!).filter(Boolean);
+  } catch (err: any) {
+    console.warn('[ai-partner] could not read session memory:', err?.message);
+    return [];
+  }
 }

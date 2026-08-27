@@ -142,6 +142,36 @@ export async function ensureDbSchema(): Promise<void> {
       }
     }
 
+    // See migrations/039_ai_sessions.sql
+    try {
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE sessions ADD COLUMN IF NOT EXISTS kind VARCHAR(8) NOT NULL DEFAULT 'human';`
+      );
+      await prisma.$executeRawUnsafe(`
+        CREATE INDEX IF NOT EXISTS idx_sessions_kind_ended
+          ON sessions (kind, ended_at DESC) WHERE status = 'ended';
+      `);
+    } catch (err: any) {
+      console.error('[DB] sessions.kind warning:', err?.message);
+    }
+
+    // See migrations/040_ai_session_notes.sql
+    try {
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE sessions ADD COLUMN IF NOT EXISTS summary TEXT;
+        ALTER TABLE sessions ADD COLUMN IF NOT EXISTS turn_count INT;
+        ALTER TABLE sessions ADD COLUMN IF NOT EXISTS words_spoken INT;
+        ALTER TABLE sessions ADD COLUMN IF NOT EXISTS avg_wpm INT;
+      `);
+      await prisma.$executeRawUnsafe(`
+        CREATE INDEX IF NOT EXISTS idx_sessions_ai_recent
+          ON sessions (user_a_id, ended_at DESC)
+          WHERE kind = 'ai' AND summary IS NOT NULL;
+      `);
+    } catch (err: any) {
+      console.error('[DB] ai session notes warning:', err?.message);
+    }
+
     // See migrations/038_drop_gemini_settings.sql
     try {
       await prisma.$executeRawUnsafe(

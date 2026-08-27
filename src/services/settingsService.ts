@@ -13,8 +13,8 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   // OpenAI is the only provider. Chat, transcription and speech all run on one key.
   openai_api_key: '',
   openai_model: 'gpt-4o-mini',
-  openai_transcribe_model: 'whisper-1',
-  openai_tts_model: 'tts-1',
+  openai_transcribe_model: 'gpt-4o-mini-transcribe',
+  openai_tts_model: 'gpt-4o-mini-tts',
   openai_tts_voice: 'alloy',
   ielts_free_trial: '3',
   ielts_premium_daily_limit: '3',

@@ -103,10 +103,12 @@ router.get('/me', async (req: Request, res: Response) => {
            AND s.status = 'ended'
        ) AS total_minutes,
        (
+         -- Human partners only: the AI is not someone you met.
          SELECT COUNT(DISTINCT CASE WHEN s.user_a_id = ${userId}::uuid THEN s.user_b_id ELSE s.user_a_id END)::int
          FROM sessions s
          WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
            AND s.status = 'ended'
+           AND s.kind = 'human'
        ) AS unique_partners,
        (
          SELECT COALESCE(AVG(score), 0)::numeric(3,1)
@@ -122,14 +124,14 @@ router.get('/me', async (req: Request, res: Response) => {
 
   const recentSessionsRows = await prisma.$queryRaw<Array<any>>`
     SELECT
-       s.id, s.status, s.started_at, s.ended_at,
+       s.id, s.status, s.started_at, s.ended_at, s.kind,
        CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.display_name ELSE ua.display_name END AS partner_name,
        CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.avatar_url   ELSE ua.avatar_url   END AS partner_avatar_url,
        CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.native_lang  ELSE ua.native_lang  END AS partner_native_lang,
        CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.learning_lang ELSE ua.learning_lang END AS partner_learning_lang
      FROM sessions s
-     JOIN users ua ON ua.id = s.user_a_id
-     JOIN users ub ON ub.id = s.user_b_id
+     LEFT JOIN users ua ON ua.id = s.user_a_id
+     LEFT JOIN users ub ON ub.id = s.user_b_id
      WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
        AND s.status = 'ended'
      ORDER BY s.ended_at DESC

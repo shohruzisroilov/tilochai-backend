@@ -1,6 +1,12 @@
 import { Router, Response, Request } from 'express';
 import { authMiddleware } from '../middleware/auth.js';
-import { processAIPartnerTurn, generateTTSAudio, isAIEnabled } from '../services/aiPartnerService.js';
+import {
+  processAIPartnerTurn,
+  generateTTSAudio,
+  isAIEnabled,
+  summariseSession,
+  recentSummaries,
+} from '../services/aiPartnerService.js';
 import { getSettingIntSync } from '../services/settingsService.js';
 import { countedMinutes, MAX_COUNTED_MINUTES } from '../services/sessionDuration.js';
 import { sanitizeUser, getDailyResetDateString } from './authRoutes.js';
@@ -60,12 +66,21 @@ router.post(
 
       const userLevel = req.body?.userLevel || dbUser?.level || (req as any).user?.level || 'b1';
 
+      // The partner used to meet everyone fresh: `topic` was accepted and dropped, and
+      // there was no name and no memory of previous sessions. Only read the memory on
+      // the first turn — after that the conversation itself carries the context.
+      const isFirstTurn = parsedHistory.length === 0;
+      const summaries = isFirstTurn && userId ? await recentSummaries(userId) : [];
+
       const result = await processAIPartnerTurn({
         userInputText: text,
         audioBase64,
         audioMimeType,
         history: parsedHistory,
         userLevel,
+        userName: dbUser?.displayName || null,
+        recentSummaries: summaries,
+        topic: typeof topic === 'string' && topic.trim() ? topic.trim().slice(0, 120) : null,
       });
 
       return res.json({
@@ -189,12 +204,13 @@ router.post(
       // The client reports this, so it cannot be trusted upward or downward: clamp it
       // through the same rule real sessions use (30s floor, 60min ceiling) rather than
       // recomputing the maths a second time and drifting from it.
-      const { durationSeconds } = req.body || {};
+      const { durationSeconds, history, wpmSamples } = req.body || {};
       const durSec = Math.min(
         Math.max(parseInt(durationSeconds || '0', 10) || 0, 0),
         MAX_COUNTED_MINUTES * 60
       );
       const minutesToAdd = countedMinutes(durSec);
+      let sessionStats: { turnCount: number; wordsSpoken: number; avgWpm: number | null } | null = null;
 
       if (userId && minutesToAdd > 0) {
         await prisma.$executeRaw`
@@ -206,10 +222,61 @@ router.post(
              daily_reset_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date
            WHERE id = ${userId}::uuid
         `;
+
+        // Record the practice as a session so it reaches the streak, the profile
+        // stats and the recent-sessions list. Without this, half an hour with the AI
+        // partner left no trace anywhere and looked like nothing had happened.
+        const endedAt = new Date();
+        const startedAt = new Date(endedAt.getTime() - durSec * 1000);
+
+        const turns: Array<{ role: 'user' | 'assistant'; content: string }> = Array.isArray(history)
+          ? history.filter((h: any) => h?.role && typeof h?.content === 'string').slice(-40)
+          : [];
+
+        const userTurns = turns.filter((h) => h.role === 'user');
+        const wordsSpoken = userTurns.reduce(
+          (sum, h) => sum + h.content.trim().split(/\s+/).filter(Boolean).length,
+          0
+        );
+
+        const samples = (Array.isArray(wpmSamples) ? wpmSamples : [])
+          .map((n: any) => Number(n))
+          .filter((n: number) => Number.isFinite(n) && n > 0 && n < 400);
+        const avgWpm = samples.length
+          ? Math.round(samples.reduce((a: number, b: number) => a + b, 0) / samples.length)
+          : null;
+
+        const summary = turns.length ? await summariseSession(turns) : null;
+
+        await prisma.session
+          .create({
+            data: {
+              userAId: userId,
+              // No second person; `kind` is what tells the queries this was the AI.
+              userBId: null,
+              kind: 'ai',
+              status: 'ended',
+              startedAt,
+              endedAt,
+              minutesCounted: true,
+              summary,
+              turnCount: userTurns.length,
+              wordsSpoken,
+              avgWpm,
+            },
+          })
+          .catch((err: any) => console.error('[ai-partner-session-end] session insert:', err?.message));
+
+        sessionStats = { turnCount: userTurns.length, wordsSpoken, avgWpm };
       }
 
       const dbUser = userId ? await prisma.user.findUnique({ where: { id: userId } }) : null;
-      return res.json({ ok: true, user: dbUser ? sanitizeUser(dbUser) : null, addedMinutes: minutesToAdd });
+      return res.json({
+        ok: true,
+        user: dbUser ? sanitizeUser(dbUser) : null,
+        addedMinutes: minutesToAdd,
+        stats: sessionStats,
+      });
     } catch (err: any) {
       console.error('[ai-partner-session-end] Error:', err);
       return res.status(500).json({ ok: false, error: 'Failed to record session duration' });
