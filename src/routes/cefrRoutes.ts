@@ -3,6 +3,7 @@ import express from 'express';
 import z from 'zod';
 import { authenticate } from '../middleware/auth.js';
 import { buildCefrScript, pickCefrSet, getCefrSet } from '../config/cefrBank.js';
+import { generateCefrPaper } from '../services/examGenerator.js';
 import { prisma } from '../db/prisma.js';
 import { cefrQuota, tryConsumeCefrQuota, refundCefrQuota, loadUser } from '../services/cefrQuotaService.js';
 import { gradeCefrTest } from '../services/cefrService.js';
@@ -34,7 +35,8 @@ async function loadTest(testId: string, userId: string) {
   });
   if (!test) return null;
 
-  const set = getCefrSet(test.setId);
+  // Stored papers cannot be recomposed from a seed; bank-drawn ones can.
+  const set = (test.questions as any) || getCefrSet(test.setId);
   if (!set) return null;
 
   const examinerName = await getExaminerName();
@@ -42,8 +44,11 @@ async function loadTest(testId: string, userId: string) {
 }
 
 function progress(script: any[]) {
-  const total = script.length;
-  return { totalSteps: total };
+  const seconds = script.reduce((sum, s) => sum + (s.prepSec || 0) + (s.maxSec || 0), 0);
+  return {
+    totalSteps: script.length,
+    estimatedMinutes: Math.round(seconds / 60),
+  };
 }
 
 function stepPayload(script: any[], index: number) {
@@ -107,12 +112,26 @@ router.post('/tests', async (req: Request, res: Response) => {
         });
       }
 
-      const set = pickCefrSet();
+      const previous = await prisma.cefrTest.findMany({
+        where: { userId },
+        orderBy: { startedAt: 'desc' },
+        // Wide enough for the overlap scoring in pickSet to have something to work
+        // from; narrow enough that the pool never runs out of fresh cards.
+        take: 8,
+        select: { setId: true, questions: true },
+      });
+      const recentTitles = previous
+        .map((t) => (t.questions as any)?.title)
+        .filter(Boolean) as string[];
+
+      const generated = await generateCefrPaper(recentTitles);
+      const set = generated || pickCefrSet(previous.map((t) => t.setId));
       try {
         test = await prisma.cefrTest.create({
           data: {
             userId,
-            setId: set.id,
+            setId: generated ? `gen~${Date.now().toString(36)}` : set.id,
+            questions: generated ? (generated as any) : undefined,
             mode: 'full',
             status: 'active',
             step: 0,

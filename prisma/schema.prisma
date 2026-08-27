@@ -253,6 +253,9 @@ model IeltsTest {
   mode       String        @default("full") @db.VarChar(8)
   startedAt  DateTime      @default(now()) @map("started_at")
   finishedAt DateTime?     @map("finished_at")
+  /// Questions written by the model for this test. Null means the test was
+  /// drawn from the static bank and is recomposed from setId instead.
+  questions  Json?
   feedback   Json?
 
   user       User          @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -287,6 +290,9 @@ model CefrTest {
   mode       String       @default("full") @db.VarChar(8)
   startedAt  DateTime     @default(now()) @map("started_at")
   finishedAt DateTime?    @map("finished_at")
+  /// Questions written by the model for this test. Null means the test was
+  /// drawn from the static bank and is recomposed from setId instead.
+  questions  Json?
   feedback   Json?
 
   user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)

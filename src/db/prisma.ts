@@ -142,6 +142,16 @@ export async function ensureDbSchema(): Promise<void> {
       }
     }
 
+    // See migrations/041_generated_questions.sql
+    try {
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE ielts_tests ADD COLUMN IF NOT EXISTS questions JSONB;
+        ALTER TABLE cefr_tests  ADD COLUMN IF NOT EXISTS questions JSONB;
+      `);
+    } catch (err: any) {
+      console.error('[DB] generated questions column warning:', err?.message);
+    }
+
     // See migrations/039_ai_sessions.sql
     try {
       await prisma.$executeRawUnsafe(

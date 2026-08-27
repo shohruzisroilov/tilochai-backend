@@ -4,6 +4,7 @@ import z from 'zod';
 import { authenticate } from '../middleware/auth.js';
 import { gradeTest, isAiEnabled, describeError, generateAdaptiveFollowUpQuestion } from '../services/ieltsService.js';
 import { buildScript, pickSet, getSet } from '../config/ieltsBank.js';
+import { generateIeltsPaper } from '../services/examGenerator.js';
 import { prisma } from '../db/prisma.js';
 import { quota, consumeQuota, loadUser } from '../services/ieltsQuotaService.js';
 import { validateBody, validateParams, validateQuery } from '../middleware/validate.js';
@@ -31,7 +32,9 @@ async function loadTest(testId: string, userId: string) {
   });
   if (!test) return null;
 
-  const set = getSet(test.setId);
+  // A generated paper is stored on the row because it cannot be recomposed from a
+  // seed. Rows without one were drawn from the bank and rebuild from setId.
+  const set = (test.questions as any) || getSet(test.setId);
   if (!set) return null;
 
   const examinerName = await getIeltsExaminerName();
@@ -55,9 +58,13 @@ function stepPayload(script: any[], index: number) {
 }
 
 function progress(script: any[]) {
+  const seconds = script.reduce((sum, s) => sum + (s.prepSec || 0) + (s.maxSec || 0), 0);
   return {
     total: script.length,
     answerable: script.filter((s) => s.kind !== 'closing').length,
+    // Derived from the script rather than hardcoded in the UI, which advertised
+    // 11-14 minutes while the test actually ran to eighteen.
+    estimatedMinutes: Math.round(seconds / 60),
   };
 }
 
@@ -126,12 +133,36 @@ router.post('/tests', validateBody(createTestSchema as any), async (req: Request
       }
 
       const mode = (req.body?.mode as 'quick' | 'full') || 'full';
-      const set = pickSet();
+
+      // pickSet has always accepted the ids to avoid, but nothing ever passed them,
+      // so a repeat of the same Part 2 card was pure chance. Feed it what this person
+      // has actually had recently.
+      const previous = await prisma.ieltsTest.findMany({
+        where: { userId },
+        orderBy: { startedAt: 'desc' },
+        // Wide enough for the overlap scoring in pickSet to have something to work
+        // from; narrow enough that the pool never runs out of fresh cards.
+        take: 8,
+        select: { setId: true, questions: true },
+      });
+      const recentIds = previous.map((t) => t.setId);
+
+      // Try for a paper written for this candidate; fall back to the bank on any
+      // failure so a slow or unavailable model never blocks a test from starting.
+      const recentTitles = previous
+        .map((t) => (t.questions as any)?.title)
+        .filter(Boolean) as string[];
+
+      const generated = await generateIeltsPaper(recentTitles);
+      const set = generated || pickSet(recentIds);
+
       try {
         test = await prisma.ieltsTest.create({
           data: {
             userId,
-            setId: set.id,
+            // Keeps a readable marker of where the paper came from.
+            setId: generated ? `gen~${Date.now().toString(36)}` : set.id,
+            questions: generated ? (generated as any) : undefined,
             mode,
             status: 'active',
             step: 0,

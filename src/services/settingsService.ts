@@ -16,6 +16,9 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   openai_transcribe_model: 'gpt-4o-mini-transcribe',
   openai_tts_model: 'gpt-4o-mini-tts',
   openai_tts_voice: 'alloy',
+  // Mock questions written per test by the model. Turning this off falls back to the
+  // static bank, which is free but finite.
+  ai_generated_questions: 'true',
   ielts_free_trial: '3',
   ielts_premium_daily_limit: '3',
   cefr_free_trial: '3',

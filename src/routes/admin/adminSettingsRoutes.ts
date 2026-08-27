@@ -14,6 +14,11 @@ const INT_SETTINGS = {
 };
 
 const TEXT_SETTINGS: Record<string, (raw: any) => string | { error: string }> = {
+  ai_generated_questions: (raw) => {
+    const v = String(raw).trim().toLowerCase();
+    return v === 'false' || v === '0' || v === 'off' ? 'false' : 'true';
+  },
+
   ai_enabled: (raw) => {
     const v = String(raw).trim().toLowerCase();
     return v === 'false' || v === '0' || v === 'off' ? 'false' : 'true';
