@@ -45,7 +45,10 @@ async function loadTest(testId: string, userId: string) {
     test.adaptive as Record<string, unknown> | null
   );
 
-  return { ...test, set, script };
+  // Sent so the browser's own speech fallback can pick a voice that matches the name
+  // the examiner introduces itself with.
+  const examinerGender = (await getSetting('examiner_gender')) === 'male' ? 'male' : 'female';
+  return { ...test, set, examinerGender, script };
 }
 
 /** Remembers a generated follow-up so every later read of the script agrees with it. */
@@ -275,6 +278,7 @@ router.post('/tests', validateBody(createTestSchema as any), async (req: Request
       title: fullTest.set.title,
       status: fullTest.status,
       mode: fullTest.mode,
+      examinerGender: fullTest.examinerGender,
       ...progress(fullTest.script),
       step: stepPayload(fullTest.script, fullTest.step),
     });
@@ -301,6 +305,7 @@ router.get('/tests/:id', validateParams(idParamSchema), async (req: Request, res
     title: test.set.title,
     status: test.status,
     mode: test.mode,
+    examinerGender: test.examinerGender,
     ...progress(test.script),
     step: test.status === 'active' ? stepPayload(test.script, test.step) : null,
     feedback: test.feedback ?? null,

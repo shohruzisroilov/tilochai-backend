@@ -20,6 +20,16 @@ export const DEFAULT_TTS_MODEL = 'gpt-4o-mini-tts';
 export const LEGACY_TTS_MODEL = 'tts-1';
 export const DEFAULT_TTS_VOICE = 'alloy';
 
+/**
+ * Voices that read as female and male.
+ *
+ * The examiner opens by introducing themselves by name — "My name is Sarah Jenkins" —
+ * so the voice has to agree with the name. `alloy` reads as male to most listeners,
+ * which is why a female-named examiner sounded wrong.
+ */
+export const FEMALE_TTS_VOICE = 'nova';
+export const MALE_TTS_VOICE = 'onyx';
+
 /** Models this key turned out not to have; avoids paying the 404 on every call. */
 const unavailableModels = new Set<string>();
 
@@ -57,6 +67,21 @@ export async function getChatModel(): Promise<string> {
 export async function getGraderModel(): Promise<string> {
   const configured = String((await getSetting('openai_grader_model')) || '').trim();
   return configured || process.env.OPENAI_GRADER_MODEL?.trim() || DEFAULT_GRADER_MODEL;
+}
+
+/**
+ * The examiner's speaking voice, matched to `examiner_gender` — the same setting that
+ * decides whether the examiner is called Sarah or Alex. `examiner_tts_voice` overrides
+ * it when an admin wants a specific voice.
+ */
+export async function getExaminerVoice(): Promise<string> {
+  const explicit = String((await getSetting('examiner_tts_voice')) || '').trim();
+  if (explicit) return explicit;
+
+  const gender = String((await getSetting('examiner_gender')) || 'female')
+    .trim()
+    .toLowerCase();
+  return gender === 'male' ? MALE_TTS_VOICE : FEMALE_TTS_VOICE;
 }
 
 export async function isAiEnabled(): Promise<boolean> {
@@ -420,16 +445,22 @@ function filenameFor(mime: string): string {
   return 'speech.m4a';
 }
 
-/** Text to speech. Returns a data URI, or null when speech is unavailable. */
-export async function speak(text: string): Promise<string | null> {
+/**
+ * Text to speech. Returns a data URI, or null when speech is unavailable.
+ *
+ * `voiceOverride` lets a caller speak in a voice other than the configured default —
+ * the mock examiner uses it to match the gender it introduces itself with.
+ */
+export async function speak(text: string, voiceOverride?: string): Promise<string | null> {
   const trimmed = String(text || '').trim();
   if (!trimmed) return null;
 
   try {
-    const [model, voice] = await Promise.all([
+    const [model, configuredVoice] = await Promise.all([
       getSetting('openai_tts_model'),
       getSetting('openai_tts_voice'),
     ]);
+    const voice = String(voiceOverride || '').trim() || configuredVoice;
 
     const configured = String(model || DEFAULT_TTS_MODEL);
     const candidates = unavailableModels.has(configured)

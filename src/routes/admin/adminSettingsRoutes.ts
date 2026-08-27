@@ -55,6 +55,20 @@ const TEXT_SETTINGS: Record<string, (raw: any) => string | { error: string }> = 
     return v;
   },
 
+  examiner_gender: (raw) => {
+    const v = String(raw).trim().toLowerCase();
+    return v === 'male' ? 'male' : 'female';
+  },
+
+  // Empty is meaningful: it means "follow examiner_gender".
+  examiner_tts_voice: (raw) => {
+    const v = String(raw).trim().toLowerCase();
+    if (!v) return '';
+    const voices = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer'];
+    if (!voices.includes(v)) return { error: `Voice must be one of: ${voices.join(', ')}` };
+    return v;
+  },
+
   openai_model: (raw) => {
     const v = String(raw).trim();
     if (!v) return 'gpt-4o-mini';

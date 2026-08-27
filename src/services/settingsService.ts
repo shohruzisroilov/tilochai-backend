@@ -25,6 +25,8 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   cefr_free_trial: '3',
   cefr_premium_daily_limit: '3',
   examiner_gender: 'female',
+  // Empty means "follow examiner_gender"; set it only to pin a specific voice.
+  examiner_tts_voice: '',
   examiner_name: 'Sarah',
 };
 

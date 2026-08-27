@@ -232,8 +232,8 @@ function normalizeVocab(raw: any): { word: string; meaning: string; example: str
   };
 }
 
-export async function generateTTSAudio(text: string): Promise<string | null> {
-  return speak(formatPhoneticsForTTS(text));
+export async function generateTTSAudio(text: string, voice?: string): Promise<string | null> {
+  return speak(formatPhoneticsForTTS(text), voice);
 }
 
 /** Nudges the English voice towards a passable reading of the Uzbek words we use. */

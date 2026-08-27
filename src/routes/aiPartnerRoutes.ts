@@ -8,6 +8,7 @@ import {
   recentSummaries,
 } from '../services/aiPartnerService.js';
 import { getSettingIntSync } from '../services/settingsService.js';
+import { getExaminerVoice } from '../services/openaiClient.js';
 import { countedMinutes, MAX_COUNTED_MINUTES } from '../services/sessionDuration.js';
 import { sanitizeUser, getDailyResetDateString } from './authRoutes.js';
 import { prisma } from '../db/prisma.js';
@@ -105,11 +106,15 @@ router.post(
   authMiddleware,
   async (req: Request, res: Response) => {
     try {
-      const { text } = req.body || {};
+      const { text, role } = req.body || {};
       if (!text || !String(text).trim()) {
         return res.status(400).json({ ok: false, error: 'text is required' });
       }
-      const audioUrl = await generateTTSAudio(String(text).trim());
+      // The mock examiner speaks in the voice its own name implies. The voice is
+      // resolved here rather than sent by the client, so the request cannot name an
+      // arbitrary one.
+      const voice = role === 'examiner' ? await getExaminerVoice() : undefined;
+      const audioUrl = await generateTTSAudio(String(text).trim(), voice);
       if (!audioUrl) {
         return res.json({ ok: false, error: 'TTS audio generation failed' });
       }

@@ -42,7 +42,10 @@ async function loadTest(testId: string, userId: string) {
   if (!set) return null;
 
   const examinerName = await getExaminerName();
-  return { ...test, set, script: buildCefrScript(set, examinerName) };
+  // Sent so the browser's own speech fallback can pick a voice that matches the name
+  // the examiner introduces itself with.
+  const examinerGender = (await getSetting('examiner_gender')) === 'male' ? 'male' : 'female';
+  return { ...test, set, examinerGender, script: buildCefrScript(set, examinerName) };
 }
 
 /**
@@ -220,6 +223,7 @@ router.post('/tests', async (req: Request, res: Response) => {
       title: fullTest.set.title,
       status: fullTest.status,
       mode: fullTest.mode,
+      examinerGender: fullTest.examinerGender,
       ...progress(fullTest.script),
       step: stepPayload(fullTest.script, fullTest.step),
     });
@@ -246,6 +250,7 @@ router.get('/tests/:id', validateParams(idParamSchema), async (req: Request, res
     title: test.set.title,
     status: test.status,
     mode: test.mode,
+    examinerGender: test.examinerGender,
     ...progress(test.script),
     step: test.status === 'active' ? stepPayload(test.script, test.step) : null,
     feedback: test.feedback ?? null,
