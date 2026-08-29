@@ -37,8 +37,16 @@ const IELTS_PROMPT = `${HOUSE_RULES}
 Write one IELTS Speaking paper.
 
 PART 1 — three topics, exactly three questions each.
-Familiar personal subjects: daily life, home, study, food, travel, hobbies, weather.
+The first topic must be the candidate's home, work or studies — that is where the real
+test always begins. The other two are familiar personal subjects: daily life, food,
+travel, hobbies, weather, music, reading. All three must be different subjects.
 Short, direct, answerable in twenty to thirty seconds. Present or habitual, not abstract.
+The first question of each topic is the plain one that opens it ("Do you work, or are
+you a student?"); the other two go deeper.
+Every question must stand on its own. No question may depend on an earlier one for its
+subject — never "What do you mainly use it for?", always "What do you mainly use the
+internet for?" — and none may carry a transition such as "Let's talk about ...", which
+the examiner says separately.
 
 PART 2 — one cue card.
 "cue" begins with "Describe". Exactly four "bullets": the first three begin with
@@ -118,6 +126,15 @@ function validateIelts(raw: any): IeltsSet | null {
   }
   // Three identical topics would technically pass the shape check.
   if (new Set(part1.map((t: any) => t.topic.toLowerCase())).size !== 3) return null;
+
+  // The examiner announces the topic; a question that announces it too says it twice,
+  // and the announcement lands wherever that question is asked.
+  const carriesLead = /^(?:now\s+)?(?:first,\s*)?let'?s\b|^we'?ve been talking\b/i;
+  const part1Questions: string[] = part1.flatMap((t: any) => t.questions as string[]);
+  if (part1Questions.some((q) => carriesLead.test(q))) return null;
+  if (new Set(part1Questions.map((q) => q.toLowerCase())).size !== part1Questions.length) {
+    return null;
+  }
 
   const cue = clean(raw.part2?.cue);
   const bullets = Array.isArray(raw.part2?.bullets) ? raw.part2.bullets.map(clean) : [];

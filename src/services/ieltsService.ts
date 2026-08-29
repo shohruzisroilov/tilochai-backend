@@ -87,10 +87,13 @@ const JSON_INSTRUCTION = [
   '{"fluency":{"band":"6.0","comment":""},"lexical":{"band":"6.0","comment":""},' +
     '"grammar":{"band":"6.0","comment":""},"pronunciation":{"band":"6.0","comment":""},' +
     '"partNotes":{"part1":"","part2":"","part3":""},' +
-    '"fixes":[{"said":"","better":"","why":""}],"advice":""}',
+    '"strengths":[""],"weaknesses":[""],' +
+    '"fixes":[{"said":"","better":"","why":""}],"advice":[""]}',
   'Every band must be one of: ' + BAND_VALUES.join(', ') + '.',
+  'partNotes says how the candidate handled each part: one or two sentences each, naming what they did.',
+  'strengths holds three to five things the candidate did well. weaknesses holds three to five that held the band down.',
   'fixes holds up to five real quotes from the candidate with a stronger rewrite and a reason under twelve words.',
-  'advice holds three to five specific, actionable recommendations.',
+  'advice holds three to five specific, actionable recommendations, one per array item.',
 ].join('\n');
 
 export interface AnswerItem {
@@ -125,6 +128,19 @@ function overallBand(bands: Array<string | null>): string | null {
   return (Math.round(mean * 2) / 2).toFixed(1);
 }
 
+/** A short list of sentences, however the model chose to hand it over. */
+function parseList(raw: any): string[] {
+  const items = Array.isArray(raw)
+    ? raw
+    : String(raw || '')
+        .split(/\n+|(?<=\.)\s+(?=[A-Z])/)
+        .filter(Boolean);
+  return items
+    .map((x: any) => String(x || '').replace(/^\s*(?:\d+[.)]|[-*•])\s*/, '').trim().slice(0, 400))
+    .filter(Boolean)
+    .slice(0, 5);
+}
+
 function parseCriterion(obj: any) {
   return {
     band: normalizeBand(obj?.band) || '0.0',
@@ -149,6 +165,8 @@ function parseFeedback(obj: any) {
       part2: String(obj?.partNotes?.part2 || ''),
       part3: String(obj?.partNotes?.part3 || ''),
     },
+    strengths: parseList(obj?.strengths),
+    weaknesses: parseList(obj?.weaknesses),
     fixes: Array.isArray(obj?.fixes)
       ? obj.fixes
           .slice(0, 5)
@@ -159,7 +177,9 @@ function parseFeedback(obj: any) {
           }))
           .filter((f: any) => f.said && f.better)
       : [],
-    advice: String(obj?.advice || '').slice(0, 800),
+    // A list, not a paragraph: the prompt asks for three to five recommendations, and
+    // run together in one string they reached the candidate as a wall of text.
+    advice: parseList(obj?.advice),
   };
 }
 

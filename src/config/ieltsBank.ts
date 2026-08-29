@@ -38,6 +38,14 @@ export interface ScriptStep {
   startSay?: string;
   prepSec?: number;
   maxSec: number;
+  /**
+   * This step's wording carries the examiner's move onto a new topic or theme.
+   *
+   * The examiner model may rewrite a question from what the candidate just said, but
+   * not one of these: rewriting it drops the transition and the test changes subject
+   * with no signal.
+   */
+  opensTopic?: boolean;
 }
 
 const getOpening = (examinerName: string = 'Sarah Jenkins') => [
@@ -132,27 +140,90 @@ function blockFor(seed: string) {
  * A seed with no `~` is a set id from before this change; it still resolves, so tests
  * that were already in progress keep working.
  */
+/**
+ * The three Part 1 topics, in the order the examiner will ask them.
+ *
+ * The first is always one of the openers — the real test starts Part 1 on the
+ * candidate's home, work or studies before it moves to anything else. After that no
+ * two topics may come from the same group, so a candidate is not asked about their
+ * home and then about where they live.
+ */
+function samplePart1Topics(rand: () => number, count: number): Part1Topic[] {
+  const openers = PART1_POOL.filter((t) => t.opener);
+  const first = openers[Math.floor(rand() * openers.length)] || PART1_POOL[0];
+
+  const chosen: Part1Topic[] = [first];
+  const groups = new Set<string>(first.group ? [first.group] : []);
+
+  const rest = PART1_POOL.filter((t) => t !== first);
+  for (const topic of sample(rest, rest.length, rand)) {
+    if (chosen.length >= count) break;
+    if (topic.group && groups.has(topic.group)) continue;
+    chosen.push(topic);
+    if (topic.group) groups.add(topic.group);
+  }
+
+  return chosen;
+}
+
+/**
+ * The Part 3 questions, theme by theme.
+ *
+ * Sampling every question of every theme into one pot and grouping afterwards let the
+ * themes interleave and shuffled the questions inside them — but a theme's questions
+ * are written to build, from the concrete to the abstract. Themes are worked through
+ * in the order the pool sets them, and within a theme the questions keep their order.
+ */
+function samplePart3(themes: Part3Theme[], total: number, rand: () => number): Part3Theme[] {
+  // Handed out a question at a time, round by round, so the themes stay balanced and
+  // the earlier ones take the remainder.
+  const counts = themes.map(() => 0);
+  let left = total;
+  let handedOut = true;
+  while (left > 0 && handedOut) {
+    handedOut = false;
+    for (let i = 0; i < themes.length && left > 0; i++) {
+      if (counts[i] >= themes[i].questions.length) continue;
+      counts[i]++;
+      left--;
+      handedOut = true;
+    }
+  }
+
+  return themes
+    .map((theme, i) => {
+      // The theme's own first question always opens it — it is the one written to
+      // follow the transition, and the rest develop from there.
+      const followUps = theme.questions.map((_, qi) => qi).slice(1);
+      const picked = sample(followUps, Math.max(counts[i] - 1, 0), rand).sort((a, b) => a - b);
+      return {
+        theme: theme.theme,
+        lead: theme.lead,
+        questions: (counts[i] > 0 ? [0, ...picked] : []).map((qi) => theme.questions[qi]),
+      };
+    })
+    .filter((t) => t.questions.length > 0);
+}
+
 export function composeSet(seed: string): IeltsSet {
   const block = blockFor(seed);
   const rand = makeRandom(seed);
 
-  const topics = sample(PART1_POOL, SHAPE.part1Topics, rand).map((topic) => ({
+  const topics = samplePart1Topics(rand, SHAPE.part1Topics).map((topic) => ({
     topic: topic.topic,
-    questions: sample(topic.questions, SHAPE.part1QuestionsPerTopic, rand),
+    subject: topic.subject,
+    group: topic.group,
+    opener: topic.opener,
+    opening: topic.opening,
+    // The examiner opens a topic on its plain question and then goes deeper.
+    questions: [
+      topic.opening,
+      ...sample(topic.questions, Math.max(SHAPE.part1QuestionsPerTopic - 1, 0), rand),
+    ],
   }));
 
   // Part 3 stays tied to the card, but not every question is asked every time.
-  const allPart3 = block.part3.flatMap((theme) =>
-    theme.questions.map((q) => ({ theme: theme.theme, question: q }))
-  );
-  const chosen = sample(allPart3, SHAPE.part3Questions, rand);
-
-  const part3: Part3Theme[] = [];
-  for (const item of chosen) {
-    const existing = part3.find((t) => t.theme === item.theme);
-    if (existing) existing.questions.push(item.question);
-    else part3.push({ theme: item.theme, questions: [item.question] });
-  }
+  const part3 = samplePart3(block.part3, SHAPE.part3Questions, rand);
 
   return { id: seed, title: block.title, part1: topics, part2: block.part2, part3 };
 }
@@ -274,6 +345,33 @@ export function buildScript(
   const push = (s: Omit<ScriptStep, 'i'>) => steps.push({ ...s, i: steps.length });
   const opening = getOpening(examinerName);
 
+  /**
+   * The examiner names the topic before its first question and then just asks.
+   *
+   * The lead used to live inside the question text, and questions are sampled — so it
+   * arrived wherever that question landed, or not at all.
+   */
+  let topicsAsked = 0;
+  const askTopic = (topic: Part1Topic, questions: string[]) => {
+    // A paper written by the examiner model names no subject of its own, and without
+    // a fallback its Part 1 ran nine questions with no sign of the topic changing.
+    const subject = topic.subject || topic.topic.toLowerCase();
+    const lead =
+      topicsAsked++ === 0
+        ? `Let's talk about ${subject}.`
+        : `Now let's move on to ${subject}.`;
+
+    questions.forEach((say, idx) => {
+      push({
+        part: 1,
+        kind: 'question',
+        say: idx === 0 ? `${lead} ${say}` : say,
+        maxSec: TIMING.part1,
+        opensTopic: idx === 0,
+      });
+    });
+  };
+
   if (mode === 'quick') {
     opening.slice(0, 2).forEach((say) =>
       push({ part: 1, kind: 'question', say, maxSec: TIMING.identity })
@@ -281,9 +379,7 @@ export function buildScript(
     push({ part: 1, kind: 'frame', say: PART1_LEAD, maxSec: TIMING.frame });
 
     set.part1.slice(0, SHAPE.quickPart1Topics).forEach((topic) => {
-      topic.questions.slice(0, SHAPE.quickPart1Questions).forEach((say) => {
-        push({ part: 1, kind: 'question', say, maxSec: TIMING.part1 });
-      });
+      askTopic(topic, topic.questions.slice(0, SHAPE.quickPart1Questions));
     });
 
     push({ part: 1, kind: 'closing', say: CLOSING, maxSec: 0 });
@@ -293,11 +389,7 @@ export function buildScript(
   opening.forEach((say) => push({ part: 1, kind: 'question', say, maxSec: TIMING.identity }));
   push({ part: 1, kind: 'frame', say: PART1_LEAD, maxSec: TIMING.frame });
 
-  set.part1.forEach((topic) => {
-    topic.questions.forEach((say) => {
-      push({ part: 1, kind: 'question', say, maxSec: TIMING.part1 });
-    });
-  });
+  set.part1.forEach((topic) => askTopic(topic, topic.questions));
 
   push({
     part: 2,
@@ -321,13 +413,16 @@ export function buildScript(
 
   set.part3.forEach((block, idx) => {
     block.questions.forEach((say, qIdx) => {
-      // The first Part 3 question is framed as the move away from the card, the way
-      // an examiner opens the discussion.
-      const framed =
-        idx === 0 && qIdx === 0 && !/^We've been talking/i.test(say)
-          ? `We've been talking about ${topicTail(set.part2.cue)}, and I'd like to discuss one or two more general questions related to this. ${say}`
-          : say;
-      push({ part: 3, kind: 'question', say: framed, maxSec: TIMING.part3 });
+      let framed = say;
+      if (qIdx === 0) {
+        // The discussion opens as a move away from the card, the way an examiner
+        // opens it; every theme after the first is announced as a change of subject.
+        framed =
+          idx === 0
+            ? `We've been talking about ${topicTail(set.part2.cue)}, and I'd like to discuss one or two more general questions related to this. ${say}`
+            : `${block.lead || `Let's move on to talk about ${block.theme.toLowerCase()}.`} ${say}`;
+      }
+      push({ part: 3, kind: 'question', say: framed, maxSec: TIMING.part3, opensTopic: qIdx === 0 });
     });
   });
 

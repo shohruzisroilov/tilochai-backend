@@ -65,6 +65,82 @@ describe('IELTS Bank', () => {
       assert.equal(total, 5);
     });
 
+    test('Part 1 opens on the candidate\'s home, work or studies', () => {
+      // The real test always starts Part 1 there before moving to anything else.
+      for (const block of TEST_BLOCKS) {
+        for (let n = 0; n < 5; n++) {
+          const set = composeSet(`${block.id}~opener${n}`);
+          const first = PART1_POOL.find((t) => t.topic === set.part1[0].topic);
+          assert.ok(first?.opener, `Part 1 opened on ${set.part1[0].topic}`);
+        }
+      }
+    });
+
+    test('no two Part 1 topics cover the same ground', () => {
+      // "Your home" and "Hometown" one after the other is one topic asked twice.
+      for (const block of TEST_BLOCKS) {
+        for (let n = 0; n < 8; n++) {
+          const set = composeSet(`${block.id}~group${n}`);
+          const groups = set.part1
+            .map((t) => PART1_POOL.find((p) => p.topic === t.topic)?.group)
+            .filter(Boolean);
+          assert.equal(new Set(groups).size, groups.length, `${block.id}: overlapping topics`);
+        }
+      }
+    });
+
+    test('a topic is opened on its plain question', () => {
+      for (const block of TEST_BLOCKS) {
+        const set = composeSet(`${block.id}~opening`);
+        for (const topic of set.part1) {
+          const source = PART1_POOL.find((t) => t.topic === topic.topic)!;
+          assert.equal(
+            topic.questions[0],
+            source.opening,
+            `${topic.topic} did not open on its own opening question`
+          );
+        }
+      }
+    });
+
+    test('no Part 1 question carries a transition of its own', () => {
+      // Transitions live on the topic. Inside a sampled question one arrives wherever
+      // that question lands — third, or not at all.
+      const lead = /^(?:now\s+)?(?:first,\s*)?let'?s\b|^we'?ve been talking\b/i;
+      for (const topic of PART1_POOL) {
+        assert.doesNotMatch(topic.opening, lead, `${topic.topic}: opening carries a lead`);
+        for (const q of topic.questions) {
+          assert.doesNotMatch(q, lead, `${topic.topic}: "${q}" carries a lead`);
+        }
+      }
+    });
+
+    test('no Part 1 topic asks the same thing twice', () => {
+      for (const topic of PART1_POOL) {
+        const all = [topic.opening, ...topic.questions];
+        assert.equal(new Set(all).size, all.length, `${topic.topic} repeats a question`);
+      }
+    });
+
+    test('Part 3 keeps its themes and questions in the order they were written', () => {
+      // A theme's questions build from the concrete to the abstract; sampling them
+      // into one pot and regrouping afterwards scrambled both.
+      for (const block of TEST_BLOCKS) {
+        const set = composeSet(`${block.id}~p3order`);
+        assert.deepEqual(
+          set.part3.map((t) => t.theme),
+          block.part3.slice(0, set.part3.length).map((t) => t.theme),
+          `${block.id}: themes came out of order`
+        );
+        for (const theme of set.part3) {
+          const source = block.part3.find((t) => t.theme === theme.theme)!;
+          const positions = theme.questions.map((q) => source.questions.indexOf(q));
+          assert.deepEqual(positions, [...positions].sort((a, b) => a - b), 'questions reordered');
+          assert.equal(positions[0], 0, 'a theme must open on its own first question');
+        }
+      }
+    });
+
     test('the pool is large enough to be worth sampling', () => {
       assert.ok(POOL_SIZE.part1Topics >= 15, 'need a real Part 1 pool');
       assert.ok(POOL_SIZE.blocks >= 8, 'need several Part 2 cards');
@@ -121,6 +197,42 @@ describe('IELTS Bank', () => {
       const script = buildScript(composeSet(`${TEST_BLOCKS[0].id}~frame`), 'full');
       const firstPart3 = script.find((s) => s.part === 3 && s.kind === 'question');
       assert.match(firstPart3!.say, /We've been talking about/i);
+    });
+
+    test('each topic and theme is announced once, where it starts', () => {
+      const script = buildScript(composeSet(`${TEST_BLOCKS[3].id}~leads`), 'full');
+      const part1 = script.filter((s) => s.part === 1 && s.kind === 'question');
+      // The three identity questions open the test and belong to no topic.
+      const topicOpeners = part1.filter((s) => s.opensTopic);
+      assert.equal(topicOpeners.length, 3, 'one opener per Part 1 topic');
+
+      const part3 = script.filter((s) => s.part === 3 && s.kind === 'question');
+      const themeOpeners = part3.filter((s) => s.opensTopic);
+      assert.ok(themeOpeners.length >= 2, 'every Part 3 theme is announced');
+      // Only the first one moves away from the card; the rest name the new theme.
+      assert.match(themeOpeners[0].say, /We've been talking about/i);
+      for (const step of themeOpeners.slice(1)) {
+        assert.doesNotMatch(step.say, /We've been talking about/i);
+        assert.match(step.say, /^let'?s\b/i);
+      }
+      for (const step of part3.filter((s) => !s.opensTopic)) {
+        assert.doesNotMatch(step.say, /We've been talking about/i, 'the opening was asked twice');
+      }
+    });
+
+    test('only the first Part 1 topic is introduced as the first', () => {
+      // The connector depends on where the topic falls. Stored whole, a lead reading
+      // "First, let's talk about what you do" still said "First" when that topic came
+      // third.
+      for (const block of TEST_BLOCKS) {
+        const openers = buildScript(composeSet(`${block.id}~conn`), 'full').filter(
+          (s) => s.part === 1 && s.opensTopic
+        );
+        assert.match(openers[0].say, /^Let's talk about /);
+        for (const later of openers.slice(1)) {
+          assert.match(later.say, /^Now let's move on to /, `${block.id}: ${later.say}`);
+        }
+      }
     });
 
     test('ends on the closing line', () => {

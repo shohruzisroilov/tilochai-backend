@@ -13,6 +13,39 @@
 
 export interface Part1Topic {
   topic: string;
+  /**
+   * What the topic is called when the examiner moves onto it: "your home", "what you
+   * do". The connector in front of it depends on where the topic falls, so only the
+   * subject is stored — a lead reading "First, let's talk about what you do" was
+   * still saying "First" when the topic came third.
+   *
+   * The transition used to be glued to the front of `questions[0]`. Questions are
+   * sampled, so it was as likely to arrive third as first — "Now let's move on to
+   * eating out" asked after two questions about eating out — and as likely not to be
+   * asked at all.
+   */
+  subject: string;
+  /**
+   * Topics covering the same ground. Two topics from one group are never drawn into
+   * the same test: "Home" and "Where you live" asked one after the other is the same
+   * topic twice.
+   */
+  group?: string;
+  /**
+   * True for the home / work / study topics. The real test always opens Part 1 with
+   * one of these before moving to anything else.
+   */
+  opener?: boolean;
+  /**
+   * The plain question the examiner opens this topic with, always asked first. Drawn
+   * from the same list as the rest, it could arrive third — the examiner asking what
+   * is missing from your hometown before asking where your hometown is.
+   */
+  opening: string;
+  /**
+   * The follow-ups, two of which are drawn. Self-contained: each is sampled on its
+   * own, so none may depend on another having been asked.
+   */
   questions: string[];
 }
 
@@ -24,6 +57,12 @@ export interface Part2Card {
 
 export interface Part3Theme {
   theme: string;
+  /**
+   * Spoken before this theme's first question, when it is not the first theme. The
+   * examiner names the shift; without it the discussion changes subject mid-flow with
+   * no signal. Defaulted from the theme name when the pool gives none.
+   */
+  lead?: string;
   questions: string[];
 }
 
@@ -35,38 +74,97 @@ export interface TestBlock {
   part3: Part3Theme[];
 }
 
-/** Part 1 topics, drawn three at a time. Familiar, personal subjects only. */
+/**
+ * Part 1 topics, drawn three at a time — the first always one of the openers.
+ *
+ * Familiar, personal subjects only. Every question stands on its own: they are sampled
+ * independently, so a question whose subject was named by an earlier one ("What do you
+ * mainly use it for?") arrives with nothing to refer to.
+ */
 export const PART1_POOL: Part1Topic[] = [
   {
-    topic: "Home",
+    topic: "Work or studies",
+    subject: "what you do",
+    opener: true,
+    opening: "Do you work, or are you a student?",
     questions: [
-      "Let's talk about your home. Do you live in a house or a flat?",
+      "Why did you choose that job or that subject?",
+      "What is the most difficult part of your work or your studies?",
+      "What do you enjoy most about your work or your studies?",
+      "Would you like to change to something else in the future?",
+      "Do you work better in the morning or later in the day?",
+      "Do you spend much of your working day with other people?",
+      "Is your job or course busier than you expected?",
+      "Would you recommend your job or your subject to a friend?",
+      "Which part of your work or your studies takes most of your time?",
+      "Where do you hope your work or your studies will lead?",
+    ],
+  },
+  {
+    topic: "Your home",
+    subject: "your home",
+    group: "place",
+    opener: true,
+    opening: "Do you live in a house or a flat?",
+    questions: [
       "How long have you lived there?",
+      "Who do you live with?",
       "What is your favourite room in your home?",
-      "Is there anything you would like to change about where you live?",
+      "Is there anything you would like to change about your home?",
       "Do you spend much time at home?",
-      "Is your home close to the shops you need?",
+      "What is the area around your home like?",
+      "Is there much to do in your neighbourhood?",
+      "Would you like to move somewhere else one day?",
       "What would your ideal home be like?",
       "Do you prefer a new building or an older one?",
     ],
   },
   {
     topic: "Hometown",
+    subject: "your hometown",
+    group: "place",
+    opener: true,
+    opening: "Where is your hometown?",
     questions: [
-      "Now let's move on to your hometown. Where is your hometown?",
-      "What is it known for?",
-      "Do you think it is a good place for young people to live?",
+      "What is your hometown known for?",
+      "Do you think your hometown is a good place for young people to live?",
       "Has your hometown changed much in recent years?",
       "What do you like most about your hometown?",
-      "Would you recommend it to a visitor?",
+      "Would you recommend your hometown to a visitor?",
       "Do many people move away from your hometown?",
-      "What is missing from your hometown?",
+      "What do you think is missing from your hometown?",
+    ],
+  },
+  {
+    topic: "Daily routine",
+    subject: "your daily routine",
+    opening: "What time do you usually get up?",
+    questions: [
+      "How do you usually spend the first hour of your day?",
+      "Which part of the day are you most productive?",
+      "Do you prefer to plan your day or take it as it comes?",
+      "Has your routine changed in the last year?",
+      "Do you keep to the same routine every day?",
+      "Is there anything about your routine you would like to change?",
+    ],
+  },
+  {
+    topic: "Free time",
+    subject: "your free time",
+    opening: "What do you usually do in your free time?",
+    questions: [
+      "Do you have more free time now than you used to?",
+      "Do you prefer to spend your free time alone or with other people?",
+      "Is there a hobby you would like to take up?",
+      "How do you usually relax at the end of a long day?",
+      "Do you spend your free time mostly indoors or outdoors?",
     ],
   },
   {
     topic: "Weather",
+    subject: "the weather",
+    opening: "What is the weather usually like where you live?",
     questions: [
-      "Let's talk about the weather. What is the weather usually like where you live?",
       "Which season do you prefer?",
       "Does the weather affect how you feel?",
       "Do you check the weather forecast before you go out?",
@@ -77,221 +175,176 @@ export const PART1_POOL: Part1Topic[] = [
     ],
   },
   {
-    topic: "Work or studies",
-    questions: [
-      "Let's talk about what you do. Do you work, or are you a student?",
-      "Why did you choose that job or that subject?",
-      "What is the most difficult part of it?",
-      "Would you like to change to something else in the future?",
-      "What do you enjoy most about it?",
-      "Do you work better in the morning or later in the day?",
-      "Is it something you see yourself doing in five years' time?",
-      "First, let's talk about what you do. Are you working, or are you a student?",
-      "How did you become interested in that?",
-      "Do you spend much of your day with other people?",
-      "Would you say it is a busy job or course?",
-      "Let's begin with what you do. Do you have a job, or are you studying?",
-      "What made you choose it?",
-      "Is it something you would recommend to a friend?",
-      "How do you usually spend the first hour of your day?",
-      "Is it what you expected it to be?",
-      "Which part of it takes most of your time?",
-      "Do you plan to continue with it?",
-      "What made you choose your field?",
-      "Is there anything you would change about it?",
-      "Where do you hope it will lead?",
-    ],
-  },
-  {
-    topic: "Daily routine",
-    questions: [
-      "Now let's talk about your daily routine. What time do you usually get up?",
-      "Which part of the day are you most productive?",
-      "Do you prefer to plan your day or take it as it comes?",
-      "Has your routine changed in the last year?",
-      "Do you keep to the same routine every day?",
-      "Do you plan your day in advance?",
-    ],
-  },
-  {
     topic: "Computers",
+    subject: "computers",
+    group: "tech",
+    opening: "How often do you use a computer?",
     questions: [
-      "Let's move on to computers. How often do you use a computer?",
-      "What do you mainly use it for?",
+      "What do you mainly use a computer for?",
       "Did you learn to use a computer at school?",
-      "Could you manage your work or studies without one?",
       "When did you first use a computer?",
+      "Could you manage your work or your studies without a computer?",
       "Do you use a computer more for work or for fun?",
-      "Could you do your work without one?",
       "Do you think children should use computers at school?",
     ],
   },
   {
-    topic: "Music",
-    questions: [
-      "Now let's move on to music. What kind of music do you listen to?",
-      "When do you usually listen to music?",
-      "Have you ever learned to play an instrument?",
-      "Is music important in your country's culture?",
-      "Has your taste in music changed?",
-      "Do you ever go to live performances?",
-      "Is traditional music popular among young people in your country?",
-    ],
-  },
-  {
-    topic: "Sport and exercise",
-    questions: [
-      "Let's talk about exercise. Do you do any kind of sport or exercise?",
-      "Did you play sport when you were at school?",
-      "Do you prefer watching sport or taking part in it?",
-      "Is it easy to stay fit where you live?",
-      "Did you play any sport at school?",
-      "How much exercise do you get in a normal week?",
-      "Do you prefer team sports or individual ones?",
-      "Are sports facilities easy to find where you live?",
-    ],
-  },
-  {
-    topic: "Where you live",
-    questions: [
-      "Let's talk about where you live. Do you live in a house or an apartment?",
-      "Who do you live with?",
-      "What is the area around your home like?",
-      "Is it a good place to live?",
-      "Let's start with where you live. Have you lived there for a long time?",
-      "What do you like most about your home?",
-      "Is there much to do in your neighbourhood?",
-      "Would you like to move somewhere else one day?",
-      "How long have you lived in this area?",
-      "What are your neighbours like?",
-      "Is it a good area for families?",
-      "Would you like to move somewhere else?",
-    ],
-  },
-  {
     topic: "The internet",
+    subject: "the internet",
+    group: "tech",
+    opening: "What do you mainly use the internet for?",
     questions: [
-      "Now let's move on to the internet. When did you first start using the internet?",
-      "What do you mainly use it for?",
-      "Do you think you spend too much time online?",
-      "How do older people in your family use the internet?",
+      "When did you first start using the internet?",
       "How many hours a day are you online?",
-      "What do you mainly use the internet for?",
+      "Do you think you spend too much time online?",
       "Do you buy things online?",
+      "How do older people in your family use the internet?",
       "Has the internet changed how you keep in touch with people?",
     ],
   },
   {
     topic: "Messages",
+    subject: "messages",
+    group: "tech",
+    opening: "Do you prefer to call people or send them messages?",
     questions: [
-      "Let's talk about messages. Do you prefer to call people or send messages?",
       "How many messages do you send in a typical day?",
+      "How quickly do you usually reply to a message?",
       "Do you ever write letters by hand?",
-      "Is it easy to understand someone's feelings in a written message?",
-      "Do you prefer calling or texting?",
-      "How quickly do you usually reply to messages?",
       "Do you write many emails?",
+      "Is it easy to understand someone's feelings in a written message?",
       "Have you ever misunderstood a written message?",
     ],
   },
   {
-    topic: "Eating out",
+    topic: "Music",
+    subject: "music",
+    opening: "What kind of music do you listen to?",
     questions: [
-      "Now let's move on to eating out. How often do you eat in restaurants?",
-      "Who do you usually go with?",
+      "When do you usually listen to music?",
+      "Have you ever learned to play an instrument?",
+      "Has your taste in music changed over the years?",
+      "Do you ever go to live performances?",
+      "Is music important in your country's culture?",
+      "Is traditional music popular among young people in your country?",
+    ],
+  },
+  {
+    topic: "Sport and exercise",
+    subject: "sport and exercise",
+    opening: "Do you do any kind of sport or exercise?",
+    questions: [
+      "Did you play any sport when you were at school?",
+      "Do you prefer watching sport or taking part in it?",
+      "How much exercise do you get in a normal week?",
+      "Do you prefer team sports or individual ones?",
+      "Is it easy to stay fit where you live?",
+      "Are sports facilities easy to find where you live?",
+    ],
+  },
+  {
+    topic: "Eating out",
+    subject: "eating out",
+    group: "food",
+    opening: "How often do you eat in restaurants?",
+    questions: [
+      "Who do you usually go to a restaurant with?",
       "What makes a restaurant good, in your opinion?",
       "Is eating out expensive in your country?",
-      "How often do you eat in restaurants?",
       "What kind of restaurant do you like best?",
-      "Do you prefer to eat out with a group or with one person?",
+      "Do you prefer to eat out with a group or with one other person?",
+      "Have restaurants in your country changed in recent years?",
     ],
   },
   {
     topic: "Shopping for food",
+    subject: "food shopping",
+    group: "food",
+    opening: "Where do you usually buy your food?",
     questions: [
-      "Let's talk about food shopping. Where do you usually buy your food?",
       "Do you enjoy shopping for food?",
-      "Do you make a list before you go?",
-      "Have food prices changed much recently?",
+      "Do you make a list before you go food shopping?",
       "Who does the food shopping in your home?",
-      "Do you shop at markets or supermarkets?",
-      "Do you make a list before you shop?",
-      "Has the way people buy food changed recently?",
+      "Do you shop at markets or at supermarkets?",
+      "Have food prices changed much recently?",
+      "Has the way people buy food changed in your country?",
     ],
   },
   {
     topic: "Holidays",
+    subject: "holidays",
+    opening: "When do you usually take a holiday?",
     questions: [
-      "Now let's move on to holidays. When do you usually take a holiday?",
-      "Do you plan holidays in advance?",
-      "What do you like doing on holiday?",
-      "Do you take many photographs when you travel?",
       "When did you last take a holiday?",
+      "Do you plan your holidays in advance?",
+      "What do you like doing on holiday?",
       "Do you prefer holidays by the sea or in the mountains?",
-      "How far in advance do you plan a holiday?",
+      "Do you take many photographs when you travel?",
       "Would you rather have one long holiday or several short ones?",
     ],
   },
   {
     topic: "Transport",
+    subject: "transport in your area",
+    opening: "How do you get to work or college?",
     questions: [
-      "Let's talk about transport in your area. How do you get to work or college?",
       "Is public transport good where you live?",
       "Is traffic a problem in your city?",
-      "How could transport be improved?",
-      "How do you get to work or college?",
-      "Do you enjoy driving?",
       "How could transport in your city be improved?",
+      "Do you enjoy driving?",
+      "How long is your journey to work or college?",
+      "Do you prefer to travel by bus or on foot?",
     ],
   },
   {
     topic: "Family",
+    subject: "your family",
+    opening: "Do you have a large family?",
     questions: [
-      "Now let's move on to family. Do you have a large family?",
       "How often does your family get together?",
       "Who are you closest to in your family?",
-      "Are families in your country as close as they used to be?",
-      "Do you have a large family?",
       "How often do you see your relatives?",
       "Do families in your country usually live near each other?",
+      "Are families in your country as close as they used to be?",
+      "What do you and your family enjoy doing together?",
     ],
   },
   {
     topic: "Neighbours",
+    subject: "your neighbours",
+    opening: "Do you know your neighbours well?",
     questions: [
-      "Let's talk about neighbours. Do you know your neighbours well?",
-      "What makes a good neighbour?",
+      "What makes a good neighbour, in your opinion?",
       "Do neighbours help each other where you live?",
-      "Would you like to live in a friendlier neighbourhood?",
-      "Do you know your neighbours well?",
       "Have you ever helped a neighbour?",
       "Is it common to be friendly with neighbours in your country?",
+      "Would you like to live in a friendlier neighbourhood?",
     ],
   },
   {
     topic: "English",
+    subject: "learning English",
+    opening: "How long have you been learning English?",
     questions: [
-      "Now let's move on to English. How long have you been learning English?",
-      "What is the hardest part of learning it?",
-      "How do you practise speaking?",
-      "How will English be useful to you in the future?",
       "Why did you start learning English?",
       "Which part of English do you find hardest?",
+      "How do you practise speaking English?",
       "Do you get many chances to speak English?",
-      "How do you practise outside your lessons?",
+      "How do you practise English outside your lessons?",
+      "How will English be useful to you in the future?",
     ],
   },
   {
     topic: "Reading",
+    subject: "reading",
+    opening: "Do you enjoy reading?",
     questions: [
-      "Let's talk about reading. Do you enjoy reading?",
       "What kind of things do you read?",
       "Do you prefer paper books or reading on a screen?",
       "Did you read a lot as a child?",
-      "What kind of books do you enjoy?",
-      "Do you read on paper or on a screen?",
+      "Were you read to when you were young?",
       "When do you find time to read?",
-      "Were you read to as a child?",
+      "Would you like to read more than you do now?",
     ],
   },
 ];
@@ -317,15 +370,16 @@ export const TEST_BLOCKS: TestBlock[] = [
       {
         theme: "Public places",
         questions: [
-          "We've been talking about a place in your hometown, and I'd like to discuss one or two more general questions related to this. Why do you think public spaces are important in a city?",
+          "Why do you think public spaces are important in a city?",
           "Who should be responsible for looking after public places — the government or local people?",
           "What kinds of public places are most popular with young people in your country?",
         ],
       },
       {
         theme: "Cities and change",
+        lead: "Let's consider how cities change.",
         questions: [
-          "Let's consider how cities change. How have cities in your country changed over the last twenty years?",
+          "How have cities in your country changed over the last twenty years?",
           "Do you think small towns will disappear in the future?",
           "What problems can rapid growth cause for a city?",
         ],
@@ -351,15 +405,16 @@ export const TEST_BLOCKS: TestBlock[] = [
       {
         theme: "Learning skills",
         questions: [
-          "We've been talking about a useful skill, and I'd like to discuss one or two more general questions related to this. Do you think schools teach the skills that people actually need at work?",
+          "Do you think schools teach the skills that people actually need at work?",
           "Is it better to learn a practical skill from a teacher or on your own?",
           "Why do some people find it hard to learn new skills as adults?",
         ],
       },
       {
         theme: "The future of work",
+        lead: "Let's think about the future of work.",
         questions: [
-          "Let's think about the future of work. How do you think jobs will change in the next twenty years?",
+          "How do you think jobs will change in the next twenty years?",
           "Should employers pay for their staff to train in new skills?",
           "Do you think people will change careers more often than they did in the past?",
         ],
@@ -385,15 +440,16 @@ export const TEST_BLOCKS: TestBlock[] = [
       {
         theme: "Leisure and balance",
         questions: [
-          "We've been talking about a free-time activity, and I'd like to discuss one or two more general questions related to this. Do people in your country have enough free time?",
+          "Do people in your country have enough free time?",
           "Why do some people find it hard to relax?",
           "How has the way people spend their free time changed compared with their parents' generation?",
         ],
       },
       {
         theme: "Hobbies and society",
+        lead: "Let's consider hobbies more broadly.",
         questions: [
-          "Let's consider hobbies more broadly. Should schools give children more time for hobbies?",
+          "Should schools give children more time for hobbies?",
           "Are expensive hobbies unfair to people who cannot afford them?",
           "Do you think hobbies can help a person's career?",
         ],
@@ -419,15 +475,16 @@ export const TEST_BLOCKS: TestBlock[] = [
       {
         theme: "Technology and daily life",
         questions: [
-          "We've been talking about a useful piece of technology, and I'd like to discuss one or two more general questions related to this. In what ways has technology made everyday life easier?",
+          "In what ways has technology made everyday life easier?",
           "Are there any disadvantages to depending on technology so much?",
           "Should children be given smartphones at a young age?",
         ],
       },
       {
         theme: "Communication",
+        lead: "Let's think about communication.",
         questions: [
-          "Let's think about communication. Has technology improved the way people communicate, or made it worse?",
+          "Has technology improved the way people communicate, or made it worse?",
           "Do you think face-to-face conversation will become rare in the future?",
           "How should companies protect the personal information of their users?",
         ],
@@ -453,15 +510,16 @@ export const TEST_BLOCKS: TestBlock[] = [
       {
         theme: "Food and culture",
         questions: [
-          "We've been talking about a meal you enjoyed, and I'd like to discuss one or two more general questions related to this. Why do you think sharing a meal is important in many cultures?",
+          "Why do you think sharing a meal is important in many cultures?",
           "Are traditional dishes disappearing in your country?",
           "How do you feel about international fast food chains?",
         ],
       },
       {
         theme: "Diet and health",
+        lead: "Let's consider health.",
         questions: [
-          "Let's consider health. Do people in your country eat more healthily than they did in the past?",
+          "Do people in your country eat more healthily than they did in the past?",
           "Should governments do more to encourage healthy eating?",
           "Whose responsibility is it to teach children about food — schools or parents?",
         ],
@@ -487,15 +545,16 @@ export const TEST_BLOCKS: TestBlock[] = [
       {
         theme: "Tourism",
         questions: [
-          "We've been talking about a memorable journey, and I'd like to discuss one or two more general questions related to this. What are the benefits of travelling to other countries?",
+          "What are the benefits of travelling to other countries?",
           "Does tourism always help the local people of a place?",
           "How has the way people travel changed in the last thirty years?",
         ],
       },
       {
         theme: "Transport and the environment",
+        lead: "Let's think about the environment.",
         questions: [
-          "Let's think about the environment. Should governments make air travel more expensive to protect the environment?",
+          "Should governments make air travel more expensive to protect the environment?",
           "How can cities encourage people to use public transport?",
           "Do you think self-driving cars will be common in the future?",
         ],
@@ -521,15 +580,16 @@ export const TEST_BLOCKS: TestBlock[] = [
       {
         theme: "Role models",
         questions: [
-          "We've been talking about someone who influenced you, and I'd like to discuss one or two more general questions related to this. Who are the most common role models for young people in your country?",
+          "Who are the most common role models for young people in your country?",
           "Do you think famous people have a responsibility to behave well?",
           "Can a person be influenced more by their friends than by their family?",
         ],
       },
       {
         theme: "Community",
+        lead: "Let's consider communities.",
         questions: [
-          "Let's consider communities. Are people today less connected to their local community than in the past?",
+          "Are people today less connected to their local community than in the past?",
           "What can be done to bring people in a neighbourhood closer together?",
           "Do you think city life makes people more independent or more lonely?",
         ],
@@ -555,15 +615,16 @@ export const TEST_BLOCKS: TestBlock[] = [
       {
         theme: "Ways of learning",
         questions: [
-          "We've been talking about learning something new, and I'd like to discuss one or two more general questions related to this. Do people learn better from experience or from formal teaching?",
+          "Do people learn better from experience or from formal teaching?",
           "Has the internet changed the way people learn?",
           "Why do some adults stop learning new things?",
         ],
       },
       {
         theme: "Language learning",
+        lead: "Let's think about languages.",
         questions: [
-          "Let's think about languages. Why do so many people around the world learn English?",
+          "Why do so many people around the world learn English?",
           "Should children start learning a foreign language at primary school?",
           "Do you think translation technology will make language learning unnecessary?",
         ],

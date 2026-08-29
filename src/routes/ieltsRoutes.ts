@@ -142,6 +142,9 @@ function stepPayload(script: any[], index: number) {
     startSay: s.startSay ?? null,
     prepSec: s.prepSec ?? 0,
     maxSec: s.maxSec,
+    // Carried through because the follow-up check reads it off this payload, not off
+    // the script row it came from.
+    opensTopic: Boolean(s.opensTopic),
   };
 }
 
@@ -400,15 +403,15 @@ router.post(
     // follow-up to the last answer collapsed that into a single chain. Probing what
     // the candidate actually said is what Parts 2 and 3 are for, so that is where the
     // examiner model is allowed to write.
-    // The first Part 3 question is the one carrying the move away from the cue card
-    // ("We've been talking about ... I'd like to discuss ..."). Overwriting it drops
-    // the transition and the discussion opens out of nowhere.
-    const firstPart3 = test.script.findIndex((s: any) => s.part === 3 && s.kind === 'question');
+    // A step that opens a topic carries the examiner's move onto it — the shift away
+    // from the cue card that starts Part 3, and the change of theme partway through
+    // it. Overwriting one drops the transition and the discussion changes subject out
+    // of nowhere. The script marks them.
     const canFollowUp =
       !!nextStep &&
       nextStep.part >= 2 &&
       (nextStep.kind === 'question' || nextStep.kind === 'rounding') &&
-      next !== firstPart3;
+      !nextStep.opensTopic;
 
     if (nextStep && canFollowUp && transcribing) {
       const followUp = await withBudget(
