@@ -212,6 +212,7 @@ export async function ensureDbSchema(): Promise<void> {
         created_at TIMESTAMPTZ DEFAULT NOW()
       );
 
+      -- See migrations/043_partner_listings.sql
       CREATE TABLE IF NOT EXISTS partner_listings (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -230,6 +231,7 @@ export async function ensureDbSchema(): Promise<void> {
       );
       CREATE INDEX IF NOT EXISTS idx_partner_listings_status_active ON partner_listings(status, is_active, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_partner_listings_user ON partner_listings(user_id);
+      CREATE INDEX IF NOT EXISTS idx_partner_listings_pending ON partner_listings(created_at DESC) WHERE status = 'pending';
     `);
     try {
       await prisma.$executeRawUnsafe(

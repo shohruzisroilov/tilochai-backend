@@ -15,6 +15,9 @@ router.get('/stats', async (_req: Request, res: Response) => {
   const totalSessions = await prisma.session.count();
   const openReports = await prisma.report.count({ where: { status: 'open' } });
   const blockedUsers = await prisma.user.count({ where: { botBlocked: true } });
+  // Drives the sidebar badge — a listing sits invisible until someone acts on it, so
+  // the count has to be somewhere the moderator sees without opening the page.
+  const pendingListings = await (prisma as any).partnerListing.count({ where: { status: 'pending' } });
 
   const paymentsRes = await prisma.$queryRaw<Array<{ total: number; stars_total: number; stars_30d: number }>>`
     SELECT count(*)::int AS total,
@@ -47,6 +50,7 @@ router.get('/stats', async (_req: Request, res: Response) => {
       premiumUsers,
       totalSessions,
       openReports,
+      pendingListings,
       blockedUsers,
       paymentsTotal: p.total,
       starsTotal: p.stars_total,

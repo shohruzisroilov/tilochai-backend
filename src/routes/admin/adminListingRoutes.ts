@@ -1,7 +1,48 @@
 import { Router, Request, Response } from 'express';
 import { prisma } from '../../db/prisma.js';
+import { deliver, escapeHtml } from '../../services/notificationService.js';
+import {
+  isGenderPreference,
+  isListingStatus,
+  isListingType,
+  normalizeContact,
+  normalizeTargetLevel,
+  validateDescription,
+  validateTitle,
+} from '../../services/partnerListingService.js';
 
 export const adminListingRoutes = Router();
+
+/**
+ * Tells the author what a moderator decided.
+ *
+ * Without this the only way to learn a listing went live — or why it did not — was to
+ * reopen the app and check, so approvals went unnoticed and rejections looked like the
+ * post had vanished. Delivery is best-effort: a blocked bot must not fail the
+ * moderation action itself, and `counts: false` keeps a decision the user asked for out
+ * of the unanswered-ping fatigue counter.
+ */
+async function notifyAuthor(
+  listing: { title: string; user?: { id?: string; telegramId?: number | bigint } | null },
+  status: 'approved' | 'rejected',
+  adminNote?: string | null
+): Promise<void> {
+  if (!listing.user) return;
+
+  const title = escapeHtml(listing.title);
+  const text =
+    status === 'approved'
+      ? `✅ <b>Your listing is live</b>\n\n"${title}"\n\nIt is now visible to everyone in the Listings tab.`
+      : `❌ <b>Your listing was not approved</b>\n\n"${title}"` +
+        (adminNote ? `\n\n<b>Reason:</b> ${escapeHtml(adminNote)}` : '') +
+        `\n\nYou can edit it and send it back for review.`;
+
+  try {
+    await deliver(listing.user, text, { buttonText: 'Open Listings', counts: false });
+  } catch (err: any) {
+    console.warn('[admin/listings] Could not notify author:', err?.message);
+  }
+}
 
 /**
  * GET /admin/listings
@@ -100,11 +141,13 @@ adminListingRoutes.patch('/listings/:id/status', async (req: Request, res: Respo
       return res.status(404).json({ error: 'E\'lon topilmadi' });
     }
 
+    const nextNote = adminNote !== undefined ? adminNote : listing.adminNote;
+
     const updated = await (prisma as any).partnerListing.update({
       where: { id },
       data: {
         status,
-        adminNote: adminNote !== undefined ? adminNote : listing.adminNote,
+        adminNote: nextNote,
         updatedAt: new Date(),
       },
       include: {
@@ -115,10 +158,15 @@ adminListingRoutes.patch('/listings/:id/status', async (req: Request, res: Respo
             username: true,
             avatarUrl: true,
             level: true,
+            telegramId: true,
           },
         },
       },
     });
+
+    // The decision is already saved; telling the author is a side effect that must not
+    // be able to undo it, so it is awaited only to log its own failure.
+    await notifyAuthor(updated, status, nextNote);
 
     return res.json({
       message: status === 'approved' ? 'E\'lon muvaffaqiyatli tasdiqlandi!' : 'E\'lon rad etildi.',
@@ -168,14 +216,47 @@ adminListingRoutes.put('/listings/:id', async (req: Request, res: Response) => {
       return res.status(404).json({ error: 'E\'lon topilmadi' });
     }
 
+    // The same validators the user-facing route runs, so a moderator's edit cannot
+    // write a title, description or contact the app itself would have refused.
     const data: any = { updatedAt: new Date() };
-    if (type && ['partner', 'teacher', 'student'].includes(type)) data.type = type;
-    if (title) data.title = title.trim();
-    if (description) data.description = description.trim();
-    if (targetLevel !== undefined) data.targetLevel = targetLevel ? targetLevel.trim() : null;
-    if (genderPreference) data.genderPreference = genderPreference;
-    if (contactInfo) data.contactInfo = contactInfo.trim();
-    if (status && ['pending', 'approved', 'rejected'].includes(status)) data.status = status;
+
+    if (type !== undefined) {
+      if (!isListingType(type)) return res.status(400).json({ error: 'Notog\'ri e\'lon turi' });
+      data.type = type;
+    }
+
+    if (title !== undefined) {
+      const validTitle = validateTitle(title);
+      if (!validTitle.ok) return res.status(400).json({ error: validTitle.error });
+      data.title = validTitle.value;
+    }
+
+    if (description !== undefined) {
+      const validDescription = validateDescription(description);
+      if (!validDescription.ok) return res.status(400).json({ error: validDescription.error });
+      data.description = validDescription.value;
+    }
+
+    if (targetLevel !== undefined) data.targetLevel = normalizeTargetLevel(targetLevel);
+
+    if (genderPreference !== undefined) {
+      if (!isGenderPreference(genderPreference)) {
+        return res.status(400).json({ error: 'Notog\'ri jins afzalligi' });
+      }
+      data.genderPreference = genderPreference;
+    }
+
+    if (contactInfo !== undefined) {
+      const validContact = normalizeContact(contactInfo);
+      if (!validContact.ok) return res.status(400).json({ error: validContact.error });
+      data.contactInfo = validContact.value;
+    }
+
+    if (status !== undefined) {
+      if (!isListingStatus(status)) return res.status(400).json({ error: 'Notog\'ri status' });
+      data.status = status;
+    }
+
     if (typeof isActive === 'boolean') data.isActive = isActive;
     if (adminNote !== undefined) data.adminNote = adminNote;
 
@@ -190,10 +271,17 @@ adminListingRoutes.put('/listings/:id', async (req: Request, res: Response) => {
             username: true,
             avatarUrl: true,
             level: true,
+            telegramId: true,
           },
         },
       },
     });
+
+    // An edit that also decides the listing's fate notifies the author, exactly as the
+    // approve/reject buttons do.
+    if (data.status && data.status !== existing.status && data.status !== 'pending') {
+      await notifyAuthor(updated, data.status, data.adminNote ?? existing.adminNote);
+    }
 
     return res.json({ message: 'E\'lon yangilandi', listing: updated });
   } catch (err: any) {
