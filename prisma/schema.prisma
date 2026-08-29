@@ -63,6 +63,7 @@ model User {
   vocabulary             UserVocabularyBank[]
   ieltsTests             IeltsTest[]
   cefrTests              CefrTest[]
+  partnerListings        PartnerListing[]
   referrerUser           User?            @relation("ReferralTree", fields: [referredBy], references: [id])
   referredUsers          User[]           @relation("ReferralTree")
 
@@ -321,3 +322,27 @@ model CefrAnswer {
   @@unique([testId, step])
   @@map("cefr_answers")
 }
+
+model PartnerListing {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  type             String    @db.VarChar(20)
+  title            String    @db.VarChar(120)
+  description      String    @db.Text
+  targetLevel      String?   @map("target_level") @db.VarChar(30)
+  genderPreference String?   @default("any") @map("gender_preference") @db.VarChar(10)
+  contactInfo      String    @map("contact_info") @db.VarChar(100)
+  status           String    @default("pending") @db.VarChar(20)
+  isActive         Boolean   @default(true) @map("is_active")
+  adminNote        String?   @map("admin_note") @db.Text
+  viewsCount       Int       @default(0) @map("views_count")
+  createdAt        DateTime? @default(now()) @map("created_at")
+  updatedAt        DateTime? @default(now()) @updatedAt @map("updated_at")
+
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, isActive, createdAt])
+  @@index([userId])
+  @@map("partner_listings")
+}
+

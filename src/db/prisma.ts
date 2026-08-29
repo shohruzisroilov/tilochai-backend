@@ -211,6 +211,25 @@ export async function ensureDbSchema(): Promise<void> {
         category VARCHAR(50) DEFAULT 'vocab',
         created_at TIMESTAMPTZ DEFAULT NOW()
       );
+
+      CREATE TABLE IF NOT EXISTS partner_listings (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        type VARCHAR(20) NOT NULL,
+        title VARCHAR(120) NOT NULL,
+        description TEXT NOT NULL,
+        target_level VARCHAR(30),
+        gender_preference VARCHAR(10) DEFAULT 'any',
+        contact_info VARCHAR(100) NOT NULL,
+        status VARCHAR(20) NOT NULL DEFAULT 'pending',
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        admin_note TEXT,
+        views_count INT NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_partner_listings_status_active ON partner_listings(status, is_active, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_partner_listings_user ON partner_listings(user_id);
     `);
     try {
       await prisma.$executeRawUnsafe(

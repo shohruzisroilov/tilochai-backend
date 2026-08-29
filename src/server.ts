@@ -25,6 +25,7 @@ import { paymentsRoutes } from './routes/paymentsRoutes.js';
 import { ieltsRoutes } from './routes/ieltsRoutes.js';
 import cefrRoutes from './routes/cefrRoutes.js';
 import aiPartnerRoutes from './routes/aiPartnerRoutes.js';
+import { partnerListingRoutes } from './routes/partnerListingRoutes.js';
 import { swaggerDocument, getSwaggerHtml } from './docs/swagger.js';
 
 const PORT = appConfig.port;
@@ -106,6 +107,7 @@ app.use(userRoutes);
 app.use(sessionRoutes);
 app.use(reviewRoutes);
 app.use(leaderboardRoutes);
+app.use('/listings', partnerListingRoutes);
 app.use('/payments', paymentsRoutes);
 // `authenticate` runs before the limiter so the limiter can see who is asking.
 // Mounted the other way round, req.user was still undefined when aiLimiter built its
