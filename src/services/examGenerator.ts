@@ -63,15 +63,25 @@ PART 1.1 — exactly three short personal questions. One sentence each, answerab
 thirty seconds.
 
 PART 1.2 — two contrasting everyday situations the candidate compares.
+They must be the same everyday activity done two different ways, so that a genuine
+comparison is possible: studying two ways, travelling two ways, shopping two ways.
+Two unrelated scenes give the candidate nothing to compare.
 "leftCaption" and "rightCaption" name each scene in at most five words. They name it;
 they do not describe it, because describing it would be the candidate's answer.
-Then exactly two follow-up questions about preference and reasons.
+Then exactly two follow-up questions, in this order. The first asks which of the two
+the candidate prefers or would choose, and why — both in one question, as the exam asks
+it. The second is a wider question on the same subject: the drawbacks of the other one,
+who it suits better, or what is changing about it. The second must stand on its own,
+because it is asked after the candidate has already answered the first.
 
 PART 2 — one topic with exactly three prompts.
-The prompts move from description to problems to the future or to opinion.
+The prompts move from description to problems to the future or to opinion, and together
+they must fill two minutes of speaking. Not three ways of asking the same thing.
 
 PART 3 — one statement presenting two opposing views, ending by asking the candidate
-to discuss both sides and give their own opinion. One paragraph.
+to discuss both sides and give their own opinion. One paragraph. The two views must be
+genuinely arguable — a statement only one side of which can be defended gives the
+candidate nothing to balance.
 
 Reply with JSON in exactly this shape:
 {"title":"short label for the paper",
@@ -152,11 +162,15 @@ function validateCefr(raw: any): CefrSet | null {
   if (!isText(left, 3, 48) || !isText(right, 3, 48)) return null;
   if (left.split(/\s+/).length > 6 || right.split(/\s+/).length > 6) return null;
   if (!arrayOfText(followUps, 2, 8, 200)) return null;
+  // Two follow-ups that are the same question pass the shape check and waste a minute
+  // of the candidate's test.
+  if (followUps[0].toLowerCase() === followUps[1].toLowerCase()) return null;
 
   const p2 = raw.part2 || {};
   const prompts = Array.isArray(p2.prompts) ? p2.prompts.map(clean) : [];
   if (!isText(p2.topic ? clean(p2.topic) : '', 3, 80)) return null;
   if (!arrayOfText(prompts, 3, 10, 240)) return null;
+  if (new Set(prompts.map((q: string) => q.toLowerCase())).size !== 3) return null;
 
   const statement = clean(raw.part3?.statement);
   if (!isText(statement, 60, 700)) return null;

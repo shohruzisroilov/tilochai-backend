@@ -1,12 +1,31 @@
 import { chatJSON, getGraderModel, type Transcript } from './openaiClient.js';
+import {
+  CEFR_MARKS,
+  CEFR_RAW_MAX,
+  CEFR_SCALED_MAX,
+  CEFR_BANDS,
+  cefrBandFor,
+} from '../config/cefrBank.js';
 
 /**
- * CEFR Multilevel Speaking grading, on OpenAI.
+ * Multilevel Speaking marking (O'zbekiston Milliy Sertifikat), on OpenAI.
  *
  * Same two-stage shape as ieltsService: Whisper transcribes each answer, then the chat
  * model marks the transcripts together with the delivery metrics that survive
- * transcription (pace, hesitation, clarity). Pronunciation is marked on
- * intelligibility rather than accent, and the prompt says so.
+ * transcription (pace, hesitation, clarity).
+ *
+ * What the model is asked for, and what it is not, matters here. The real exam awards
+ * raw marks — five for each of Parts 1.1, 1.2 and 2, six for Part 3 — and converts the
+ * 21-mark total to the 0-75 score on the certificate. This used to ask the model for a
+ * CEFR letter per part and, separately, a total out of 75, with nothing tying the two
+ * together: a paper marked B2 on every part could come back as 41, which is B1. The
+ * model now supplies only the raw marks and the comments. The total, the scaled score
+ * and the band are arithmetic, done here.
+ *
+ * The criteria are the exam's own four — grammatical range and accuracy, vocabulary,
+ * fluency, coherence and cohesion. Pronunciation is not one of them, so it is no
+ * longer scored; it is reported separately as an unmarked note, because a candidate
+ * practising for the exam still benefits from hearing about it.
  */
 
 export interface CefrAnswerItem {
@@ -23,48 +42,87 @@ export interface CefrAnswerItem {
   transcript?: Transcript | null;
 }
 
-const SYSTEM = `You are an official examiner evaluating the Multilevel Speaking examination.
+const SYSTEM = `You are a certified examiner marking the Speaking section of the Uzbekistan
+Multilevel examination (O'zbekiston Milliy Sertifikat).
 
-You receive a transcript of each answer with delivery metrics measured from the recording:
-wpm is words per minute (natural speech is roughly 120-160), pauses counts silences over
-1.5 seconds, and clarity is how cleanly the speech was recognised (above -0.3 is clear,
-below -0.6 means the recogniser struggled).
+THE FORMAT YOU ARE MARKING
+Part 1.1 — three short personal questions, thirty seconds each. Written to test A2.
+Part 1.2 — compare two contrasting situations, then two follow-up questions. Tests B1.
+Part 2 — a two-minute talk on one topic covering three given points. Tests B2.
+Part 3 — two minutes discussing both sides of a statement, then the candidate's own
+opinion. Tests C1.
 
-Follow the official evaluation principles:
-1. Determine the estimated CEFR Level: A1, A2, B1, B2, or C1.
-2. Determine the Estimated Speaking Score out of 75 (clearly label it as "AI ESTIMATED SPEAKING SCORE").
-3. Evaluate Part 1.1 (A1/A2), Part 1.2 (B1), Part 2 (B2), and Part 3 (C1).
-4. Evaluate four skills: Fluency & Coherence, Vocabulary, Grammar, Pronunciation.
-   Mark Fluency from pace, pauses and coherence. Mark Pronunciation from clarity and any
-   evidence of words being mis-recognised, and say in that comment that it was assessed on
-   intelligibility from the recording, not on accent.
-5. Provide 3-5 specific strengths, 3-5 main weaknesses, and 3-5 actionable improvement recommendations.
+HOW TO AWARD THE MARKS
+Part 1.1 out of ${CEFR_MARKS.part1_1.max}. Part 1.2 out of ${CEFR_MARKS.part1_2.max}.
+Part 2 out of ${CEFR_MARKS.part2.max}. Part 3 out of ${CEFR_MARKS.part3.max}.
+Half marks are allowed. Mark each part against the level that part is written to test:
+ - Full marks: the candidate performs comfortably at that level throughout.
+ - Around two thirds: the task is completed, but below the target level.
+ - Around a third: a relevant answer that is short, halting or off the point.
+ - Zero: no answer, or nothing usable.
+A candidate who ignores the task set — describes instead of comparing, gives one side
+where both were asked for, skips the three points — cannot score in the top band of
+that part however fluent they sound.
 
-Evaluate accurately and objectively. Never invent an answer the candidate did not give.
-No markdown, no bullet characters, no emoji — the app formats the output.
+THE FOUR CRITERIA
+Grammatical Range and Accuracy, Vocabulary, Fluency, Coherence and Cohesion.
+Mark each out of 5 across the test as a whole. There is no pronunciation mark in this
+exam; comment on pronunciation separately in "pronunciationNote", and say there that it
+is not part of the official score and was judged on intelligibility from the recording,
+not on accent.
+
+READING THE DELIVERY METRICS
+Each answer carries metrics measured from the recording: wpm is words per minute
+(natural speech is roughly 120-160), pauses counts silences over 1.5 seconds, and
+clarity is how cleanly the speech was recognised (above -0.3 is clear, below -0.6 means
+the recogniser struggled). Use pace and pauses for Fluency. Use clarity, and any sign of
+words being mis-recognised, for the pronunciation note only.
+
+DO NOT total the marks, work out a score out of 75, or name a CEFR level. That is
+calculated from your marks.
+
+Never invent an answer the candidate did not give. Every comment must point at
+something actually said, and name it. Write in plain English, no markdown, no bullet
+characters, no emoji — the app formats the output.
+
+Also pick the single answer that would gain the most from being said better, quote it
+in "betterAnswer.original" exactly as the candidate said it, rewrite it at the level the
+part is testing in "betterAnswer.improved", and say in one sentence what changed and why
+in "betterAnswer.explanation".
 
 Reply with a JSON object and nothing else, in this exact shape:
-{"cefrLevel":"B1","estimatedScore":"58 / 75 (AI ESTIMATED SPEAKING SCORE)",
-"partPerformance":{"part1_1":{"score":"","comment":""},"part1_2":{"score":"","comment":""},
-"part2":{"score":"","comment":""},"part3":{"score":"","comment":""}},
-"skills":{"fluency":{"score":"","comment":""},"vocabulary":{"score":"","comment":""},
-"grammar":{"score":"","comment":""},"pronunciation":{"score":"","comment":""}},
+{"partPerformance":{"part1_1":{"mark":0,"comment":""},"part1_2":{"mark":0,"comment":""},
+"part2":{"mark":0,"comment":""},"part3":{"mark":0,"comment":""}},
+"criteria":{"grammar":{"mark":0,"comment":""},"vocabulary":{"mark":0,"comment":""},
+"fluency":{"mark":0,"comment":""},"coherence":{"mark":0,"comment":""}},
+"pronunciationNote":"",
+"betterAnswer":{"original":"","improved":"","explanation":""},
 "strengths":[""],"weaknesses":[""],"improvementPlan":[""]}`;
 
-const CEFR_LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1'];
-
-/** The nearest valid level, or null when the model wrote something unusable. */
-function normalizeLevel(raw: any): string | null {
-  const found = String(raw ?? '').toUpperCase().match(/\b(A1|A2|B1|B2|C1|C2)\b/);
-  if (!found) return null;
-  // C2 is above what this exam reports; the ceiling here is C1.
-  return found[1] === 'C2' ? 'C1' : found[1];
+/** A mark, cleaned to something the exam could actually award. */
+function parseMark(raw: any, max: number): number {
+  const n = Number(String(raw ?? '').replace(/[^\d.]/g, ''));
+  if (!Number.isFinite(n)) return 0;
+  // Half marks are awarded; a third of a mark is not.
+  return Math.min(Math.max(Math.round(n * 2) / 2, 0), max);
 }
 
-function parseBand(obj: any) {
+function parsePart(obj: any, max: number, target: string, fallback: string) {
+  const mark = parseMark(obj?.mark, max);
   return {
-    score: normalizeLevel(obj?.score) || '',
-    comment: String(obj?.comment || '').slice(0, 1200),
+    mark,
+    max,
+    /** The level this part is written to test — a label, not a mark. */
+    target,
+    comment: String(obj?.comment || '').slice(0, 1200) || fallback,
+  };
+}
+
+function parseCriterion(obj: any, fallback: string) {
+  return {
+    mark: parseMark(obj?.mark, 5),
+    max: 5,
+    comment: String(obj?.comment || '').slice(0, 1200) || fallback,
   };
 }
 
@@ -75,42 +133,72 @@ function parseList(raw: any): string[] {
 }
 
 /**
- * Puts the model's reply into the exact shape the results screen reads.
+ * The 0-75 score the certificate reports, from the 21 raw marks.
  *
- * The screen walks into `partPerformance.part1_1.score` and friends, so a reply that
- * omits a section — or writes a level the exam does not use — would otherwise render
- * blank panels. IELTS has done this since the start; CEFR was passing the raw object
- * straight through.
+ * The agency publishes a conversion table rather than a formula. This scales the raw
+ * total linearly, which lands every band boundary within a mark of the published
+ * thresholds — full marks give 75, and the 65 / 51 / 38 / 20 band edges fall at raw
+ * 18.2 / 14.3 / 10.6 / 5.6. Swap this one function for the table if the official one
+ * becomes available; nothing else needs to change.
+ */
+export function scaleCefrScore(rawTotal: number): number {
+  const clamped = Math.min(Math.max(rawTotal, 0), CEFR_RAW_MAX);
+  return Math.round((clamped / CEFR_RAW_MAX) * CEFR_SCALED_MAX);
+}
+
+/**
+ * Puts the model's reply into the exact shape the results screen reads, and does the
+ * arithmetic the model was told not to attempt.
+ *
+ * The screen walks into `partPerformance.part1_1.mark` and friends, so a reply that
+ * omits a section would otherwise render blank panels.
  */
 function parseCefrFeedback(obj: any) {
   const parts = obj?.partPerformance ?? {};
-  const skills = obj?.skills ?? {};
+  const criteriaRaw = obj?.criteria ?? obj?.skills ?? {};
+  const noComment = 'The examiner left no comment on this section.';
 
-  const level =
-    normalizeLevel(obj?.cefrLevel) ||
-    // Fall back to the strongest thing the model did manage to say about the parts.
-    CEFR_LEVELS.filter((lvl) =>
-      Object.values(parts).some((p: any) => normalizeLevel(p?.score) === lvl)
-    ).pop() ||
-    'A1';
+  const partPerformance = {
+    part1_1: parsePart(parts.part1_1, CEFR_MARKS.part1_1.max, CEFR_MARKS.part1_1.target, noComment),
+    part1_2: parsePart(parts.part1_2, CEFR_MARKS.part1_2.max, CEFR_MARKS.part1_2.target, noComment),
+    part2: parsePart(parts.part2, CEFR_MARKS.part2.max, CEFR_MARKS.part2.target, noComment),
+    part3: parsePart(parts.part3, CEFR_MARKS.part3.max, CEFR_MARKS.part3.target, noComment),
+  };
 
-  const score = String(obj?.estimatedScore || '').slice(0, 80);
+  const rawTotal =
+    partPerformance.part1_1.mark +
+    partPerformance.part1_2.mark +
+    partPerformance.part2.mark +
+    partPerformance.part3.mark;
+
+  const overallScore = scaleCefrScore(rawTotal);
+  const better = obj?.betterAnswer ?? {};
 
   return {
-    cefrLevel: level,
-    estimatedScore: /\d/.test(score) ? score : `— / 75 (AI ESTIMATED SPEAKING SCORE)`,
-    partPerformance: {
-      part1_1: parseBand(parts.part1_1),
-      part1_2: parseBand(parts.part1_2),
-      part2: parseBand(parts.part2),
-      part3: parseBand(parts.part3),
+    cefrLevel: cefrBandFor(overallScore),
+    overallScore,
+    rawTotal,
+    rawMax: CEFR_RAW_MAX,
+    scaledMax: CEFR_SCALED_MAX,
+    /** Kept as a string because older results were stored this way. */
+    estimatedScore: `${overallScore} / ${CEFR_SCALED_MAX}`,
+    partPerformance,
+    criteria: {
+      grammar: parseCriterion(criteriaRaw.grammar, noComment),
+      vocabulary: parseCriterion(criteriaRaw.vocabulary, noComment),
+      fluency: parseCriterion(criteriaRaw.fluency, noComment),
+      coherence: parseCriterion(criteriaRaw.coherence, noComment),
     },
-    skills: {
-      fluency: parseBand(skills.fluency),
-      vocabulary: parseBand(skills.vocabulary),
-      grammar: parseBand(skills.grammar),
-      pronunciation: parseBand(skills.pronunciation),
-    },
+    /** Not part of the official score; reported because it is worth practising. */
+    pronunciationNote: String(obj?.pronunciationNote || '').slice(0, 800),
+    betterAnswer:
+      better?.original && better?.improved
+        ? {
+            original: String(better.original).slice(0, 600),
+            improved: String(better.improved).slice(0, 800),
+            explanation: String(better.explanation || '').slice(0, 500),
+          }
+        : null,
     strengths: parseList(obj?.strengths),
     weaknesses: parseList(obj?.weaknesses),
     improvementPlan: parseList(obj?.improvementPlan),
@@ -146,7 +234,7 @@ export async function gradeCefrTest(answers: CefrAnswerItem[]): Promise<any> {
     );
   });
 
-  lines.push('Evaluate the candidate now.');
+  lines.push('Mark the candidate now.');
 
   const graderModel = await getGraderModel();
   const raw = await chatJSON({
@@ -170,22 +258,35 @@ export async function gradeCefrTest(answers: CefrAnswerItem[]): Promise<any> {
  * deserves to be told that, not an error.
  */
 export function cefrNoSpeechFeedback(reason: string) {
-  const flat = (comment: string) => ({ score: 'A1', comment });
+  const part = (max: number, target: string) => ({
+    mark: 0,
+    max,
+    target,
+    comment: 'No answer recorded.',
+  });
+  const criterion = (comment: string) => ({ mark: 0, max: 5, comment });
+
   return {
     cefrLevel: 'A1',
-    estimatedScore: '0 / 75 (AI ESTIMATED SPEAKING SCORE)',
+    overallScore: 0,
+    rawTotal: 0,
+    rawMax: CEFR_RAW_MAX,
+    scaledMax: CEFR_SCALED_MAX,
+    estimatedScore: `0 / ${CEFR_SCALED_MAX}`,
     partPerformance: {
-      part1_1: flat('No answer recorded.'),
-      part1_2: flat('No answer recorded.'),
-      part2: flat('No answer recorded.'),
-      part3: flat('No answer recorded.'),
+      part1_1: part(CEFR_MARKS.part1_1.max, CEFR_MARKS.part1_1.target),
+      part1_2: part(CEFR_MARKS.part1_2.max, CEFR_MARKS.part1_2.target),
+      part2: part(CEFR_MARKS.part2.max, CEFR_MARKS.part2.target),
+      part3: part(CEFR_MARKS.part3.max, CEFR_MARKS.part3.target),
     },
-    skills: {
-      fluency: flat(reason),
-      vocabulary: flat('Not enough vocabulary recorded to assess.'),
-      grammar: flat('Not enough grammatical structures recorded to assess.'),
-      pronunciation: flat('No audible speech to evaluate pronunciation.'),
+    criteria: {
+      grammar: criterion('Not enough grammatical structures recorded to assess.'),
+      vocabulary: criterion('Not enough vocabulary recorded to assess.'),
+      fluency: criterion(reason),
+      coherence: criterion('Nothing was recorded, so coherence could not be judged.'),
     },
+    pronunciationNote: 'No audible speech, so pronunciation could not be judged.',
+    betterAnswer: null,
     strengths: [],
     weaknesses: ['Nothing was recorded, so no part of the test could be assessed.'],
     improvementPlan: [
@@ -195,3 +296,12 @@ export function cefrNoSpeechFeedback(reason: string) {
     ],
   };
 }
+
+/** Exposed for the tests and for the results screen's band table. */
+export const CEFR_BAND_TABLE = CEFR_BANDS;
+
+/**
+ * Exposed for the tests, which check the arithmetic and the shape guard rather than
+ * the model.
+ */
+export const __marking = { parseCefrFeedback };

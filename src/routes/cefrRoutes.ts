@@ -107,8 +107,21 @@ async function takePaper(userId: string, recentTitles: string[]): Promise<CefrSe
   return null;
 }
 
+/**
+ * Roughly how long the exam takes, and how many steps it runs to.
+ *
+ * Counting only preparation and answer time put a fifteen-minute exam at nine minutes,
+ * because everything the examiner says — the briefing before each part, every question
+ * — takes time the candidate spends listening. Estimated from the length of the line
+ * at an examiner's pace, so adding or shortening framing keeps the figure honest.
+ */
+const EXAMINER_CHARS_PER_SEC = 14;
+
 function progress(script: any[]) {
-  const seconds = script.reduce((sum, s) => sum + (s.prepSec || 0) + (s.maxSec || 0), 0);
+  const seconds = script.reduce((sum, s) => {
+    const spoken = String(s.say || '').length / EXAMINER_CHARS_PER_SEC;
+    return sum + spoken + (s.prepSec || 0) + (s.maxSec || 0);
+  }, 0);
   return {
     totalSteps: script.length,
     estimatedMinutes: Math.round(seconds / 60),
@@ -127,6 +140,8 @@ function stepPayload(script: any[], index: number) {
     prompts: s.prompts ?? null,
     prepSec: s.prepSec ?? null,
     maxSec: s.maxSec ?? 60,
+    qNo: s.qNo ?? null,
+    qTotal: s.qTotal ?? null,
   };
 }
 

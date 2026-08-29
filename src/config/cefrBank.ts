@@ -1,5 +1,6 @@
 import {
   PERSONAL_QUESTIONS,
+  PERSONAL_QUESTION_THEMES,
   COMPARE_PAIRS,
   PART2_TASKS,
   PART3_STATEMENTS,
@@ -52,6 +53,14 @@ export interface CefrScriptStep {
   prompts?: string[];
   prepSec?: number;
   maxSec: number;
+  /**
+   * Position within Part 1, which the real exam numbers 1 to 6 straight through both
+   * of its sections rather than restarting at 1.2. The screen shows this, so a
+   * candidate knows where they are the way they would in the exam hall.
+   */
+  qNo?: number;
+  /** Total questions in Part 1, so the screen can say "4 of 6" without counting. */
+  qTotal?: number;
 }
 
 export const CEFR_TIMING = {
@@ -65,9 +74,47 @@ export const CEFR_TIMING = {
   part3Talk: 120,
 };
 
+/**
+ * What each part is worth, and the level it is written to test.
+ *
+ * The Multilevel Speaking section is marked out of 21 raw marks — five for each of the
+ * first three parts and six for Part 3 — and that total is converted to the 0-75 score
+ * printed on the certificate. Marking used to ask the model for a level per part and a
+ * total out of 75 in the same breath, with no arithmetic tying the two together.
+ */
+export const CEFR_MARKS = {
+  part1_1: { max: 5, target: 'A2' },
+  part1_2: { max: 5, target: 'B1' },
+  part2: { max: 5, target: 'B2' },
+  part3: { max: 6, target: 'C1' },
+} as const;
+
+/** The raw total the four parts add up to. */
+export const CEFR_RAW_MAX =
+  CEFR_MARKS.part1_1.max + CEFR_MARKS.part1_2.max + CEFR_MARKS.part2.max + CEFR_MARKS.part3.max;
+
+/** The score the certificate reports. */
+export const CEFR_SCALED_MAX = 75;
+
+/**
+ * Where each CEFR band starts on the reported 0-75 scale.
+ *
+ * Ordered high to low: the first threshold a score clears is its band.
+ */
+export const CEFR_BANDS = [
+  { level: 'C1', min: 65 },
+  { level: 'B2', min: 51 },
+  { level: 'B1', min: 38 },
+  { level: 'A2', min: 20 },
+  { level: 'A1', min: 0 },
+] as const;
+
+export function cefrBandFor(score: number): string {
+  return CEFR_BANDS.find((b) => score >= b.min)?.level || 'A1';
+}
+
 const SHAPE = {
   personalQuestions: 3,
-  compareFollowUps: 2,
 };
 
 // ── Deterministic sampling ──────────────────────────────────────────────────
@@ -121,8 +168,13 @@ export function composeCefrSet(seed: string): CefrSet {
     COMPARE_PAIRS.find((p) => p.id === pairId) ||
     COMPARE_PAIRS[hashSeed(seed) % COMPARE_PAIRS.length];
 
-  const personal = sample(PERSONAL_QUESTIONS, SHAPE.personalQuestions, rand);
-  const followUps = sample(pair.followUps, SHAPE.compareFollowUps, rand);
+  // One question from each of three different themes, so a candidate is not asked
+  // about their free time three times over.
+  const themes = sample(PERSONAL_QUESTION_THEMES, SHAPE.personalQuestions, rand);
+  const personal = themes.map((t) => pickOne(t.questions, rand));
+  // Question 5 is always the preference, question 6 a wider question on the same
+  // subject. Drawing both at random could ask "why do you prefer it?" of a candidate
+  // who had never been asked which they preferred — or ask the two in that order.
   const task = pickOne(PART2_TASKS, rand);
   const statement = pickOne(PART3_STATEMENTS, rand);
 
@@ -144,7 +196,7 @@ export function composeCefrSet(seed: string): CefrSet {
       picture2Url: pair.right.imageUrl,
       picture1Alt: pair.left.caption,
       picture2Alt: pair.right.caption,
-      questions: [compareQuestion, ...followUps],
+      questions: [compareQuestion, pair.preference, pickOne(pair.extensions, rand)],
     },
     part2: {
       topic: task.topic,
@@ -230,58 +282,118 @@ export const CEFR_POOL_SIZE = {
 
 // ── Script ──────────────────────────────────────────────────────────────────
 
+/**
+ * What the examiner says between the parts.
+ *
+ * The real test is run by a recording that briefs the candidate before each part —
+ * how many questions are coming, how long they have, whether there is preparation
+ * time. This mock said one sentence at the very start and then jumped straight into
+ * questions, so a candidate met Part 2's two-minute turn with no warning that it was
+ * coming or that a preparation minute went with it.
+ */
+const FRAMES = {
+  intro: (name: string) =>
+    `Good morning. My name is ${name}, and I am your examiner today. This is the Speaking section of the Multilevel examination. There are four parts and the whole test takes about fifteen minutes. Your answers are being recorded. Let us begin.`,
+  part1_1:
+    'Part one, section one. I am going to ask you three short questions about yourself. There is no preparation time, and you have thirty seconds to answer each question.',
+  part1_2: (topic: string) =>
+    `Part one, section two. In front of you are two contrasting situations: ${topic}. I am going to ask you three questions about them. You have forty-five seconds for the first question, and thirty seconds for each of the other two.`,
+  part2:
+    'Part two. You are going to speak on one topic for two minutes. You must cover all three points shown in front of you. You have one minute to prepare, and you may make notes.',
+  part3:
+    'Part three. I am going to give you a statement that presents two opposing views. You should discuss both points of view and then give your own opinion. You have one minute to prepare and two minutes to speak.',
+  closing:
+    'Thank you. That is the end of the Speaking section of the Multilevel examination.',
+};
+
 export function buildCefrScript(set: CefrSet, examinerName: string = 'Sarah'): CefrScriptStep[] {
   const steps: CefrScriptStep[] = [];
   let i = 0;
+
+  const comparison = {
+    type: 'comparison' as const,
+    pic1Url: set.part1_2.picture1Url,
+    pic2Url: set.part1_2.picture2Url,
+    pic1Alt: set.part1_2.picture1Alt,
+    pic2Alt: set.part1_2.picture2Alt,
+  };
+  const contextual = {
+    type: 'contextual' as const,
+    pic1Url: set.part2.pictureUrl,
+    pic1Alt: set.part2.pictureAlt,
+  };
+
+  // Part 1 is numbered straight through both sections in the real exam.
+  const qTotal = set.part1_1.questions.length + set.part1_2.questions.length;
+  let qNo = 0;
 
   steps.push({
     i: i++,
     part: 'intro',
     kind: 'frame',
-    say: `Good morning. My name is ${examinerName}, your examiner. We are going to conduct a mock Multilevel Speaking test. Let's begin.`,
+    say: FRAMES.intro(examinerName),
     maxSec: 0,
   });
 
-  // Part 1.1 — short personal questions.
+  // Part 1.1 — short personal questions, no preparation.
+  steps.push({ i: i++, part: '1.1', kind: 'frame', say: FRAMES.part1_1, maxSec: 0 });
   set.part1_1.questions.forEach((q) => {
-    steps.push({ i: i++, part: '1.1', kind: 'question', say: q, maxSec: CEFR_TIMING.part1_1 });
+    steps.push({
+      i: i++,
+      part: '1.1',
+      kind: 'question',
+      say: q,
+      maxSec: CEFR_TIMING.part1_1,
+      qNo: ++qNo,
+      qTotal,
+    });
   });
 
-  // Part 1.2 — compare, then two follow-ups.
+  // Part 1.2 — compare the two situations, then two follow-ups. The material is on
+  // screen from the briefing onwards, as it is in the exam hall.
+  steps.push({
+    i: i++,
+    part: '1.2',
+    kind: 'frame',
+    say: FRAMES.part1_2(set.part1_2.topic),
+    pictures: comparison,
+    maxSec: 0,
+  });
   set.part1_2.questions.forEach((q, idx) => {
     steps.push({
       i: i++,
       part: '1.2',
       kind: 'question',
       say: q,
-      pictures: {
-        type: 'comparison',
-        pic1Url: set.part1_2.picture1Url,
-        pic2Url: set.part1_2.picture2Url,
-        pic1Alt: set.part1_2.picture1Alt,
-        pic2Alt: set.part1_2.picture2Alt,
-      },
+      pictures: comparison,
       maxSec: idx === 0 ? CEFR_TIMING.part1_2_q4 : CEFR_TIMING.part1_2_q5,
+      qNo: ++qNo,
+      qTotal,
     });
   });
 
-  // Part 2 — topic with three prompts.
+  // Part 2 — two minutes on one topic, covering three given points.
+  steps.push({
+    i: i++,
+    part: '2',
+    kind: 'frame',
+    say: FRAMES.part2,
+    pictures: contextual,
+    maxSec: 0,
+  });
   steps.push({
     i: i++,
     part: '2',
     kind: 'task',
-    say: `Topic: ${set.part2.topic}. Please address the following three points:`,
-    pictures: {
-      type: 'contextual',
-      pic1Url: set.part2.pictureUrl,
-      pic1Alt: set.part2.pictureAlt,
-    },
+    say: `Your topic is: ${set.part2.topic}. Please cover the following three points.`,
+    pictures: contextual,
     prompts: set.part2.prompts,
     prepSec: CEFR_TIMING.part2Prep,
     maxSec: CEFR_TIMING.part2Talk,
   });
 
-  // Part 3 — both sides of a statement.
+  // Part 3 — both sides of a statement, then the candidate's own opinion.
+  steps.push({ i: i++, part: '3', kind: 'frame', say: FRAMES.part3, maxSec: 0 });
   steps.push({
     i: i++,
     part: '3',
@@ -295,7 +407,7 @@ export function buildCefrScript(set: CefrSet, examinerName: string = 'Sarah'): C
     i: i++,
     part: 'closing',
     kind: 'closing',
-    say: 'Thank you. That is the end of your Multilevel Speaking test.',
+    say: FRAMES.closing,
     maxSec: 0,
   });
 

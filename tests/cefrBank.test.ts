@@ -7,8 +7,17 @@ import {
   buildCefrScript,
   CEFR_TIMING,
   CEFR_POOL_SIZE,
+  CEFR_MARKS,
+  CEFR_RAW_MAX,
+  CEFR_BANDS,
+  cefrBandFor,
 } from '../src/config/cefrBank.js';
-import { COMPARE_PAIRS } from '../src/config/cefrPool.js';
+import {
+  COMPARE_PAIRS,
+  PART2_TASKS,
+  PART3_STATEMENTS,
+  PERSONAL_QUESTION_THEMES,
+} from '../src/config/cefrPool.js';
 
 describe('Multilevel (CEFR) Bank', () => {
   describe('composition', () => {
@@ -49,6 +58,25 @@ describe('Multilevel (CEFR) Bank', () => {
       assert.deepEqual(parts, ['intro', '1.1', '1.2', '2', '3', 'closing']);
     });
 
+    test('every part is introduced before its first question', () => {
+      // The real test briefs the candidate before each part: how many questions are
+      // coming, how long they have, whether there is preparation time. Without this a
+      // candidate met Part 2's two-minute turn with no warning it was coming.
+      const script = buildCefrScript(composeCefrSet(`${COMPARE_PAIRS[0].id}~frames`));
+      for (const part of ['1.1', '1.2', '2', '3']) {
+        const steps = script.filter((s) => s.part === part);
+        assert.equal(steps[0].kind, 'frame', `Part ${part} starts without a briefing`);
+        assert.ok(steps[0].say.length > 40, `Part ${part}'s briefing says too little`);
+      }
+    });
+
+    test('Part 1 numbers its six questions straight through both sections', () => {
+      const script = buildCefrScript(composeCefrSet(`${COMPARE_PAIRS[0].id}~numbers`));
+      const numbered = script.filter((s) => s.qNo);
+      assert.deepEqual(numbered.map((s) => s.qNo), [1, 2, 3, 4, 5, 6]);
+      numbered.forEach((s) => assert.equal(s.qTotal, 6));
+    });
+
     test('Part 1.1 asks three short personal questions', () => {
       const set = composeCefrSet(`${COMPARE_PAIRS[1].id}~p11`);
       assert.equal(set.part1_1.questions.length, 3);
@@ -60,9 +88,37 @@ describe('Multilevel (CEFR) Bank', () => {
       assert.match(set.part1_2.questions[0], /compare/i);
     });
 
+    test('the preference question is always asked before the wider one', () => {
+      // Drawn at random, question 6 could be "why do you prefer it?" asked of someone
+      // who had never been asked which they preferred.
+      for (const pair of COMPARE_PAIRS) {
+        for (let n = 0; n < 6; n++) {
+          const set = composeCefrSet(`${pair.id}~order${n}`);
+          assert.equal(set.part1_2.questions[1], pair.preference, pair.id);
+          assert.ok(
+            pair.extensions.includes(set.part1_2.questions[2]),
+            `${pair.id}: question 6 came from outside the pair`
+          );
+        }
+      }
+    });
+
+    test('Part 1.1 asks about three different subjects', () => {
+      // Three questions drawn from one flat list could all be about free time.
+      const themeOf = (question: string) =>
+        PERSONAL_QUESTION_THEMES.find((t) => t.questions.includes(question))?.theme;
+
+      for (let n = 0; n < 40; n++) {
+        const set = composeCefrSet(`${COMPARE_PAIRS[n % COMPARE_PAIRS.length].id}~themes${n}`);
+        const themes = set.part1_1.questions.map(themeOf);
+        assert.ok(themes.every(Boolean), 'every question should belong to a theme');
+        assert.equal(new Set(themes).size, 3, `repeated subject: ${themes.join(', ')}`);
+      }
+    });
+
     test('Part 2 carries exactly three prompts and a preparation minute', () => {
       const script = buildCefrScript(composeCefrSet(`${COMPARE_PAIRS[0].id}~p2`));
-      const part2 = script.find((s) => s.part === '2');
+      const part2 = script.find((s) => s.part === '2' && s.kind === 'task');
       assert.equal(part2!.prompts?.length, 3);
       assert.equal(part2!.prepSec, CEFR_TIMING.part2Prep);
       assert.equal(part2!.maxSec, CEFR_TIMING.part2Talk);
@@ -70,7 +126,7 @@ describe('Multilevel (CEFR) Bank', () => {
 
     test('Part 3 gives a two-sided statement with preparation time', () => {
       const script = buildCefrScript(composeCefrSet(`${COMPARE_PAIRS[0].id}~p3`));
-      const part3 = script.find((s) => s.part === '3');
+      const part3 = script.find((s) => s.part === '3' && s.kind === 'task');
       assert.equal(part3!.prepSec, CEFR_TIMING.part3Prep);
       assert.match(part3!.say, /discuss both/i);
     });
@@ -119,11 +175,49 @@ describe('Multilevel (CEFR) Bank', () => {
       assert.ok(picked.part3.statement);
     });
 
+    test('nothing in the pool is listed twice', () => {
+      // Two entries sharing an id make the second unreachable: composition looks a
+      // pair up by id and takes the first match.
+      for (const [label, ids] of [
+        ['comparison', COMPARE_PAIRS.map((p) => p.id)],
+        ['Part 2 task', PART2_TASKS.map((t) => t.id)],
+        ['Part 3 statement', PART3_STATEMENTS.map((s) => s.id)],
+        ['Part 1.1 theme', PERSONAL_QUESTION_THEMES.map((t) => t.theme)],
+      ] as const) {
+        const seen = ids.filter((id, i) => ids.indexOf(id) !== i);
+        assert.deepEqual(seen, [], `duplicate ${label} id(s): ${seen.join(', ')}`);
+      }
+    });
+
     test('the pool is large enough to be worth drawing from', () => {
       assert.ok(CEFR_POOL_SIZE.comparePairs >= 8);
       assert.ok(CEFR_POOL_SIZE.part2Tasks >= 8);
       assert.ok(CEFR_POOL_SIZE.part3Statements >= 8);
       assert.ok(CEFR_POOL_SIZE.personalQuestions >= 15);
+    });
+  });
+
+  describe('marking scale', () => {
+    test('the parts add up to the exam\'s 21 raw marks', () => {
+      assert.equal(CEFR_RAW_MAX, 21);
+      assert.equal(CEFR_MARKS.part3.max, 6, 'Part 3 is the only part worth six');
+    });
+
+    test('band thresholds run from A1 up to C1 without a gap', () => {
+      assert.deepEqual(
+        CEFR_BANDS.map((b) => b.level),
+        ['C1', 'B2', 'B1', 'A2', 'A1']
+      );
+      assert.equal(cefrBandFor(75), 'C1');
+      assert.equal(cefrBandFor(65), 'C1');
+      assert.equal(cefrBandFor(64), 'B2');
+      assert.equal(cefrBandFor(51), 'B2');
+      assert.equal(cefrBandFor(50), 'B1');
+      assert.equal(cefrBandFor(38), 'B1');
+      assert.equal(cefrBandFor(37), 'A2');
+      assert.equal(cefrBandFor(20), 'A2');
+      assert.equal(cefrBandFor(19), 'A1');
+      assert.equal(cefrBandFor(0), 'A1');
     });
   });
 
