@@ -44,7 +44,7 @@ partnerListingRoutes.get('/', async (req: Request, res: Response) => {
     }
 
     const [listings, total] = await Promise.all([
-      prisma.partnerListing.findMany({
+      (prisma as any).partnerListing.findMany({
         where,
         orderBy: { createdAt: 'desc' },
         skip,
@@ -76,7 +76,7 @@ partnerListingRoutes.get('/', async (req: Request, res: Response) => {
           },
         },
       }),
-      prisma.partnerListing.count({ where }),
+      (prisma as any).partnerListing.count({ where }),
     ]);
 
     return res.json({
@@ -102,7 +102,7 @@ partnerListingRoutes.get('/my', authenticate, async (req: Request, res: Response
       return res.status(401).json({ error: 'Unauthorized' });
     }
 
-    const listings = await prisma.partnerListing.findMany({
+    const listings = await (prisma as any).partnerListing.findMany({
       where: { userId },
       orderBy: { createdAt: 'desc' },
       select: {
@@ -137,7 +137,7 @@ partnerListingRoutes.get('/my', authenticate, async (req: Request, res: Response
 partnerListingRoutes.get('/:id', async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const listing = await prisma.partnerListing.findUnique({
+    const listing = await (prisma as any).partnerListing.findUnique({
       where: { id },
       include: {
         user: {
@@ -160,7 +160,7 @@ partnerListingRoutes.get('/:id', async (req: Request, res: Response) => {
 
     // Increment view count if approved and active
     if (listing.status === 'approved' && listing.isActive) {
-      prisma.partnerListing.update({
+      (prisma as any).partnerListing.update({
         where: { id },
         data: { viewsCount: { increment: 1 } },
       }).catch(() => {});
@@ -208,7 +208,7 @@ partnerListingRoutes.post('/', authenticate, async (req: Request, res: Response)
       cleanContact = `@${cleanContact}`;
     }
 
-    const listing = await prisma.partnerListing.create({
+    const listing = await (prisma as any).partnerListing.create({
       data: {
         userId,
         type,
@@ -254,7 +254,7 @@ partnerListingRoutes.patch('/:id', authenticate, async (req: Request, res: Respo
     const userId = req.user?.userId;
     const { id } = req.params;
 
-    const existing = await prisma.partnerListing.findUnique({ where: { id } });
+    const existing = await (prisma as any).partnerListing.findUnique({ where: { id } });
     if (!existing) {
       return res.status(404).json({ error: 'E\'lon topilmadi' });
     }
@@ -310,7 +310,7 @@ partnerListingRoutes.patch('/:id', authenticate, async (req: Request, res: Respo
       updates.adminNote = null;
     }
 
-    const updated = await prisma.partnerListing.update({
+    const updated = await (prisma as any).partnerListing.update({
       where: { id },
       data: updates,
       include: {
@@ -349,7 +349,7 @@ partnerListingRoutes.patch('/:id/toggle-active', authenticate, async (req: Reque
     const userId = req.user?.userId;
     const { id } = req.params;
 
-    const existing = await prisma.partnerListing.findUnique({ where: { id } });
+    const existing = await (prisma as any).partnerListing.findUnique({ where: { id } });
     if (!existing) {
       return res.status(404).json({ error: 'E\'lon topilmadi' });
     }
@@ -358,7 +358,7 @@ partnerListingRoutes.patch('/:id/toggle-active', authenticate, async (req: Reque
       return res.status(403).json({ error: 'Ruxsat berilmagan' });
     }
 
-    const updated = await prisma.partnerListing.update({
+    const updated = await (prisma as any).partnerListing.update({
       where: { id },
       data: { isActive: !existing.isActive },
     });
@@ -379,7 +379,7 @@ partnerListingRoutes.delete('/:id', authenticate, async (req: Request, res: Resp
     const userId = req.user?.userId;
     const { id } = req.params;
 
-    const existing = await prisma.partnerListing.findUnique({ where: { id } });
+    const existing = await (prisma as any).partnerListing.findUnique({ where: { id } });
     if (!existing) {
       return res.status(404).json({ error: 'E\'lon topilmadi' });
     }
@@ -388,7 +388,7 @@ partnerListingRoutes.delete('/:id', authenticate, async (req: Request, res: Resp
       return res.status(403).json({ error: 'O\'chirishga ruxsat yo\'q' });
     }
 
-    await prisma.partnerListing.delete({ where: { id } });
+    await (prisma as any).partnerListing.delete({ where: { id } });
     return res.json({ message: 'E\'lon muvaffaqiyatli o\'chirildi' });
   } catch (err: any) {
     console.error('Error deleting listing:', err);

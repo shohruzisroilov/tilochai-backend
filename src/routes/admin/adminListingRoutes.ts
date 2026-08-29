@@ -38,7 +38,7 @@ adminListingRoutes.get('/listings', async (req: Request, res: Response) => {
     }
 
     const [listings, total, pendingCount, approvedCount, rejectedCount] = await Promise.all([
-      prisma.partnerListing.findMany({
+      (prisma as any).partnerListing.findMany({
         where,
         orderBy: { createdAt: 'desc' },
         skip,
@@ -58,10 +58,10 @@ adminListingRoutes.get('/listings', async (req: Request, res: Response) => {
           },
         },
       }),
-      prisma.partnerListing.count({ where }),
-      prisma.partnerListing.count({ where: { status: 'pending' } }),
-      prisma.partnerListing.count({ where: { status: 'approved' } }),
-      prisma.partnerListing.count({ where: { status: 'rejected' } }),
+      (prisma as any).partnerListing.count({ where }),
+      (prisma as any).partnerListing.count({ where: { status: 'pending' } }),
+      (prisma as any).partnerListing.count({ where: { status: 'approved' } }),
+      (prisma as any).partnerListing.count({ where: { status: 'rejected' } }),
     ]);
 
     return res.json({
@@ -95,12 +95,12 @@ adminListingRoutes.patch('/listings/:id/status', async (req: Request, res: Respo
       return res.status(400).json({ error: 'Status "approved" yoki "rejected" bo\'lishi kerak' });
     }
 
-    const listing = await prisma.partnerListing.findUnique({ where: { id } });
+    const listing = await (prisma as any).partnerListing.findUnique({ where: { id } });
     if (!listing) {
       return res.status(404).json({ error: 'E\'lon topilmadi' });
     }
 
-    const updated = await prisma.partnerListing.update({
+    const updated = await (prisma as any).partnerListing.update({
       where: { id },
       data: {
         status,
@@ -137,12 +137,12 @@ adminListingRoutes.patch('/listings/:id/status', async (req: Request, res: Respo
 adminListingRoutes.patch('/listings/:id/toggle-active', async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const existing = await prisma.partnerListing.findUnique({ where: { id } });
+    const existing = await (prisma as any).partnerListing.findUnique({ where: { id } });
     if (!existing) {
       return res.status(404).json({ error: 'E\'lon topilmadi' });
     }
 
-    const updated = await prisma.partnerListing.update({
+    const updated = await (prisma as any).partnerListing.update({
       where: { id },
       data: { isActive: !existing.isActive, updatedAt: new Date() },
     });
@@ -163,7 +163,7 @@ adminListingRoutes.put('/listings/:id', async (req: Request, res: Response) => {
     const { id } = req.params;
     const { type, title, description, targetLevel, genderPreference, contactInfo, status, isActive, adminNote } = req.body;
 
-    const existing = await prisma.partnerListing.findUnique({ where: { id } });
+    const existing = await (prisma as any).partnerListing.findUnique({ where: { id } });
     if (!existing) {
       return res.status(404).json({ error: 'E\'lon topilmadi' });
     }
@@ -179,7 +179,7 @@ adminListingRoutes.put('/listings/:id', async (req: Request, res: Response) => {
     if (typeof isActive === 'boolean') data.isActive = isActive;
     if (adminNote !== undefined) data.adminNote = adminNote;
 
-    const updated = await prisma.partnerListing.update({
+    const updated = await (prisma as any).partnerListing.update({
       where: { id },
       data,
       include: {
@@ -209,12 +209,12 @@ adminListingRoutes.put('/listings/:id', async (req: Request, res: Response) => {
 adminListingRoutes.delete('/listings/:id', async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const existing = await prisma.partnerListing.findUnique({ where: { id } });
+    const existing = await (prisma as any).partnerListing.findUnique({ where: { id } });
     if (!existing) {
       return res.status(404).json({ error: 'E\'lon topilmadi' });
     }
 
-    await prisma.partnerListing.delete({ where: { id } });
+    await (prisma as any).partnerListing.delete({ where: { id } });
     return res.json({ message: 'E\'lon o\'chirib tashlandi' });
   } catch (err: any) {
     console.error('Error admin deleting listing:', err);
