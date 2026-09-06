@@ -22,6 +22,16 @@ describe('Auth Routes Helpers', () => {
   });
 
   describe('sanitizeUser', () => {
+    /**
+     * Dates here are always relative to now.
+     *
+     * A hardcoded `premium_until` turns the suite into a time bomb: the day it goes
+     * past, `isPremium` legitimately flips to false and the assertion fails on a
+     * change nobody made. CI gates the deploy on this suite, so a stale literal here
+     * blocks every release.
+     */
+    const daysFromNow = (days: number) => new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+
     test('transforms user model into safe client DTO', () => {
       const todayStr = new Date().toISOString().slice(0, 10);
       const rawUser = {
@@ -37,12 +47,12 @@ describe('Auth Routes Helpers', () => {
         is_premium: true,
         daily_minutes: 15,
         daily_reset_at: todayStr,
-        premium_until: new Date('2026-09-01'),
+        premium_until: daysFromNow(30),
         referral_code: 'ref123',
         referral_count: 5,
         match_pings_enabled: true,
         reminders_enabled: false,
-        created_at: new Date('2026-01-01'),
+        created_at: daysFromNow(-250),
         has_onboarded: true,
       };
 
@@ -61,6 +71,30 @@ describe('Auth Routes Helpers', () => {
       assert.equal(sanitized.referralCount, 5);
       assert.equal(sanitized.remindersEnabled, false);
       assert.equal(sanitized.hasOnboarded, true);
+    });
+
+    test('reports an elapsed premium_until as no longer premium', () => {
+      const sanitized = sanitizeUser({
+        id: 'usr-789',
+        is_premium: true,
+        premium_until: daysFromNow(-1),
+      });
+
+      assert.equal(sanitized.isPremium, false);
+      // A lapsed subscriber is back on the free allowance, not on the unlimited one.
+      assert.ok(sanitized.dailyLimit > 0);
+    });
+
+    test('keeps premium active while premium_until is still in the future', () => {
+      const sanitized = sanitizeUser({
+        id: 'usr-790',
+        is_premium: true,
+        premium_until: daysFromNow(1),
+      });
+
+      assert.equal(sanitized.isPremium, true);
+      // 0 is the sentinel for "no daily cap".
+      assert.equal(sanitized.dailyLimit, 0);
     });
 
     test('resets dailyMinutes to 0 if reset date is not today', () => {

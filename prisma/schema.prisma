@@ -47,25 +47,25 @@ model User {
   createdAt              DateTime? @default(now()) @map("created_at")
 
   // Relations
-  sessionsA              Session[]        @relation("UserA")
-  sessionsB              Session[]        @relation("UserB")
-  messages               Message[]
-  ratingsGiven           Rating[]         @relation("Rater")
-  ratingsReceived        Rating[]         @relation("Rated")
-  appReview              AppReview?
-  referralsGiven         Referral[]       @relation("Referrer")
-  referralsReceived      Referral?        @relation("Referred")
-  blocksGiven            Block[]          @relation("Blocker")
-  blocksReceived         Block[]          @relation("Blocked")
-  reportsGiven           Report[]         @relation("Reporter")
-  reportsReceived        Report[]         @relation("Reported")
-  payments               Payment[]
-  vocabulary             UserVocabularyBank[]
-  ieltsTests             IeltsTest[]
-  cefrTests              CefrTest[]
-  partnerListings        PartnerListing[]
-  referrerUser           User?            @relation("ReferralTree", fields: [referredBy], references: [id])
-  referredUsers          User[]           @relation("ReferralTree")
+  sessionsA         Session[]            @relation("UserA")
+  sessionsB         Session[]            @relation("UserB")
+  messages          Message[]
+  ratingsGiven      Rating[]             @relation("Rater")
+  ratingsReceived   Rating[]             @relation("Rated")
+  appReview         AppReview?
+  referralsGiven    Referral[]           @relation("Referrer")
+  referralsReceived Referral?            @relation("Referred")
+  blocksGiven       Block[]              @relation("Blocker")
+  blocksReceived    Block[]              @relation("Blocked")
+  reportsGiven      Report[]             @relation("Reporter")
+  reportsReceived   Report[]             @relation("Reported")
+  payments          Payment[]
+  vocabulary        UserVocabularyBank[]
+  ieltsTests        IeltsTest[]
+  cefrTests         CefrTest[]
+  partnerListings   PartnerListing[]
+  referrerUser      User?                @relation("ReferralTree", fields: [referredBy], references: [id])
+  referredUsers     User[]               @relation("ReferralTree")
 
   @@map("users")
 }
@@ -91,12 +91,26 @@ model Session {
   avgWpm         Int?      @map("avg_wpm")
   createdAt      DateTime? @default(now()) @map("created_at")
 
-  userA          User?     @relation("UserA", fields: [userAId], references: [id], onDelete: SetNull)
-  userB          User?     @relation("UserB", fields: [userBId], references: [id], onDelete: SetNull)
-  messages       Message[]
-  ratings        Rating[]
-  reports        Report[]
+  userA    User?     @relation("UserA", fields: [userAId], references: [id], onDelete: SetNull)
+  userB    User?     @relation("UserB", fields: [userBId], references: [id], onDelete: SetNull)
+  messages Message[]
+  ratings  Rating[]
+  reports  Report[]
 
+  /// Postgres does not index a foreign key on its own, and every per-user read in the
+  /// app filters `(user_a_id = $1 OR user_b_id = $1)` — /me's five subqueries, the
+  /// streak walk, the activity chart, the engagement sweeps. Without these two the
+  /// planner sequentially scans the whole table for each of them. Postgres resolves
+  /// the OR as a BitmapOr over both, and carrying ended_at in the key keeps the
+  /// `status = 'ended' ORDER BY ended_at DESC` tail off a sort.
+  ///
+  /// These live here rather than in raw SQL on purpose: `prisma db push` reconciles
+  /// the database to THIS file and drops any index it does not find in it, so an
+  /// index created only by a migration script is deleted on the next deploy.
+  @@index([userAId, endedAt])
+  @@index([userBId, endedAt])
+  /// Stale-session sweeper and the admin session list.
+  @@index([status, startedAt])
   @@map("sessions")
 }
 
@@ -107,9 +121,11 @@ model Message {
   content   String
   sentAt    DateTime? @default(now()) @map("sent_at")
 
-  session   Session?  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  sender    User?     @relation(fields: [senderId], references: [id], onDelete: SetNull)
+  session Session? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  sender  User?    @relation(fields: [senderId], references: [id], onDelete: SetNull)
 
+  /// Chat history is always read as "this session, in order".
+  @@index([sessionId, sentAt])
   @@map("messages")
 }
 
@@ -121,11 +137,13 @@ model Rating {
   score     Int       @db.SmallInt
   createdAt DateTime? @default(now()) @map("created_at")
 
-  session   Session?  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  rater     User?     @relation("Rater", fields: [raterId], references: [id], onDelete: SetNull)
-  rated     User?     @relation("Rated", fields: [ratedId], references: [id], onDelete: SetNull)
+  session Session? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  rater   User?    @relation("Rater", fields: [raterId], references: [id], onDelete: SetNull)
+  rated   User?    @relation("Rated", fields: [ratedId], references: [id], onDelete: SetNull)
 
   @@unique([sessionId, raterId])
+  /// Average score on /me and the ratings list, both keyed by who was rated.
+  @@index([ratedId, createdAt])
   @@map("ratings")
 }
 
@@ -137,8 +155,10 @@ model AppReview {
   isApproved Boolean?  @default(false) @map("is_approved")
   createdAt  DateTime? @default(now()) @map("created_at")
 
-  user       User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
 
+  /// The public review wall: approved rows, newest first.
+  @@index([isApproved, createdAt])
   @@map("app_reviews")
 }
 
@@ -148,9 +168,11 @@ model Referral {
   referredId String    @unique @map("referred_id") @db.Uuid
   createdAt  DateTime? @default(now()) @map("created_at")
 
-  referrer   User      @relation("Referrer", fields: [referrerId], references: [id], onDelete: Cascade)
-  referred   User      @relation("Referred", fields: [referredId], references: [id], onDelete: Cascade)
+  referrer User @relation("Referrer", fields: [referrerId], references: [id], onDelete: Cascade)
+  referred User @relation("Referred", fields: [referredId], references: [id], onDelete: Cascade)
 
+  /// Weekly referral leaderboard: count per referrer over a date window.
+  @@index([referrerId, createdAt])
   @@map("referrals")
 }
 
@@ -168,10 +190,13 @@ model Block {
   blockedId String    @map("blocked_id") @db.Uuid
   createdAt DateTime? @default(now()) @map("created_at")
 
-  blocker   User      @relation("Blocker", fields: [blockerId], references: [id], onDelete: Cascade)
-  blocked   User      @relation("Blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+  blocker User @relation("Blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked User @relation("Blocked", fields: [blockedId], references: [id], onDelete: Cascade)
 
   @@unique([blockerId, blockedId])
+  /// Matching reads blocks in both directions; the unique above only serves the
+  /// blocker side, so the blocked side needs its own key.
+  @@index([blockedId])
   @@map("blocks")
 }
 
@@ -184,9 +209,9 @@ model Report {
   status     String    @default("open") @db.VarChar(20)
   createdAt  DateTime? @default(now()) @map("created_at")
 
-  reporter   User?     @relation("Reporter", fields: [reporterId], references: [id], onDelete: SetNull)
-  reported   User?     @relation("Reported", fields: [reportedId], references: [id], onDelete: SetNull)
-  session    Session?  @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  reporter User?    @relation("Reporter", fields: [reporterId], references: [id], onDelete: SetNull)
+  reported User?    @relation("Reported", fields: [reportedId], references: [id], onDelete: SetNull)
+  session  Session? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
 
   // A PARTIAL unique index `reports_reporter_reported_session_key` on
   // (reporter_id, reported_id, session_id) WHERE all three are NOT NULL is created in
@@ -206,8 +231,10 @@ model Payment {
   payload    String?
   createdAt  DateTime? @default(now()) @map("created_at")
 
-  user       User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
 
+  /// Admin revenue view and per-user payment history.
+  @@index([userId, createdAt])
   @@map("payments")
 }
 
@@ -234,20 +261,21 @@ model UserVocabularyBank {
   category  String?   @default("vocab") @db.VarChar(50)
   createdAt DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@index([userId, createdAt])
   @@map("user_vocabulary_bank")
 }
 
 model IeltsTest {
-  id         String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId     String        @map("user_id") @db.Uuid
-  setId      String        @map("set_id")
-  status     String        @default("active") @db.VarChar(16)
-  step       Int           @default(0)
-  mode       String        @default("full") @db.VarChar(8)
-  startedAt  DateTime      @default(now()) @map("started_at")
-  finishedAt DateTime?     @map("finished_at")
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  setId      String    @map("set_id")
+  status     String    @default("active") @db.VarChar(16)
+  step       Int       @default(0)
+  mode       String    @default("full") @db.VarChar(8)
+  startedAt  DateTime  @default(now()) @map("started_at")
+  finishedAt DateTime? @map("finished_at")
   /// Questions written by the model for this test. Null means the test was
   /// drawn from the static bank and is recomposed from setId instead.
   questions  Json?
@@ -257,67 +285,75 @@ model IeltsTest {
   adaptive   Json?
   feedback   Json?
 
-  user       User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  answers    IeltsAnswer[]
+  user    User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  answers IeltsAnswer[]
 
+  /// "This candidate's recent papers", read on every test start to avoid repeats.
+  /// A PARTIAL unique index `ielts_tests_one_active_per_user` on (user_id) WHERE
+  /// status = 'active' is created in migrations/037_quota_race.sql and re-applied by
+  /// ensureDbSchema(); Prisma cannot express partial indexes, so it stays in SQL.
+  @@index([userId, startedAt])
   @@map("ielts_tests")
 }
 
 model IeltsAnswer {
-  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  testId     String    @map("test_id") @db.Uuid
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  testId     String   @map("test_id") @db.Uuid
   step       Int
-  part       Int       @db.SmallInt
+  part       Int      @db.SmallInt
   question   String
   audio      Bytes?
-  audioMime  String?   @map("audio_mime")
-  durationMs Int       @default(0) @map("duration_ms")
+  audioMime  String?  @map("audio_mime")
+  durationMs Int      @default(0) @map("duration_ms")
   /// Transcript plus delivery metrics, written while the test is still running so
   /// marking does not have to transcribe a dozen clips from scratch at the end.
   transcript Json?
-  createdAt  DateTime  @default(now()) @map("created_at")
+  createdAt  DateTime @default(now()) @map("created_at")
 
-  test       IeltsTest @relation(fields: [testId], references: [id], onDelete: Cascade)
+  test IeltsTest @relation(fields: [testId], references: [id], onDelete: Cascade)
 
   @@unique([testId, step])
   @@map("ielts_answers")
 }
 
 model CefrTest {
-  id         String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId     String       @map("user_id") @db.Uuid
-  setId      String       @map("set_id")
-  status     String       @default("active") @db.VarChar(16)
-  step       Int          @default(0)
-  mode       String       @default("full") @db.VarChar(8)
-  startedAt  DateTime     @default(now()) @map("started_at")
-  finishedAt DateTime?    @map("finished_at")
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  setId      String    @map("set_id")
+  status     String    @default("active") @db.VarChar(16)
+  step       Int       @default(0)
+  mode       String    @default("full") @db.VarChar(8)
+  startedAt  DateTime  @default(now()) @map("started_at")
+  finishedAt DateTime? @map("finished_at")
   /// Questions written by the model for this test. Null means the test was
   /// drawn from the static bank and is recomposed from setId instead.
   questions  Json?
   feedback   Json?
 
-  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  answers    CefrAnswer[]
+  user    User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  answers CefrAnswer[]
 
+  /// See IeltsTest — same access pattern, same partial-index caveat
+  /// (`cefr_tests_one_active_per_user`).
+  @@index([userId, startedAt])
   @@map("cefr_tests")
 }
 
 model CefrAnswer {
-  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  testId     String    @map("test_id") @db.Uuid
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  testId     String   @map("test_id") @db.Uuid
   step       Int
-  part       String    @db.VarChar(16)
+  part       String   @db.VarChar(16)
   question   String
   audio      Bytes?
-  audioMime  String?   @map("audio_mime")
-  durationMs Int       @default(0) @map("duration_ms")
+  audioMime  String?  @map("audio_mime")
+  durationMs Int      @default(0) @map("duration_ms")
   /// Transcript plus delivery metrics, written while the test is still running so
   /// marking does not have to transcribe every clip from scratch at the end.
   transcript Json?
-  createdAt  DateTime  @default(now()) @map("created_at")
+  createdAt  DateTime @default(now()) @map("created_at")
 
-  test       CefrTest  @relation(fields: [testId], references: [id], onDelete: Cascade)
+  test CefrTest @relation(fields: [testId], references: [id], onDelete: Cascade)
 
   @@unique([testId, step])
   @@map("cefr_answers")
@@ -339,10 +375,9 @@ model PartnerListing {
   createdAt        DateTime? @default(now()) @map("created_at")
   updatedAt        DateTime? @default(now()) @updatedAt @map("updated_at")
 
-  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([status, isActive, createdAt])
   @@index([userId])
   @@map("partner_listings")
 }
-

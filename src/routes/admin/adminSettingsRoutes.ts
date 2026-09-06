@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { getAllSettings, setSetting, SECRET_SETTINGS } from '../../services/settingsService.js';
 import { describeKey, testConnection, listModels } from '../../services/ieltsService.js';
 import { testAiConnection } from '../../services/aiPartnerService.js';
+import { resetModelAvailability } from '../../services/openaiClient.js';
 import { cleanPastedSecret } from './adminAuth.js';
 
 const INT_SETTINGS = {
@@ -129,6 +130,12 @@ router.put('/settings', async (req: Request, res: Response) => {
 
   for (const [key, value] of updates) {
     await setSetting(key, value);
+  }
+
+  // A new key, or a different model, invalidates everything this process had learned
+  // about which models it can reach.
+  if (updates.some(([key]) => key.startsWith('openai_'))) {
+    resetModelAvailability();
   }
 
   const [settings, ai] = await Promise.all([getAllSettings(), describeKey()]);

@@ -8,7 +8,7 @@ import { generateIeltsPaper } from '../services/examGenerator.js';
 import { startTranscription, pendingTranscription, readStored, fillMissing } from '../services/answerTranscripts.js';
 import type { IeltsSet } from '../config/ieltsBank.js';
 import { prisma } from '../db/prisma.js';
-import { quota, consumeQuota, loadUser } from '../services/ieltsQuotaService.js';
+import { quota, tryConsumeQuota, refundQuota, loadUser } from '../services/ieltsQuotaService.js';
 import { validateBody, validateParams, validateQuery } from '../middleware/validate.js';
 
 import { getSetting } from '../services/settingsService.js';
@@ -206,19 +206,22 @@ router.post('/tests', validateBody(createTestSchema as any), async (req: Request
     const user = await loadUser(userId);
     if (!user) return res.status(404).json({ error: 'User not found' });
 
-    const q = await quota(user);
-    
-    // Check active test first (allow resuming active test even if quota was consumed)
+    // Resuming an active test is always allowed: its quota was claimed when it started.
     let test = await prisma.ieltsTest.findFirst({
       where: { userId, status: 'active' },
     });
 
     if (!test) {
-      if (q.remaining <= 0) {
+      // Claim the unit BEFORE writing a paper. Generation is the expensive call, and
+      // charging at the end let start/abandon loops run it for free. Check and
+      // increment happen in one statement, so parallel requests cannot both pass.
+      const claimed = await tryConsumeQuota(user);
+      if (!claimed) {
+        const q = await quota(user);
         return res.status(403).json({
           error: user.isPremium
-            ? 'Bugungi IELTS Mock limiti tugadi (Kunlik limit: 3/3).'
-            : 'IELTS Mock bepul limiti tugadi (3/3). Cheksiz imtihon uchun Premium ga o\'ting!',
+            ? `Bugungi IELTS Mock limiti tugadi (Kunlik limit: ${q.limit}/${q.limit}).`
+            : `IELTS Mock bepul limiti tugadi (${q.limit}/${q.limit}). Cheksiz imtihon uchun Premium ga o\'ting!`,
           limitReached: true,
         });
       }
@@ -260,9 +263,13 @@ router.post('/tests', validateBody(createTestSchema as any), async (req: Request
           },
         });
       } catch (err: any) {
+        // The test row never came into being, so the unit claimed above bought
+        // nothing. Give it back before deciding what to do with the error.
+        await refundQuota(user);
+
         // A concurrent request already created the user's active test — the
         // "one active test per user" partial index rejected this one. Resume theirs
-        // instead of handing back two tests that both consume quota on finish.
+        // rather than handing back two tests.
         if (err?.code === 'P2002') {
           test = await prisma.ieltsTest.findFirst({ where: { userId, status: 'active' } });
           if (!test) throw err;
@@ -453,9 +460,6 @@ router.post('/tests/:id/finish', validateParams(idParamSchema), async (req: Requ
     return res.status(503).json({ error: 'Marking is unavailable right now' });
   }
 
-  const user = await loadUser(userId);
-  if (!user) return res.status(404).json({ error: 'User not found' });
-
   const running = _grading.get(test.id);
   if (running) {
     try {
@@ -467,7 +471,7 @@ router.post('/tests/:id/finish', validateParams(idParamSchema), async (req: Requ
     }
   }
 
-  const job = markTest(test, user).finally(() => _grading.delete(test.id));
+  const job = markTest(test).finally(() => _grading.delete(test.id));
   _grading.set(test.id, job);
 
   try {
@@ -514,7 +518,7 @@ function noSpeechFeedback(test: any, reason: string) {
   };
 }
 
-async function markTest(test: any, user: any) {
+async function markTest(test: any) {
   const rows = await prisma.$queryRaw<Array<{ step: number; part: number; question: string; audio: Buffer | null; audio_mime: string | null; duration_ms: number; transcript: any }>>`
     SELECT step, part, question, audio, audio_mime, duration_ms, transcript
      FROM ielts_answers WHERE test_id = ${test.id}::uuid ORDER BY step ASC
@@ -596,8 +600,7 @@ async function markTest(test: any, user: any) {
     },
   });
 
-  await consumeQuota(user);
-
+  // The quota was claimed when the test started; marking does not charge again.
   await prisma.$executeRaw`
     UPDATE ielts_answers SET audio = NULL WHERE test_id = ${test.id}::uuid
   `.catch((e: any) => console.warn('[ielts] audio cleanup warning:', e?.message));

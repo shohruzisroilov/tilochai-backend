@@ -33,6 +33,20 @@ export const MALE_TTS_VOICE = 'onyx';
 /** Models this key turned out not to have; avoids paying the 404 on every call. */
 const unavailableModels = new Set<string>();
 
+/**
+ * Forgets which models were unreachable.
+ *
+ * The set is keyed by model name but the thing that decides availability is the API
+ * key. Swapping in a key with wider access left every model this process had already
+ * given up on still marked unusable, so grading silently stayed on the fallback until
+ * someone restarted the server — and the admin panel reported success either way.
+ * Called whenever the key or a model setting changes.
+ */
+export function resetModelAvailability(): void {
+  unavailableModels.clear();
+  clearError();
+}
+
 const API = 'https://api.openai.com/v1';
 
 let _lastError: string | null = null;

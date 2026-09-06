@@ -80,8 +80,14 @@ app.use(
   })
 );
 
-app.use(express.json({ limit: '20mb' }));
-app.use(express.urlencoded({ extended: true, limit: '20mb' }));
+// 20mb applied to every route was a memory-exhaustion surface: the global limiter
+// allows 1000 requests a minute from one address, and each could have carried 20mb of
+// JSON the server had to buffer and parse before any handler saw it. Nothing here
+// needs that. Recorded answers arrive as `audio/*` through express.raw, which carries
+// its own limit; the one JSON route that takes a clip (POST /ai-partner/chat, base64)
+// declares its own larger ceiling at the route.
+app.use(express.json({ limit: '256kb' }));
+app.use(express.urlencoded({ extended: true, limit: '256kb' }));
 
 app.use(globalLimiter);
 
@@ -89,17 +95,31 @@ app.get('/health', (_req: Request, res: Response) => {
   return res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
-app.get('/docs/swagger.json', (_req: Request, res: Response) => {
-  return res.json(swaggerDocument);
-});
+/**
+ * API docs are a development tool, not a public page.
+ *
+ * The spec enumerates every admin endpoint — ban, broadcast, settings, premium grants —
+ * along with the header each expects, which is a map of the attack surface handed to
+ * anyone who opens the URL. It stays on in development, and on a production host only
+ * when someone deliberately sets ENABLE_PUBLIC_DOCS=1.
+ */
+const docsEnabled = !appConfig.isProduction || process.env.ENABLE_PUBLIC_DOCS === '1';
 
-app.get('/docs', (_req: Request, res: Response) => {
-  return res.send(getSwaggerHtml('/docs/swagger.json'));
-});
+if (docsEnabled) {
+  app.get('/docs/swagger.json', (_req: Request, res: Response) => {
+    return res.json(swaggerDocument);
+  });
 
-app.get('/api-docs', (_req: Request, res: Response) => {
-  return res.send(getSwaggerHtml('/docs/swagger.json'));
-});
+  const serveDocs = (_req: Request, res: Response) =>
+    res.send(getSwaggerHtml('/docs/swagger.json'));
+
+  app.get('/docs', serveDocs);
+  app.get('/api-docs', serveDocs);
+
+  if (appConfig.isProduction) {
+    logger.warn('API docs are served publicly because ENABLE_PUBLIC_DOCS=1');
+  }
+}
 
 app.use('/auth', authLimiter, authRoutes);
 app.use('/admin', adminLimiter, adminRoutes);

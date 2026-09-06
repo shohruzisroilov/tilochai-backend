@@ -1,4 +1,4 @@
-import { Router, Response, Request } from 'express';
+import express, { Router, Response, Request } from 'express';
 import { authMiddleware } from '../middleware/auth.js';
 import {
   processAIPartnerTurn,
@@ -14,6 +14,14 @@ import { sanitizeUser, getDailyResetDateString } from './authRoutes.js';
 import { prisma } from '../db/prisma.js';
 
 const router = Router();
+
+/**
+ * This is the only JSON endpoint that carries a recording (base64, so ~1.37x the raw
+ * bytes). The app-wide parser is capped at 256kb; a spoken turn needs more than that
+ * and nothing else does, so the larger ceiling is declared here rather than globally.
+ */
+const MAX_TURN_AUDIO_BASE64 = '8mb';
+const turnBodyParser = express.json({ limit: MAX_TURN_AUDIO_BASE64 });
 
 router.get(
   ['/status', '/ai-partner/status'],
@@ -31,6 +39,7 @@ router.get(
 router.post(
   ['/chat', '/ai-partner/chat'],
   authMiddleware,
+  turnBodyParser,
   async (req: Request, res: Response) => {
     try {
       const userId = (req as any).user?.userId || (req as any).user?.id || (req as any).userId;

@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import z from 'zod';
 import { prisma } from '../../db/prisma.js';
+import { invalidateBanCache } from '../../services/banCache.js';
 import { getIO } from '../../services/socketService.js';
 import { deleteRoom } from '../../services/livekitService.js';
 import { parsePagination } from './adminAuth.js';
@@ -106,6 +107,10 @@ router.post('/users/ban', validateBody(tgIdBodySchema), async (req: Request, res
 
   if (!user) return res.status(404).json({ error: 'User not found' });
 
+  // authMiddleware answers from a 30s cache; drop the entry so the ban lands on the
+  // banned account's very next request rather than up to half a minute later.
+  invalidateBanCache(user.id);
+
   await prisma.report.updateMany({
     where: { reportedId: user.id, status: 'open' },
     data: { status: 'reviewed' },
@@ -134,6 +139,9 @@ router.post('/users/unban', validateBody(tgIdBodySchema), async (req: Request, r
   }).catch(() => null);
 
   if (!user) return res.status(404).json({ error: 'User not found' });
+
+  invalidateBanCache(user.id);
+
   return res.json({ success: true, user });
 });
 

@@ -478,14 +478,25 @@ export const swaggerDocument = {
   },
 };
 
+/**
+ * Pinned to an exact version rather than the `@5` range.
+ *
+ * A floating major tag re-resolves on every page load, so the assets this page runs
+ * could change under it at any time — and helmet disables CSP for the API, so nothing
+ * else constrains what a swapped bundle may do. An exact version on unpkg is immutable.
+ */
+const SWAGGER_UI_VERSION = '5.17.14';
+const SWAGGER_CDN = `https://unpkg.com/swagger-ui-dist@${SWAGGER_UI_VERSION}`;
+
 export function getSwaggerHtml(specUrl = '/docs/swagger.json') {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <meta name="robots" content="noindex, nofollow">
   <title>Suhbatdosh Backend API Documentation</title>
-  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css" />
-  <link rel="icon" type="image/png" href="https://unpkg.com/swagger-ui-dist@5/favicon-32x32.png" />
+  <link rel="stylesheet" href="${SWAGGER_CDN}/swagger-ui.css" />
+  <link rel="icon" type="image/png" href="${SWAGGER_CDN}/favicon-32x32.png" />
   <style>
     html { box-sizing: border-box; overflow-y: scroll; }
     *, *:before, *:after { box-sizing: inherit; }
@@ -495,8 +506,8 @@ export function getSwaggerHtml(specUrl = '/docs/swagger.json') {
 </head>
 <body>
   <div id="swagger-ui"></div>
-  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js" charset="UTF-8"></script>
-  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-standalone-preset.js" charset="UTF-8"></script>
+  <script src="${SWAGGER_CDN}/swagger-ui-bundle.js" charset="UTF-8"></script>
+  <script src="${SWAGGER_CDN}/swagger-ui-standalone-preset.js" charset="UTF-8"></script>
   <script>
     window.onload = function() {
       window.ui = SwaggerUIBundle({

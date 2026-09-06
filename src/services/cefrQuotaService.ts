@@ -52,7 +52,7 @@ export async function cefrQuota(user: CefrUserInfo): Promise<CefrQuotaStatus> {
  * Atomically claims one unit of quota. Returns false when the caller is already at
  * their limit.
  *
- * The read-then-write pair (cefrQuota + consumeCefrQuota) left a window where several
+ * A read-then-write pair (cefrQuota, then a separate increment) left a window where several
  * concurrent requests all saw remaining > 0 and all consumed. Doing the check inside
  * the UPDATE's WHERE clause closes it: Postgres serialises the row and only the
  * updates that still satisfy the predicate report an affected row.
@@ -105,35 +105,6 @@ export async function refundCefrQuota(user: CefrUserInfo): Promise<void> {
        SET cefr_trial_used = GREATEST(COALESCE(cefr_trial_used, 0) - 1, 0)
      WHERE id = ${user.id}::uuid
   `.catch(() => {});
-}
-
-export async function consumeCefrQuota(userId: string, isPremium: boolean): Promise<void> {
-  const user: any = await (prisma.user as any).findUnique({
-    where: { id: userId },
-    select: { cefrDailyCount: true, cefrDailyDate: true, cefrTrialUsed: true },
-  });
-
-  if (isPremium) {
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const userDateStr = user?.cefrDailyDate ? new Date(user.cefrDailyDate).toISOString().slice(0, 10) : null;
-    const newCount = userDateStr === todayStr ? (user?.cefrDailyCount || 0) + 1 : 1;
-
-    await (prisma.user as any).update({
-      where: { id: userId },
-      data: {
-        cefrDailyCount: newCount,
-        cefrDailyDate: new Date(),
-      },
-    });
-  } else {
-    const currentTrial = Number(user?.cefrTrialUsed || 0);
-    await (prisma.user as any).update({
-      where: { id: userId },
-      data: {
-        cefrTrialUsed: currentTrial + 1,
-      },
-    });
-  }
 }
 
 export async function loadUser(userId: string): Promise<CefrUserInfo | null> {

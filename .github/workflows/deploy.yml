@@ -24,6 +24,9 @@ jobs:
       - name: Generate Prisma client
         run: npx prisma generate
 
+      - name: Typecheck
+        run: npm run typecheck
+
       - name: Run tests
         run: npm test
 
@@ -44,7 +47,14 @@ jobs:
             set -e
             cd /opt/projects/suhbatdosh-backend
             git pull origin main
-            npm install
+
+            # ci, not install: `npm install` resolves ranges afresh on the server, so
+            # the code that passed the tests above and the code that runs in production
+            # could be built against different dependency versions. `npm ci` installs
+            # exactly what package-lock.json pins.
+            # The build needs typescript and prisma, so devDependencies stay.
+            npm ci
+
             npx prisma generate
 
             # Speaking Club was dropped from the schema, so `db push` would want to
@@ -63,7 +73,18 @@ jobs:
             npx prisma db push
 
             npm run build
-            pm2 restart suhbatdosh-backend
+
+            # reload rather than restart so the running process gets its SIGINT and
+            # takes the graceful path in server.ts — the bot stops cleanly, in-flight
+            # requests finish, Prisma disconnects.
+            #
+            # This is NOT zero-downtime. The app runs one fork-mode instance, so there
+            # is a gap of a second or two while the replacement boots, and clients
+            # reconnect through Socket.IO's own retry. Removing the gap means running
+            # several instances, and that is blocked on the Redis adapter: matching
+            # queues, the socket registry and the broadcast job all live in this
+            # process's memory today (see socketService.ts).
+            pm2 reload suhbatdosh-backend --update-env
 
             # pm2 reports success the moment it spawns the process, which says nothing
             # about whether the app came up. Ask the app itself.

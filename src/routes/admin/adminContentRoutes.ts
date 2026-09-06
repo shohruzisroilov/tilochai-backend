@@ -1,7 +1,11 @@
 import { Router, Request, Response } from 'express';
 import z from 'zod';
 import { prisma } from '../../db/prisma.js';
-import { sendGlobalBroadcast } from '../../services/notificationService.js';
+import {
+  getBroadcastJob,
+  isBroadcastRunning,
+  startGlobalBroadcast,
+} from '../../services/broadcastService.js';
 import { parsePagination } from './adminAuth.js';
 import { validateBody, validateQuery, validateParams } from '../../middleware/validate.js';
 
@@ -12,10 +16,35 @@ const broadcastBodySchema = z.object({
   parseMode: z.enum(['HTML', 'Markdown']).optional().default('HTML'),
 });
 
+/**
+ * Queues a broadcast and answers straight away.
+ *
+ * Sending inline held the HTTP request open for the whole run — minutes at a safe send
+ * rate — so the panel's client timed out and the operator was left not knowing whether
+ * anything had gone out, or whether pressing the button again would send it twice. The
+ * job now runs in the background and the panel polls GET /admin/broadcast/status.
+ */
 router.post('/broadcast', validateBody(broadcastBodySchema), async (req: Request, res: Response) => {
   const { message, parseMode } = req.body as { message: string; parseMode: 'HTML' | 'Markdown' };
-  const stats = await sendGlobalBroadcast(message, parseMode);
-  return res.json({ success: true, ...stats });
+
+  if (isBroadcastRunning()) {
+    return res.status(409).json({
+      error: 'A broadcast is already being sent. Wait for it to finish before starting another.',
+      job: getBroadcastJob(),
+    });
+  }
+
+  try {
+    const job = await startGlobalBroadcast(message, parseMode);
+    return res.status(202).json({ success: true, job });
+  } catch (err: any) {
+    return res.status(503).json({ error: err?.message || 'Could not start the broadcast' });
+  }
+});
+
+/** Progress of the running broadcast, or the last finished one within its result window. */
+router.get('/broadcast/status', async (_req: Request, res: Response) => {
+  return res.json({ job: getBroadcastJob() });
 });
 
 const reviewsQuerySchema = z.object({

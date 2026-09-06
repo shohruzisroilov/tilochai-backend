@@ -1,31 +1,17 @@
 import { PrismaClient } from '@prisma/client';
-import argon2 from 'argon2';
 import { clearSettingsCache } from '../services/settingsService.js';
 
 export const prisma = new PrismaClient();
 
-// Add BigInt JSON serialization helper so Fastify JSON responses work seamlessly
+/**
+ * Lets `res.json()` serialise the BigInt columns (telegram_id) instead of throwing.
+ *
+ * Telegram account ids are well inside Number.MAX_SAFE_INTEGER — the largest are around
+ * 2^40 — so the narrowing is lossless for the values this actually sees.
+ */
 (BigInt.prototype as any).toJSON = function () {
   return Number(this);
 };
-
-/**
- * Password hashing helper using argon2 (standard argon2id algorithm)
- */
-export async function hashPassword(password: string): Promise<string> {
-  return argon2.hash(password);
-}
-
-/**
- * Password verification helper using argon2
- */
-export async function verifyPassword(hash: string, plain: string): Promise<boolean> {
-  try {
-    return await argon2.verify(hash, plain);
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Splits a SQL script into the individual statements it is made of.
@@ -229,9 +215,13 @@ export async function ensureDbSchema(): Promise<void> {
         created_at TIMESTAMPTZ DEFAULT NOW(),
         updated_at TIMESTAMPTZ DEFAULT NOW()
       );
-      CREATE INDEX IF NOT EXISTS idx_partner_listings_status_active ON partner_listings(status, is_active, created_at DESC);
-      CREATE INDEX IF NOT EXISTS idx_partner_listings_user ON partner_listings(user_id);
+      -- Only the partial one is created here. The other two duplicated
+      -- @@index([status, isActive, createdAt]) and @@index([userId]) in schema.prisma
+      -- under different names, so every write to this table maintained each key twice.
+      -- Prisma cannot express a WHERE clause on an index, which is why this one stays.
       CREATE INDEX IF NOT EXISTS idx_partner_listings_pending ON partner_listings(created_at DESC) WHERE status = 'pending';
+      DROP INDEX IF EXISTS idx_partner_listings_status_active;
+      DROP INDEX IF EXISTS idx_partner_listings_user;
     `);
     try {
       await prisma.$executeRawUnsafe(
@@ -260,10 +250,11 @@ export async function ensureDbSchema(): Promise<void> {
             AND reported_id IS NOT NULL
             AND session_id IS NOT NULL;
       `);
-      await prisma.$executeRawUnsafe(`
-        CREATE INDEX IF NOT EXISTS idx_reports_reported_created
-          ON reports (reported_id, created_at DESC);
-      `);
+      // Report.@@index([reportedId, createdAt]) in schema.prisma covers this — the
+      // two were the same key under different names, so every report written
+      // maintained both. Postgres reads an ascending index backwards at no cost, so
+      // the DESC here bought nothing either.
+      await prisma.$executeRawUnsafe(`DROP INDEX IF EXISTS idx_reports_reported_created;`);
     } catch (err: any) {
       console.error('[DB] Report dedupe index warning:', err?.message);
     }
@@ -335,6 +326,20 @@ export async function ensureDbSchema(): Promise<void> {
     } catch (err: any) {
       console.error('[DB] Gemini settings cleanup warning:', err?.message);
     }
+
+    // See migrations/044_index_coverage.sql. That file is documentation — nothing
+    // executes the migrations directory — so the drops it describes have to happen
+    // here to actually take effect on a long-lived database.
+    //
+    // `prisma db push` already removes the non-partial ones it knows are absent from
+    // the schema; these are the stragglers it leaves behind, now superseded by
+    // Session.@@index([userAId, endedAt]) and @@index([userBId, endedAt]).
+    await runScript('drop superseded 009 indexes', `
+      DROP INDEX IF EXISTS idx_sessions_ended;
+      DROP INDEX IF EXISTS idx_ratings_rated;
+      DROP INDEX IF EXISTS idx_app_reviews_approved;
+      DROP INDEX IF EXISTS idx_sessions_status_started;
+    `);
 
     clearSettingsCache();
     console.log('[DB] Schema auto-migration checked successfully');
