@@ -145,46 +145,46 @@ interface MatchPingVars {
  */
 const MATCH_PING_TEMPLATES = [
   ({ recipientName, seekerLevel }: MatchPingVars) =>
-    `<b>${recipientName}</b>, up for a chat?\n\n` +
+    `<b>${recipientName}</b>, do you want to talk now?\n\n` +
     `Someone is online and looking for a partner.\n\n` +
     `<b>Level:</b> ${seekerLevel}\n\n` +
     `Ready to join?`,
 
   ({ recipientName, seekerLevel }: MatchPingVars) =>
-    `Another learner is practicing English right now.\n\n` +
-    `<b>${recipientName}</b>, they are hoping someone will join.\n\n` +
+    `Another learner is practising English right now.\n\n` +
+    `<b>${recipientName}</b>, they are waiting for a partner.\n\n` +
     `<b>Level:</b> ${seekerLevel}\n\n` +
-    `Ready to chat?`,
+    `Ready to talk?`,
 
   ({ recipientName, seekerLevel }: MatchPingVars) =>
-    `<b>${recipientName}</b> — you've got a match waiting!\n\n` +
-    `Someone is hoping you'll join.\n\n` +
+    `<b>${recipientName}</b>, a partner is waiting for you.\n\n` +
+    `Someone wants to talk right now.\n\n` +
     `<b>Level:</b> ${seekerLevel}\n\n` +
-    `Wanna practice?`,
+    `Would you like to join?`,
 
   ({ recipientName, seekerLevel }: MatchPingVars) =>
-    `Practice makes perfect, <b>${recipientName}</b>.\n\n` +
-    `Someone is ready when you are.\n\n` +
+    `Five minutes of English, <b>${recipientName}</b>?\n\n` +
+    `Someone is ready to talk with you.\n\n` +
     `<b>Level:</b> ${seekerLevel}\n\n` +
-    `You in?`,
+    `Shall we start?`,
 
   ({ recipientName, seekerLevel }: MatchPingVars) =>
-    `Got 5 minutes?\n\n` +
-    `Someone wants to practice with you, <b>${recipientName}</b>.\n\n` +
+    `Do you have 5 minutes?\n\n` +
+    `Someone wants to practise with you, <b>${recipientName}</b>.\n\n` +
     `<b>Level:</b> ${seekerLevel}\n\n` +
     `Join now?`,
 
   ({ recipientName, seekerLevel }: MatchPingVars) =>
-    `Hey <b>${recipientName}</b>!\n\n` +
-    `Someone is looking for a partner just like you.\n\n` +
+    `Hello <b>${recipientName}</b>!\n\n` +
+    `Someone is looking for a partner at your level.\n\n` +
     `<b>Level:</b> ${seekerLevel}\n\n` +
     `Ready to join?`,
 
   ({ recipientName, seekerLevel }: MatchPingVars) =>
-    `Yo <b>${recipientName}</b>!\n\n` +
-    `Someone just started looking for a partner.\n\n` +
+    `<b>${recipientName}</b>, someone has just started looking for a partner.\n\n` +
+    `They are waiting now.\n\n` +
     `<b>Level:</b> ${seekerLevel}\n\n` +
-    `Don't leave them hanging`,
+    `Please do not keep them waiting`,
 ];
 
 export function getLevelLabel(level?: number): string {

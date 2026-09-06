@@ -26,7 +26,7 @@ const INACTIVE_TEMPLATES = [
     `Hi <b>${name}</b>! Five minutes today is enough to start again`,
   ({ name, days }: { name: string; days: number }) =>
     `<b>${days} days</b> without a single talk.\n\n` +
-    `<b>${name}</b>, speak for five minutes today and get back on track`,
+    `<b>${name}</b>, speak for five minutes today and start again`,
   ({ name, days }: { name: string; days: number }) =>
     `<b>${name}</b>, do you still want to speak English freely?\n\n` +
     `Your last talk was <b>${days} days ago</b>. One minute today is better than none`,
@@ -102,7 +102,7 @@ async function sendWeeklySummary() {
 
     const chase = !ahead
       ? `You are <b>#1</b> this week!\n` +
-        `Somebody wants your place. Do not give it`
+        `Other people want your place. Keep it`
       : gap > 0
         ? `<b>#${row.rank - 1}</b> has <b>${formatTime(ahead.minutes)}</b>.\n` +
           `Only <b>${formatTime(gap)}</b> more and you pass them!\n\n` +
@@ -133,15 +133,15 @@ async function sendWeeklySummary() {
 
 const PRIME_TEMPLATES = [
   ({ name, hours }: { name: string; hours: string }) =>
-    `<b>Speaking prime time is on.</b>\n\n` +
-    `Hi <b>${name}</b>! Everyone practises at ${hours}. This is the best hour to find a partner.\n\n` +
+    `<b>The busy hour has started.</b>\n\n` +
+    `Hi <b>${name}</b>! Most people practise at ${hours}. This is the best time to find a partner.\n\n` +
     `Even one minute counts`,
   ({ name, hours }: { name: string; hours: string }) =>
-    `<b>${name}</b>, prime time has started.\n\n` +
+    `<b>${name}</b>, the busy hour has started.\n\n` +
     `${hours} every day — that is when people are here.\n\n` +
     `Open the app and speak`,
   ({ name, hours }: { name: string; hours: string }) =>
-    `<b>${name}</b>, prime time is running now (${hours}).\n\n` +
+    `<b>${name}</b>, the busy hour is running now (${hours}).\n\n` +
     `Join the queue and speak English for five minutes`,
 ];
 
@@ -199,7 +199,7 @@ const STREAK_TEMPLATES = [
   ({ name, streak, hoursLeft }: { name: string; streak: number; hoursLeft: number }) =>
     `Your <b>${streak}-day streak</b> ends tonight.\n\n` +
     `<b>${name}</b>, you have not spoken today. <b>${hoursLeft} hours</b> left\n\n` +
-    `One minute keeps it alive`,
+    `One minute keeps it going`,
   ({ name, streak }: { name: string; streak: number; hoursLeft?: number }) =>
     `<b>${streak} days</b> in a row — and today is still empty.\n\n` +
     `<b>${name}</b>, a short talk is enough to keep the streak`,
