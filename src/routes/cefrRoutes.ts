@@ -183,10 +183,11 @@ router.post('/tests', async (req: Request, res: Response) => {
       // statement, so parallel requests cannot both pass.
       const claimed = await tryConsumeCefrQuota(user);
       if (!claimed) {
+        const q = await cefrQuota(user);
         return res.status(403).json({
           error: user.isPremium
-            ? 'Bugungi CEFR Mock limiti tugadi (Kunlik limit: 3/3).'
-            : 'CEFR Mock bepul limiti tugadi (3/3). Cheksiz imtihon uchun Premium ga o\'ting!',
+            ? `You have used all ${q.limit} of today's Multilevel tests. They come back tomorrow.`
+            : `You have used your ${q.limit} free Multilevel tests. Get Premium for more tests every day.`,
           limitReached: true,
         });
       }

@@ -220,8 +220,8 @@ router.post('/tests', validateBody(createTestSchema as any), async (req: Request
         const q = await quota(user);
         return res.status(403).json({
           error: user.isPremium
-            ? `Bugungi IELTS Mock limiti tugadi (Kunlik limit: ${q.limit}/${q.limit}).`
-            : `IELTS Mock bepul limiti tugadi (${q.limit}/${q.limit}). Cheksiz imtihon uchun Premium ga o\'ting!`,
+            ? `You have used all ${q.limit} of today's IELTS tests. They come back tomorrow.`
+            : `You have used your ${q.limit} free IELTS tests. Get Premium for more tests every day.`,
           limitReached: true,
         });
       }
