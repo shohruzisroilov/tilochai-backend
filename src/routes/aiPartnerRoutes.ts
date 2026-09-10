@@ -2,11 +2,27 @@ import express, { Router, Response, Request } from 'express';
 import { authMiddleware } from '../middleware/auth.js';
 import {
   processAIPartnerTurn,
+  streamAIPartnerTurn,
+  transcribeTurn,
+  extractVocab,
   generateTTSAudio,
   isAIEnabled,
   summariseSession,
   recentSummaries,
 } from '../services/aiPartnerService.js';
+import {
+  listConversations,
+  createConversation,
+  getConversation,
+  deleteConversation,
+  renameConversation,
+  appendMessage,
+  contextFor,
+  autoTitle,
+  isEmptyThread,
+  conversationMeta,
+  prepareRegeneration,
+} from '../services/aiConversationService.js';
 import { getSettingIntSync } from '../services/settingsService.js';
 import { getExaminerVoice } from '../services/openaiClient.js';
 import { countedMinutes, MAX_COUNTED_MINUTES } from '../services/sessionDuration.js';
@@ -42,24 +58,18 @@ router.post(
   turnBodyParser,
   async (req: Request, res: Response) => {
     try {
-      const userId = (req as any).user?.userId || (req as any).user?.id || (req as any).userId;
+      const userId = callerId(req);
 
       let dbUser: any = null;
       if (userId) {
         dbUser = await prisma.user.findUnique({ where: { id: userId } });
-        if (dbUser && !dbUser.isPremium) {
-          const todayStr = new Date().toISOString().slice(0, 10);
-          const resetStr = getDailyResetDateString(dbUser.dailyResetAt);
-          const usedMinutes = resetStr === todayStr ? (dbUser.dailyMinutes || 0) : 0;
-          const dailyLimit = getSettingIntSync('daily_free_minutes');
-          if (usedMinutes >= dailyLimit) {
-            return res.status(403).json({
-              ok: false,
-              limitReached: true,
-              error: 'Daily free practice limit reached. Upgrade to Premium for unlimited talking.',
-              message: 'Daily free practice limit reached. Upgrade to Premium for unlimited talking.',
-            });
-          }
+        if (await limitReached(dbUser)) {
+          return res.status(403).json({
+            ok: false,
+            limitReached: true,
+            error: LIMIT_MESSAGE,
+            message: LIMIT_MESSAGE,
+          });
         }
       }
 
@@ -105,6 +115,307 @@ router.post(
         error: err?.message || 'Suhbatdosh AI is currently unavailable. Please try again shortly.',
         message: err?.message || 'Suhbatdosh AI is currently unavailable. Please try again shortly.',
       });
+    }
+  }
+);
+
+/** Every route below asks the same two questions of the caller. */
+function callerId(req: Request): string | null {
+  return (req as any).user?.userId || (req as any).user?.id || (req as any).userId || null;
+}
+
+/**
+ * Whether this user has spent today's free practice allowance.
+ *
+ * Premium accounts are never limited. The check reads the reset date rather than
+ * trusting the counter: a stale `daily_minutes` from yesterday must not lock someone
+ * out of today.
+ */
+async function limitReached(dbUser: any): Promise<boolean> {
+  if (!dbUser || dbUser.isPremium) return false;
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const resetStr = getDailyResetDateString(dbUser.dailyResetAt);
+  const usedMinutes = resetStr === todayStr ? (dbUser.dailyMinutes || 0) : 0;
+  return usedMinutes >= getSettingIntSync('daily_free_minutes');
+}
+
+const LIMIT_MESSAGE =
+  'Daily free practice limit reached. Upgrade to Premium for unlimited talking.';
+
+// ─── Saved conversations ───────────────────────────────────────────────────
+//
+// The history list, and the thread behind each row. A conversation id is a uuid, but
+// that is obscurity rather than ownership, so every one of these is scoped by the
+// caller's user id inside the service rather than trusting the id in the URL.
+
+router.get(
+  ['/conversations', '/ai-partner/conversations'],
+  authMiddleware,
+  async (req: Request, res: Response) => {
+    try {
+      const userId = callerId(req);
+      if (!userId) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+      const conversations = await listConversations(userId);
+      return res.json({ ok: true, conversations });
+    } catch (err: any) {
+      console.error('[ai-conversations-list]', err?.message || err);
+      return res.status(500).json({ ok: false, error: 'Failed to load conversations' });
+    }
+  }
+);
+
+router.post(
+  ['/conversations', '/ai-partner/conversations'],
+  authMiddleware,
+  async (req: Request, res: Response) => {
+    try {
+      const userId = callerId(req);
+      if (!userId) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+      const topic = typeof req.body?.topic === 'string' ? req.body.topic.trim() : null;
+      const conversation = await createConversation(userId, topic || null);
+      return res.json({ ok: true, conversation });
+    } catch (err: any) {
+      console.error('[ai-conversations-create]', err?.message || err);
+      return res.status(500).json({ ok: false, error: 'Failed to start a new chat' });
+    }
+  }
+);
+
+router.get(
+  ['/conversations/:id', '/ai-partner/conversations/:id'],
+  authMiddleware,
+  async (req: Request, res: Response) => {
+    try {
+      const userId = callerId(req);
+      if (!userId) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+      const conversation = await getConversation(userId, req.params.id);
+      if (!conversation) return res.status(404).json({ ok: false, error: 'Conversation not found' });
+      return res.json({ ok: true, conversation });
+    } catch (err: any) {
+      console.error('[ai-conversations-get]', err?.message || err);
+      return res.status(500).json({ ok: false, error: 'Failed to load the conversation' });
+    }
+  }
+);
+
+router.patch(
+  ['/conversations/:id', '/ai-partner/conversations/:id'],
+  authMiddleware,
+  async (req: Request, res: Response) => {
+    try {
+      const userId = callerId(req);
+      if (!userId) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+      const title = String(req.body?.title || '').trim();
+      if (!title) return res.status(400).json({ ok: false, error: 'title is required' });
+      const renamed = await renameConversation(userId, req.params.id, title);
+      if (!renamed) return res.status(404).json({ ok: false, error: 'Conversation not found' });
+      return res.json({ ok: true });
+    } catch (err: any) {
+      console.error('[ai-conversations-rename]', err?.message || err);
+      return res.status(500).json({ ok: false, error: 'Failed to rename the conversation' });
+    }
+  }
+);
+
+router.delete(
+  ['/conversations/:id', '/ai-partner/conversations/:id'],
+  authMiddleware,
+  async (req: Request, res: Response) => {
+    try {
+      const userId = callerId(req);
+      if (!userId) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+      const deleted = await deleteConversation(userId, req.params.id);
+      if (!deleted) return res.status(404).json({ ok: false, error: 'Conversation not found' });
+      return res.json({ ok: true });
+    } catch (err: any) {
+      console.error('[ai-conversations-delete]', err?.message || err);
+      return res.status(500).json({ ok: false, error: 'Failed to delete the conversation' });
+    }
+  }
+);
+
+/**
+ * Speech to text on its own.
+ *
+ * Voice mode puts the user's own words on screen before the reply exists, so the two
+ * halves of a spoken turn are two requests now rather than one: this, then the stream
+ * below. Splitting them is what lets the caption appear while the partner is still
+ * thinking.
+ */
+router.post(
+  ['/transcribe', '/ai-partner/transcribe'],
+  authMiddleware,
+  turnBodyParser,
+  async (req: Request, res: Response) => {
+    try {
+      const { audioBase64, audioMimeType } = req.body || {};
+      if (!audioBase64) return res.status(400).json({ ok: false, error: 'audioBase64 is required' });
+
+      const userId = callerId(req);
+      const dbUser = userId
+        ? await prisma.user.findUnique({ where: { id: userId } }).catch(() => null)
+        : null;
+      if (await limitReached(dbUser)) {
+        return res
+          .status(403)
+          .json({ ok: false, limitReached: true, error: LIMIT_MESSAGE, message: LIMIT_MESSAGE });
+      }
+
+      const result = await transcribeTurn(String(audioBase64), audioMimeType || 'audio/webm');
+      return res.json({ ok: true, ...result });
+    } catch (err: any) {
+      const isSpeechError = /No speech detected|Speech recognition/i.test(err?.message || '');
+      return res.status(isSpeechError ? 400 : 503).json({
+        ok: false,
+        error: err?.message || 'Could not hear that. Please try again.',
+      });
+    }
+  }
+);
+
+/**
+ * One turn of the conversation, streamed back as server-sent events.
+ *
+ * Event types:
+ *   meta      — ids assigned to this turn, sent before any text
+ *   delta     — one chunk of the reply, as it is generated
+ *   sentence  — a finished sentence with its audio, voice mode only
+ *   vocab     — the word worth keeping from this reply, if any
+ *   title     — the thread's generated name, after the first exchange
+ *   done      — the full reply text, once
+ *   error     — something went wrong; the stream ends after this
+ *
+ * The response is not JSON, so an error after the headers are out cannot be a status
+ * code — it goes down the stream as an `error` event and the client shows it in place
+ * of the reply.
+ */
+router.post(
+  ['/stream', '/ai-partner/stream'],
+  authMiddleware,
+  async (req: Request, res: Response) => {
+    const userId = callerId(req);
+    if (!userId) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+
+    const dbUser = await prisma.user.findUnique({ where: { id: userId } }).catch(() => null);
+    if (await limitReached(dbUser)) {
+      return res.status(403).json({ ok: false, limitReached: true, error: LIMIT_MESSAGE, message: LIMIT_MESSAGE });
+    }
+
+    const regenerating = req.body?.regenerate === true;
+    const bodyText = String(req.body?.text || '').trim();
+    if (!bodyText && !regenerating) {
+      return res.status(400).json({ ok: false, error: 'text is required' });
+    }
+
+    const conversationId = String(req.body?.conversationId || '').trim();
+    const conversation = conversationId ? await conversationMeta(userId, conversationId) : null;
+    if (!conversation) {
+      return res.status(404).json({ ok: false, error: 'Conversation not found' });
+    }
+
+    const speakSentences = req.body?.voice === true;
+    const isVoiceTurn = speakSentences;
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    // nginx buffers proxied responses by default, which holds every token until the
+    // reply is finished — the exact thing streaming exists to avoid.
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const send = (event: string, data: any) => {
+      if (res.writableEnded) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    // A client that navigates away mid-reply should stop the generation, not pay for
+    // the rest of it into a socket nobody is reading.
+    //
+    // Watched on the response, not the request. Since Node 16 the request emits
+    // 'close' as soon as its body has been read — milliseconds in, on every single
+    // call — so listening there aborted every reply after its first token. The
+    // response emits 'close' once, at the real end, and `writableFinished` is what
+    // separates "the reply was delivered" from "the client hung up".
+    const abort = new AbortController();
+    res.on('close', () => {
+      if (!res.writableFinished) abort.abort();
+    });
+
+    try {
+      let userText = bodyText;
+      let history: Array<{ role: 'user' | 'assistant'; content: string }>;
+      let firstTurn = false;
+
+      if (regenerating) {
+        const rewound = await prepareRegeneration(conversationId);
+        if (!rewound) {
+          send('error', { error: 'There is nothing to try again.' });
+          return res.end();
+        }
+        userText = rewound.userText;
+        history = rewound.history;
+        send('meta', { conversationId, regenerated: true });
+      } else {
+        [firstTurn, history] = await Promise.all([
+          isEmptyThread(conversationId),
+          contextFor(conversationId),
+        ]);
+        const userMessage = await appendMessage(conversationId, 'user', userText, isVoiceTurn);
+        send('meta', { userMessageId: userMessage.id, conversationId });
+      }
+
+      // Only the first turn reads the memory of past sessions — after that the thread
+      // itself carries the context, and re-reading it every turn is wasted tokens.
+      const summaries = firstTurn ? await recentSummaries(userId) : [];
+
+      const reply = await streamAIPartnerTurn(
+        {
+          userText,
+          history,
+          userLevel: req.body?.userLevel || dbUser?.level || 'b1',
+          userName: dbUser?.displayName || null,
+          recentSummaries: summaries,
+          topic: conversation?.topic || null,
+          speakSentences,
+          signal: abort.signal,
+        },
+        {
+          onDelta: (delta) => send('delta', { delta }),
+          onSentence: speakSentences
+            ? (sentence, audioUrl) => send('sentence', { sentence, audioUrl })
+            : undefined,
+        }
+      );
+
+      if (!reply) {
+        send('error', { error: 'The reply came back empty. Please try again.' });
+        return res.end();
+      }
+
+      const assistantMessage = await appendMessage(conversationId, 'assistant', reply, isVoiceTurn);
+      send('done', { text: reply, assistantMessageId: assistantMessage.id });
+
+      // Both of these are extras that the reply does not wait on, and neither is worth
+      // failing the turn over — they are sent if they arrive before the client hangs up.
+      // A client that has already gone (a stopped reply, or a voice turn talked over)
+      // gets neither: they are two more paid calls for output nobody will read.
+      if (abort.signal.aborted) return res.end();
+
+      const [vocab, title] = await Promise.all([
+        extractVocab(reply, req.body?.userLevel || dbUser?.level),
+        firstTurn ? autoTitle(conversationId, userText) : Promise.resolve(null),
+      ]);
+      if (vocab) send('vocab', { vocab });
+      if (title) send('title', { title });
+
+      return res.end();
+    } catch (err: any) {
+      console.error('[ai-partner-stream]', err?.message || err);
+      send('error', {
+        error: err?.message || 'Suhbatdosh AI is currently unavailable. Please try again shortly.',
+      });
+      return res.end();
     }
   }
 );

@@ -349,6 +349,175 @@ export async function chatText(opts: {
   throw lastErr || new OpenAiError('Chat text failed', 500);
 }
 
+/**
+ * Chat completion delivered token by token.
+ *
+ * The AI partner's reply used to arrive whole, after the whole thing had been
+ * generated — three or four seconds of a blank screen for two sentences. The tokens
+ * are already produced incrementally by the API; this hands them on as they land, so
+ * the reply starts appearing about as fast as a person starts talking.
+ *
+ * Returns the full text once the stream closes, so callers that also need to store or
+ * summarise the reply do not have to reassemble it themselves. `onDelta` may be called
+ * many times per sentence, and an aborted `signal` ends the stream cleanly with
+ * whatever had arrived by then rather than throwing.
+ */
+export async function chatStream(
+  opts: {
+    messages: ChatMessage[];
+    model?: string;
+    maxTokens?: number;
+    temperature?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  },
+  onDelta: (delta: string) => void
+): Promise<string> {
+  const requestedModel = opts.model || (await getChatModel());
+
+  let lastErr: any = null;
+
+  for (const model of candidatesFor(requestedModel)) {
+    try {
+      return await streamOnce(model, opts, onDelta);
+    } catch (err: any) {
+      lastErr = err;
+      if (isModelUnusable(err) && model !== DEFAULT_CHAT_MODEL) {
+        unavailableModels.add(model);
+        console.warn(
+          `[openai] chat model "${model}" unusable for streaming (${err?.status}) — ` +
+            `falling back to "${DEFAULT_CHAT_MODEL}"`
+        );
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw lastErr || new OpenAiError('Chat stream failed', 500);
+}
+
+/**
+ * One attempt at a streamed completion.
+ *
+ * Split out of chatStream so the model fallback above reads as a loop over candidates
+ * rather than a loop wrapped around eighty lines of parsing. The timeout here guards
+ * the time to the *first* token only — once tokens are flowing, an abort would cut a
+ * reply mid-sentence, and the caller's own signal is what should end it.
+ */
+async function streamOnce(
+  model: string,
+  opts: {
+    messages: ChatMessage[];
+    maxTokens?: number;
+    temperature?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  },
+  onDelta: (delta: string) => void
+): Promise<string> {
+  const { key } = await resolveKey();
+  if (!key) throw new OpenAiError('OpenAI API key is not configured', 401);
+
+  const controller = new AbortController();
+  const abortUpstream = () => controller.abort();
+  opts.signal?.addEventListener('abort', abortUpstream, { once: true });
+
+  let firstTokenTimer: NodeJS.Timeout | null = setTimeout(
+    () => controller.abort(),
+    opts.timeoutMs ?? 30_000
+  );
+  const clearFirstTokenTimer = () => {
+    if (firstTokenTimer) {
+      clearTimeout(firstTokenTimer);
+      firstTokenTimer = null;
+    }
+  };
+
+  try {
+    const res = await fetch(`${API}/chat/completions`, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...completionParams(model, {
+          maxTokens: opts.maxTokens ?? 300,
+          temperature: opts.temperature ?? 0.7,
+        }),
+        messages: opts.messages,
+        stream: true,
+      }),
+    });
+
+    if (!res.ok || !res.body) {
+      const body = await res.text().catch(() => '');
+      let detail = body.slice(0, 400);
+      try {
+        detail = JSON.parse(body)?.error?.message || detail;
+      } catch {
+        /* keep the raw body */
+      }
+      throw new OpenAiError(detail || 'Stream failed to open', res.status);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let full = '';
+
+    while (true) {
+      let chunk;
+      try {
+        chunk = await reader.read();
+      } catch (err: any) {
+        // An abort after tokens have already arrived is the caller stopping the reply,
+        // not a failure — hand back what was said before the stop.
+        if (opts.signal?.aborted && full) break;
+        throw err;
+      }
+      if (chunk.done) break;
+
+      // Carriage returns are stripped so the frame separator is always "\n\n",
+      // whatever a proxy in between decided to use for line endings.
+      buffer += decoder.decode(chunk.value, { stream: true }).replace(/\r/g, '');
+
+      // SSE frames are separated by a blank line; a frame can straddle two reads, so
+      // only whole ones are taken and the remainder stays in the buffer.
+      let split = buffer.indexOf('\n\n');
+      while (split !== -1) {
+        const frame = buffer.slice(0, split);
+        buffer = buffer.slice(split + 2);
+        split = buffer.indexOf('\n\n');
+
+        for (const line of frame.split('\n')) {
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+
+          try {
+            const parsed = JSON.parse(payload);
+            const delta = parsed?.choices?.[0]?.delta?.content;
+            if (typeof delta === 'string' && delta) {
+              clearFirstTokenTimer();
+              full += delta;
+              onDelta(delta);
+            }
+          } catch {
+            // A frame that does not parse is not worth killing the reply over.
+          }
+        }
+      }
+
+      if (opts.signal?.aborted) break;
+    }
+
+    return full;
+  } finally {
+    clearFirstTokenTimer();
+    opts.signal?.removeEventListener('abort', abortUpstream);
+  }
+}
+
 export interface Transcript {
   text: string;
   /** Seconds of audio, as reported by the model. */

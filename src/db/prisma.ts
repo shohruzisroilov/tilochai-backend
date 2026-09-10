@@ -327,6 +327,29 @@ export async function ensureDbSchema(): Promise<void> {
       console.error('[DB] Gemini settings cleanup warning:', err?.message);
     }
 
+    // See migrations/045_ai_conversations.sql — the AI partner's threads, so a
+    // conversation survives closing the mini app instead of existing only in the tab
+    // it happened in.
+    await runScript('ai conversations', `
+      CREATE TABLE IF NOT EXISTS ai_conversations (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        title VARCHAR(120),
+        topic VARCHAR(120),
+        last_message_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS ai_messages (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        conversation_id UUID NOT NULL REFERENCES ai_conversations(id) ON DELETE CASCADE,
+        role VARCHAR(10) NOT NULL,
+        content TEXT NOT NULL,
+        is_voice BOOLEAN NOT NULL DEFAULT FALSE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+
     // See migrations/044_index_coverage.sql. That file is documentation — nothing
     // executes the migrations directory — so the drops it describes have to happen
     // here to actually take effect on a long-lived database.

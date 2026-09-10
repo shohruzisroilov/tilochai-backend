@@ -3,6 +3,7 @@ import { prisma } from '../db/prisma.js';
 import {
   chatJSON,
   chatText,
+  chatStream,
   transcribeAudio,
   speak,
   isAiEnabled as openAiEnabled,
@@ -56,7 +57,14 @@ export interface TurnContext {
   struggling?: boolean;
 }
 
-function buildLevelSystemPrompt(ctx: TurnContext): string {
+/**
+ * `format: 'json'` asks for the reply wrapped in an object alongside an optional vocab
+ * entry — the shape the one-shot endpoint has always returned. The streaming endpoint
+ * asks for `'text'` instead: a reply that only becomes valid JSON on its last character
+ * cannot be shown to anyone while it is arriving, which is the entire point of
+ * streaming. Vocabulary is pulled out afterwards there, by extractVocab().
+ */
+function buildLevelSystemPrompt(ctx: TurnContext, format: 'json' | 'text' = 'json'): string {
   const levelInfo = mapLevelToCEFR(ctx.userLevel);
 
   const memory = ctx.recentSummaries?.length
@@ -98,7 +106,10 @@ RULES:
   The person should be doing most of the talking, not you.
 - Always end with something that invites them to keep talking.
 - ALWAYS speak in English.${name}${memory}${topic}${scaffold}
+${format === 'json' ? jsonEnvelopeInstruction : textReplyInstruction}`;
+}
 
+const jsonEnvelopeInstruction = `
 Reply with a JSON object and nothing else, in this exact shape:
 {"aiResponse":"your natural English reply","vocab":{"word":"","meaning":"","example":""}}
 
@@ -107,7 +118,11 @@ genuinely new or useful at this level, and put that same word there with a short
 plain-English meaning and one example sentence. Omit the key entirely otherwise.
 Never mention the vocab entry in aiResponse.
 `;
-}
+
+const textReplyInstruction = `
+Reply with your spoken words only — no JSON, no labels, no quotation marks around the
+whole reply, no stage directions.
+`;
 
 export async function isAIEnabled(): Promise<boolean> {
   return openAiEnabled();
@@ -154,12 +169,7 @@ export async function processAIPartnerTurn(options: {
 
   const history = options.history || [];
 
-  // Three consecutive answers under five words is the signal that someone has run out
-  // of things to say, rather than one short reply that just happened to be short.
-  const recentUserTurns = history.filter((h) => h.role === 'user').slice(-2).map((h) => h.content);
-  const struggling =
-    recentUserTurns.length === 2 &&
-    [...recentUserTurns, userText].every((txt) => txt.trim().split(/\s+/).filter(Boolean).length < 5);
+  const struggling = isStruggling(history, userText);
 
   const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
     {
@@ -219,6 +229,249 @@ export async function processAIPartnerTurn(options: {
   if (audioUrl) result.audioUrl = audioUrl;
 
   return result;
+}
+
+/**
+ * Transcribes one spoken turn.
+ *
+ * Voice mode needs the words back on their own, before the reply exists: the user's
+ * sentence goes on screen straight away while the partner is still thinking about it,
+ * which is what makes the wait feel like a conversation rather than a loading bar.
+ */
+export async function transcribeTurn(
+  audioBase64: string,
+  mimeType = 'audio/webm'
+): Promise<{ text: string; wordsPerMinute: number; longPauses: number; clarity: number | null }> {
+  if (!(await isAIEnabled())) {
+    throw new Error('AI Partner is currently disabled by Admin or missing API keys.');
+  }
+
+  const audio = Buffer.from(audioBase64, 'base64');
+  const transcript = await transcribeAudio(audio, mimeType, { language: 'en' });
+  const text = transcript.text.trim();
+
+  if (!text) {
+    throw new Error('No speech detected. Please speak clearly into the microphone.');
+  }
+
+  return {
+    text,
+    wordsPerMinute: transcript.wordsPerMinute,
+    longPauses: transcript.longPauses,
+    clarity: transcript.clarity,
+  };
+}
+
+/**
+ * True when the last few answers have all been very short — someone who has run out of
+ * things to say, rather than one reply that just happened to be brief. Three in a row
+ * is the bar, so a single "yes" does not trigger the easier questions.
+ */
+export function isStruggling(
+  history: Array<{ role: 'user' | 'assistant'; content: string }>,
+  latest: string
+): boolean {
+  const recent = history.filter((h) => h.role === 'user').slice(-2).map((h) => h.content);
+  return (
+    recent.length === 2 &&
+    [...recent, latest].every((txt) => txt.trim().split(/\s+/).filter(Boolean).length < 5)
+  );
+}
+
+/**
+ * Titles and abbreviations whose full stop does not end a sentence.
+ *
+ * Kept short on purpose: every entry here is a case where the partner would otherwise
+ * stop mid-thought and read out a two-word fragment, and the list only has to cover
+ * what turns up in conversational English.
+ */
+const ABBREVIATIONS = new Set([
+  'mr', 'mrs', 'ms', 'dr', 'prof', 'st', 'jr', 'sr',
+  'vs', 'etc', 'approx', 'no', 'fig', 'dept', 'est',
+]);
+
+/**
+ * Peels finished sentences off a growing buffer.
+ *
+ * A sentence only ends where its punctuation is followed by something else, which is
+ * what separates the end of "I agree." from the middle of "3.5 hours". Punctuation
+ * alone is not enough, though — "Mr. Smith" clears that bar and is still one sentence —
+ * so a full stop after a title or an initial is not treated as a boundary either.
+ *
+ * Whatever has not yet been settled comes back as `rest`, to be carried into the next
+ * chunk. Getting this wrong is audible: the partner speaks each sentence as it lands,
+ * so a bad split is a fragment read aloud on its own.
+ */
+export function takeCompleteSentences(buffer: string): { sentences: string[]; rest: string } {
+  const boundary = /([.!?]+)["'\u2019\u201d)\]]*\s/g;
+  const sentences: string[] = [];
+
+  let cut = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = boundary.exec(buffer)) !== null) {
+    if (match[1] === '.' && !endsSentence(buffer.slice(cut, match.index))) continue;
+
+    const end = match.index + match[0].length;
+    const sentence = buffer.slice(cut, end).trim();
+    if (sentence) sentences.push(sentence);
+    cut = end;
+  }
+
+  return { sentences, rest: buffer.slice(cut) };
+}
+
+/** False when the full stop about to be cut on belongs to a title or an initial. */
+function endsSentence(before: string): boolean {
+  const lastWord = /([A-Za-z]+)$/.exec(before)?.[1];
+  if (!lastWord) return true;
+  // A lone letter is an initial — "J. K. Rowling", "e.g.", "Ph.D."
+  if (lastWord.length === 1) return false;
+  return !ABBREVIATIONS.has(lastWord.toLowerCase());
+}
+
+export interface StreamTurnOptions {
+  userText: string;
+  history: Array<{ role: 'user' | 'assistant'; content: string }>;
+  userLevel?: string | number;
+  userName?: string | null;
+  recentSummaries?: string[];
+  topic?: string | null;
+  /** Voice mode: synthesise each sentence as it completes instead of waiting for the end. */
+  speakSentences?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface StreamTurnHandlers {
+  onDelta: (delta: string) => void;
+  /** One finished sentence, with its audio when the caller asked for speech. */
+  onSentence?: (sentence: string, audioUrl: string | null) => void;
+}
+
+/**
+ * One turn of the conversation, streamed.
+ *
+ * The reply arrives token by token, and — in voice mode — is spoken sentence by
+ * sentence rather than all at once at the end. Waiting for the whole reply before
+ * starting synthesis meant the partner sat silent for the length of the generation
+ * plus the length of the synthesis; this way the first sentence is already playing
+ * while the last is still being written.
+ *
+ * Returns the assembled reply so the caller can store it.
+ */
+export async function streamAIPartnerTurn(
+  options: StreamTurnOptions,
+  handlers: StreamTurnHandlers
+): Promise<string> {
+  if (!(await isAIEnabled())) {
+    throw new Error('AI Partner is currently disabled by Admin or missing API keys.');
+  }
+
+  const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+    {
+      role: 'system',
+      content: buildLevelSystemPrompt(
+        {
+          userLevel: options.userLevel,
+          userName: options.userName,
+          recentSummaries: options.recentSummaries,
+          topic: options.topic,
+          struggling: isStruggling(options.history, options.userText),
+        },
+        'text'
+      ),
+    },
+  ];
+
+  for (const item of options.history.slice(-12)) {
+    messages.push({ role: item.role, content: item.content });
+  }
+  messages.push({ role: 'user', content: options.userText });
+
+  // Sentences are handed off one at a time. `pending` holds the tail that has not
+  // reached a sentence boundary yet; `queue` serialises synthesis so two sentences
+  // cannot come back out of order and be played in the wrong sequence.
+  let pending = '';
+  let queue: Promise<void> = Promise.resolve();
+
+  const flushSentence = (sentence: string) => {
+    const clean = sentence.trim();
+    if (!clean || !handlers.onSentence) return;
+
+    queue = queue.then(async () => {
+      const audioUrl = options.speakSentences
+        ? await speak(formatPhoneticsForTTS(clean)).catch(() => null)
+        : null;
+      handlers.onSentence!(clean, audioUrl);
+    });
+  };
+
+  const full = await chatStream(
+    {
+      messages,
+      maxTokens: 220,
+      temperature: 0.7,
+      signal: options.signal,
+    },
+    (delta) => {
+      handlers.onDelta(delta);
+
+      if (!handlers.onSentence) return;
+
+      const { sentences, rest } = takeCompleteSentences(pending + delta);
+      pending = rest;
+      for (const sentence of sentences) flushSentence(sentence);
+    }
+  );
+
+  if (handlers.onSentence && pending.trim()) flushSentence(pending);
+  await queue;
+
+  return full.trim();
+}
+
+/**
+ * Picks the one word from a finished reply worth keeping.
+ *
+ * The one-shot endpoint gets this for free by asking for JSON, which streaming cannot
+ * do. Rather than drop the vocabulary prompt from the streamed path — the only thing
+ * in a session that a learner takes away with them — it is a second, small call made
+ * after the reply is already on screen, so it costs the user nothing in waiting.
+ *
+ * Returns null freely: most turns should not produce a word, and a failure here is not
+ * worth surfacing.
+ */
+export async function extractVocab(
+  reply: string,
+  userLevel?: string | number
+): Promise<{ word: string; meaning: string; example: string } | null> {
+  const levelInfo = mapLevelToCEFR(userLevel);
+  if (reply.trim().split(/\s+/).length < 8) return null;
+
+  try {
+    const parsed = await chatJSON<{ word?: string; meaning?: string; example?: string }>({
+      messages: [
+        {
+          role: 'system',
+          content:
+            `A ${levelInfo.label} English learner just read the sentence below.\n` +
+            'If it contains ONE word or phrase that is genuinely new or useful at that ' +
+            'level, return it as JSON: {"word":"","meaning":"","example":""} with a short ' +
+            'plain-English meaning and one example sentence.\n' +
+            'If everything in it is ordinary at that level, return {} — that is the ' +
+            'common case, and returning nothing is better than returning a word they know.',
+        },
+        { role: 'user', content: reply.slice(0, 600) },
+      ],
+      maxTokens: 160,
+      temperature: 0.2,
+      timeoutMs: 15_000,
+    });
+
+    return normalizeVocab(parsed);
+  } catch {
+    return null;
+  }
 }
 
 function normalizeVocab(raw: any): { word: string; meaning: string; example: string } | null {
