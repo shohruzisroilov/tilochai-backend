@@ -1,7 +1,8 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'crypto';
-import { validateTelegramInitData } from '../src/middleware/telegram.js';
+import { parseInitData, validateTelegramInitData } from '../src/middleware/telegram.js';
+import appConfig from '../src/config/env.js';
 
 describe('Telegram Auth Validation (validateTelegramInitData)', () => {
   const BOT_TOKEN = '123456789:ABCdefGHIjklMNOpqrsTUVwxyz';
@@ -65,12 +66,56 @@ describe('Telegram Auth Validation (validateTelegramInitData)', () => {
     assert.equal(result?.username, 'shohruz_dev');
   });
 
-  test('returns null if auth_date is older than 24 hours', () => {
+  test('returns null once auth_date is past the configured window', () => {
     const userPayload = { id: 112233, first_name: 'OldUser' };
-    const oldAuthDate = Math.floor(Date.now() / 1000) - (25 * 60 * 60); // 25 hours ago
-    const initData = generateValidInitData(userPayload, oldAuthDate);
-    const result = validateTelegramInitData(initData, BOT_TOKEN);
+    const tooOld = Math.floor(Date.now() / 1000) - (appConfig.initDataMaxAgeSeconds + 3600);
+    const initData = generateValidInitData(userPayload, tooOld);
 
-    assert.equal(result, null);
+    assert.equal(validateTelegramInitData(initData, BOT_TOKEN), null);
+  });
+
+  test('accepts a launch from inside the window', () => {
+    // The window exists so a mini app Telegram resumed from the background still
+    // signs in; anything comfortably inside it has to pass.
+    const userPayload = { id: 445566, first_name: 'Resumed' };
+    const stillValid = Math.floor(Date.now() / 1000) - (appConfig.initDataMaxAgeSeconds - 3600);
+    const initData = generateValidInitData(userPayload, stillValid);
+
+    assert.equal(validateTelegramInitData(initData, BOT_TOKEN)?.id, 445566);
+  });
+
+  describe('parseInitData reasons', () => {
+    test('tells an expired launch apart from a forged one', () => {
+      // The app shows a different screen for each: "reopen the app" against an
+      // expired one, a sign-in failure against anything unsigned. Reporting a
+      // forgery as merely expired would also make the code a way of probing which
+      // fakes are close.
+      const tooOld = Math.floor(Date.now() / 1000) - (appConfig.initDataMaxAgeSeconds + 60);
+      const expired = parseInitData(generateValidInitData({ id: 1 }, tooOld), BOT_TOKEN);
+      assert.equal(expired.ok, false);
+      assert.equal(expired.ok === false && expired.reason, 'expired');
+
+      const forged = parseInitData('auth_date=1600000000&user={}&hash=deadbeef', BOT_TOKEN);
+      assert.equal(forged.ok, false);
+      assert.equal(forged.ok === false && forged.reason, 'bad_hash');
+    });
+
+    test('reports a missing bot token as configuration, not as a bad launch', () => {
+      const result = parseInitData(generateValidInitData({ id: 1 }), '');
+      assert.equal(result.ok === false && result.reason, 'no_token');
+    });
+
+    test('rejects an auth_date far in the future', () => {
+      // Clocks that disagree this badly make the age meaningless in both directions.
+      const ahead = Math.floor(Date.now() / 1000) + 3600;
+      const result = parseInitData(generateValidInitData({ id: 1 }, ahead), BOT_TOKEN);
+      assert.equal(result.ok === false && result.reason, 'expired');
+    });
+
+    test('carries the age back, so the reason can be logged with a number', () => {
+      const result = parseInitData(generateValidInitData({ id: 7 }), BOT_TOKEN);
+      assert.equal(result.ok, true);
+      assert.ok(result.ok === true && result.ageSeconds < 5);
+    });
   });
 });

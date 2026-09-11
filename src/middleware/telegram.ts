@@ -1,6 +1,5 @@
 import crypto from 'crypto';
-
-const MAX_AUTH_AGE_SECONDS = 24 * 60 * 60; // 24 hours
+import appConfig from '../config/env.js';
 
 export interface TelegramInitUser {
   id: number;
@@ -10,18 +9,37 @@ export interface TelegramInitUser {
   photo_url?: string;
 }
 
-export function validateTelegramInitData(initData: string, botToken: string): TelegramInitUser | null {
+/**
+ * Why a launch was refused.
+ *
+ * 'expired' is the one worth telling apart from the rest. It does not mean somebody is
+ * attacking us — it is the ordinary case of a mini app that Telegram kept alive in the
+ * background and then resumed, handing it the initData it was launched with however
+ * long ago. The person did nothing wrong and reopening fixes it, so the app can say so
+ * instead of showing them a sign-in failure they cannot act on.
+ */
+export type InitDataFailure = 'no_token' | 'malformed' | 'bad_hash' | 'expired';
+
+export type InitDataResult =
+  | { ok: true; user: TelegramInitUser; ageSeconds: number }
+  | { ok: false; reason: InitDataFailure; ageSeconds: number | null };
+
+/**
+ * Verifies a Telegram mini app launch.
+ *
+ * The signature is checked first and the age second, so an unsigned payload can never
+ * be reported as merely "expired" — that would turn the reason code into a way of
+ * probing which forgeries are close.
+ */
+export function parseInitData(initData: string, botToken: string): InitDataResult {
   if (!botToken) {
-    console.error('[Telegram] botToken yo\'q');
-    return null;
+    console.error('[Telegram] bot token is not configured');
+    return { ok: false, reason: 'no_token', ageSeconds: null };
   }
 
   const params = new URLSearchParams(initData);
   const hash = params.get('hash');
-  if (!hash) {
-    console.error('[Telegram] hash yo\'q initData\'da');
-    return null;
-  }
+  if (!hash) return { ok: false, reason: 'malformed', ageSeconds: null };
 
   const entries: string[] = [];
   for (const [key, value] of params.entries()) {
@@ -30,48 +48,43 @@ export function validateTelegramInitData(initData: string, botToken: string): Te
   entries.sort();
   const dataCheckString = entries.join('\n');
 
-  const secretKey = crypto
-    .createHmac('sha256', 'WebAppData')
-    .update(botToken)
-    .digest();
-
-  const expectedHash = crypto
-    .createHmac('sha256', secretKey)
-    .update(dataCheckString)
-    .digest('hex');
+  const secretKey = crypto.createHmac('sha256', 'WebAppData').update(botToken).digest();
+  const expectedHash = crypto.createHmac('sha256', secretKey).update(dataCheckString).digest('hex');
 
   const expectedBuf = Buffer.from(expectedHash, 'hex');
   const actualBuf = Buffer.from(hash, 'hex');
   if (expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(expectedBuf, actualBuf)) {
-    console.error('[Telegram] HMAC mismatch — botToken noto\'g\'ri yoki initData buzilgan');
-    return null;
+    return { ok: false, reason: 'bad_hash', ageSeconds: null };
   }
 
   const authDate = parseInt(params.get('auth_date') || '0', 10);
   if (!authDate || Number.isNaN(authDate)) {
-    console.error('[Telegram] auth_date yo\'q yoki noto\'g\'ri');
-    return null;
+    return { ok: false, reason: 'malformed', ageSeconds: null };
   }
 
-  const nowSeconds = Math.floor(Date.now() / 1000);
-  const ageSeconds = nowSeconds - authDate;
-  console.log('[Telegram] auth_date age:', ageSeconds, 's, server time:', nowSeconds, 'auth_date:', authDate);
+  const ageSeconds = Math.floor(Date.now() / 1000) - authDate;
 
-  if (ageSeconds > MAX_AUTH_AGE_SECONDS || ageSeconds < -300) {
-    console.error('[Telegram] auth_date eskirgan yoki kelajakda:', ageSeconds, 's');
-    return null;
+  // A negative age beyond a few minutes means the two clocks disagree badly enough
+  // that the age cannot be trusted either way.
+  if (ageSeconds > appConfig.initDataMaxAgeSeconds || ageSeconds < -300) {
+    return { ok: false, reason: 'expired', ageSeconds };
   }
 
   const userJson = params.get('user');
-  if (!userJson) {
-    console.error('[Telegram] user field yo\'q initData\'da');
-    return null;
-  }
+  if (!userJson) return { ok: false, reason: 'malformed', ageSeconds };
 
   try {
-    return JSON.parse(userJson) as TelegramInitUser;
+    return { ok: true, user: JSON.parse(userJson) as TelegramInitUser, ageSeconds };
   } catch {
-    console.error('[Telegram] user JSON parse xatosi');
-    return null;
+    return { ok: false, reason: 'malformed', ageSeconds };
   }
+}
+
+/** The plain yes/no form, for callers that only need the user. */
+export function validateTelegramInitData(
+  initData: string,
+  botToken: string
+): TelegramInitUser | null {
+  const result = parseInitData(initData, botToken);
+  return result.ok ? result.user : null;
 }

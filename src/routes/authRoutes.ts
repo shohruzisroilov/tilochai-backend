@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import z from 'zod';
 import jwt from 'jsonwebtoken';
-import { validateTelegramInitData } from '../middleware/telegram.js';
+import { parseInitData } from '../middleware/telegram.js';
 import { generateReferralCode, attributeReferral } from '../services/referralService.js';
 import { getSettingIntSync } from '../services/settingsService.js';
 import appConfig from '../config/env.js';
@@ -109,22 +109,29 @@ router.post('/telegram', validateBody(telegramAuthSchema), async (req: Request, 
     };
     startParam = (bodyStartParam ?? '').toString().trim() || null;
   } else {
-    telegramUser = validateTelegramInitData(initData, botToken);
-    if (!telegramUser) {
-      // Muammo tashxisi uchun log
-      const params = new URLSearchParams(initData);
-      const hash = params.get('hash');
-      const authDate = parseInt(params.get('auth_date') || '0', 10);
-      const ageSeconds = authDate ? Math.floor(Date.now() / 1000) - authDate : null;
-      console.error('[Auth] validateTelegramInitData failed:', {
-        hasHash: !!hash,
-        hasToken: !!botToken,
-        authDate,
-        ageSeconds,
+    const parsed = parseInitData(initData, botToken);
+
+    if (!parsed.ok) {
+      console.error('[Auth] initData rejected:', {
+        reason: parsed.reason,
+        ageSeconds: parsed.ageSeconds,
         initDataLength: initData?.length,
       });
-      return res.status(401).json({ error: 'Invalid Telegram initData' });
+
+      // An expired launch is not a failed sign-in, and saying so is what lets the app
+      // offer the one thing that fixes it — reopening — instead of a retry that hands
+      // back the same stale signature every time.
+      if (parsed.reason === 'expired') {
+        return res.status(401).json({
+          code: 'INITDATA_EXPIRED',
+          error: 'This app session has expired. Close the app and open it again.',
+        });
+      }
+
+      return res.status(401).json({ code: 'INITDATA_INVALID', error: 'Invalid Telegram initData' });
     }
+
+    telegramUser = parsed.user;
     startParam = new URLSearchParams(initData).get('start_param') || null;
   }
 

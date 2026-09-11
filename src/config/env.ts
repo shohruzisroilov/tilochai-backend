@@ -29,6 +29,17 @@ const envSchema = z.object({
   ADMIN_SECRET: z.string().optional(),
   TELEGRAM_BOT_TOKEN: z.string().default(''),
   TELEGRAM_CHANNEL: z.string().default('@shohruzblog'),
+  // How long a Telegram initData signature stays acceptable. It is a replay window,
+  // so shorter is safer — but Telegram clients hand a cached mini app its ORIGINAL
+  // initData when they resume it, so too short locks people out of an app they never
+  // closed. Configurable so the window can be widened without a deploy.
+  TELEGRAM_INITDATA_MAX_AGE_HOURS: z
+    .string()
+    .transform((val: string) => parseInt(val, 10))
+    .refine((n: number) => Number.isFinite(n) && n > 0 && n <= 24 * 30, {
+      message: 'TELEGRAM_INITDATA_MAX_AGE_HOURS must be between 1 and 720',
+    })
+    .default('72'),
   MINI_APP_URL: z.string().default('http://localhost:3000'),
   ALLOWED_ORIGINS: z.string().default(''),
   LIVEKIT_URL: z.string().default(''),
@@ -89,6 +100,7 @@ export const appConfig = {
   adminSecret,
   telegramBotToken: parsedEnv.TELEGRAM_BOT_TOKEN,
   telegramChannel: parsedEnv.TELEGRAM_CHANNEL,
+  initDataMaxAgeSeconds: parsedEnv.TELEGRAM_INITDATA_MAX_AGE_HOURS * 60 * 60,
   miniAppUrl: parsedEnv.MINI_APP_URL,
   frontendUrl: parsedEnv.MINI_APP_URL,
   allowedOrigins: extraOrigins,
