@@ -92,8 +92,13 @@ const TEXT_SETTINGS: Record<string, (raw: any) => string | { error: string }> = 
 const router = Router();
 
 router.get('/settings', async (_req: Request, res: Response) => {
-  const [settings, ai] = await Promise.all([getAllSettings(), describeKey()]);
-  return res.json({ settings, ai });
+  try {
+    const [settings, ai] = await Promise.all([getAllSettings(), describeKey()]);
+    return res.json({ settings, ai });
+  } catch (err: any) {
+    console.error('[AdminSettings] /settings error:', err);
+    return res.status(500).json({ error: 'Failed to load settings', message: err?.message });
+  }
 });
 
 router.put('/settings', async (req: Request, res: Response) => {
