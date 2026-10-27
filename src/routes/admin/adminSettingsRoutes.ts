@@ -1,8 +1,5 @@
 import { Router, Request, Response } from 'express';
 import { getAllSettings, setSetting, SECRET_SETTINGS } from '../../services/settingsService.js';
-import { describeKey, testConnection, listModels } from '../../services/ieltsService.js';
-import { testAiConnection } from '../../services/aiPartnerService.js';
-import { resetModelAvailability } from '../../services/openaiClient.js';
 import { cleanPastedSecret } from './adminAuth.js';
 
 const INT_SETTINGS = {
@@ -93,8 +90,8 @@ const router = Router();
 
 router.get('/settings', async (_req: Request, res: Response) => {
   try {
-    const [settings, ai] = await Promise.all([getAllSettings(), describeKey()]);
-    return res.json({ settings, ai });
+    const settings = await getAllSettings();
+    return res.json({ settings, ai: { configured: false, status: 'disabled' } });
   } catch (err: any) {
     console.error('[AdminSettings] /settings error:', err);
     return res.status(500).json({ error: 'Failed to load settings', message: err?.message });
@@ -137,24 +134,16 @@ router.put('/settings', async (req: Request, res: Response) => {
     await setSetting(key, value);
   }
 
-  // A new key, or a different model, invalidates everything this process had learned
-  // about which models it can reach.
-  if (updates.some(([key]) => key.startsWith('openai_'))) {
-    resetModelAvailability();
-  }
-
-  const [settings, ai] = await Promise.all([getAllSettings(), describeKey()]);
-  return res.json({ settings, ai });
+  const settings = await getAllSettings();
+  return res.json({ settings, ai: { configured: false, status: 'disabled' } });
 });
 
 router.post('/settings/test-ai', async (_req: Request, res: Response) => {
-  const result = await testAiConnection();
-  return res.json(result);
+  return res.json({ ok: false, error: 'AI features have been disabled. Suhbatdosh is 100% free.' });
 });
 
 router.get('/settings/ai-models', async (_req: Request, res: Response) => {
-  const result = await listModels();
-  return res.json(result);
+  return res.json({ models: [] });
 });
 
 export { router as adminSettingsRoutes };

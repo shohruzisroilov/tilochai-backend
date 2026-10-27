@@ -15,10 +15,7 @@ import {
 
 const MINI_APP_URL = process.env.MINI_APP_URL;
 
-// Configurable via TELEGRAM_CHANNEL so the channel is not baked into the source in
-// three separate places.
-const REQUIRED_CHANNEL = appConfig.telegramChannel;
-const REQUIRED_CHANNEL_URL = `https://t.me/${REQUIRED_CHANNEL.replace(/^@/, '')}`;
+
 
 const LEVEL_CODE: Record<number, string> = { 1: 'A1', 2: 'A2', 3: 'B1', 4: 'B2', 5: 'C1', 6: 'C2' };
 const MEDALS = ['1.', '2.', '3.'];
@@ -133,27 +130,7 @@ function buildInviteMessage({ link, top, me }: { link: string | null; top: any[]
   return lines.join('\n');
 }
 
-async function isMember(telegram: any, userId: number): Promise<boolean> {
-  try {
-    const member = await telegram.getChatMember(REQUIRED_CHANNEL, userId);
-    return ['member', 'administrator', 'creator'].includes(member.status);
-  } catch {
-    return true;
-  }
-}
 
-function sendNotSubscribed(ctx: any) {
-  return ctx.replyWithHTML(
-    `<b>One small step first</b>\n\n` +
-    `Please join our channel:\n` +
-    `<b>${REQUIRED_CHANNEL}</b>\n\n` +
-    `Then tap <b>"I joined"</b>.`,
-    Markup.inlineKeyboard([
-      [Markup.button.url('Open channel', REQUIRED_CHANNEL_URL)],
-      [Markup.button.callback('I joined', 'check_subscription')],
-    ])
-  );
-}
 
 export function createBot(): Telegraf | null {
   const token = process.env.TELEGRAM_BOT_TOKEN;
