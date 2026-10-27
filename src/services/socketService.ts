@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../db/prisma.js';
 import { createLiveKitTokens, deleteRoom } from './livekitService.js';
-import { resetPingFatigue, triggerMatchPingNotification } from './notificationService.js';
+import { resetPingFatigue } from './notificationService.js';
 import { getSettingInt } from './settingsService.js';
 import appConfig from '../config/env.js';
 import { Server as HttpServer } from 'http';
@@ -280,24 +280,7 @@ export function initSocketIO(httpServer: HttpServer): Server {
         return;
       }
 
-      if (user.isPremium && user.premiumUntil && user.premiumUntil < new Date()) {
-        await prisma.user.update({
-          where: { id: userId },
-          data: { isPremium: false, premiumUntil: null },
-        }).catch(console.error);
-        user.isPremium = false;
-      }
-
-      const dailyLimit = await getSettingInt('daily_free_minutes', { min: 0 });
-      if (dailyLimit > 0 && !user.isPremium) {
-        const todayStr = new Date().toISOString().slice(0, 10);
-        const resetStr = getDailyResetDateString(user.dailyResetAt);
-        const usedMinutes = resetStr === todayStr ? (user.dailyMinutes || 0) : 0;
-        if (usedMinutes >= dailyLimit) {
-          socket.emit('limit_reached', { usedMinutes, dailyLimit });
-          return;
-        }
-      }
+      // The platform is completely free and unlimited for all users
 
       const blocks = await prisma.block.findMany({
         where: { OR: [{ blockerId: userId }, { blockedId: userId }] },
@@ -315,9 +298,6 @@ export function initSocketIO(httpServer: HttpServer): Server {
       socket.fallbackTimer = setTimeout(() => {
         if (socket.isWaiting) {
           socket.emit('match_no_partner_yet', {});
-          if (socket.userId && socket.matchingUser) {
-            triggerMatchPingNotification(socket.userId, socket.matchingUser).catch(console.error);
-          }
         }
       }, 10000);
 
@@ -453,57 +433,12 @@ function broadcastWaiting(io: Server) {
  */
 const DAILY_LIMIT_SWEEP_MS = 60_000;
 
-function startDailyLimitSweeper(io: Server) {
-  const sweep = async () => {
-    try {
-      const dailyLimit = await getSettingInt('daily_free_minutes', { min: 0 });
-      // 0 means the product is running without a free cap today.
-      if (dailyLimit <= 0) return;
-
-      const overrun = await prisma.$queryRaw<
-        Array<{ id: string; user_a_id: string | null; user_b_id: string | null; daily_room_name: string | null }>
-      >`
-        UPDATE sessions s
-           SET status = 'ended', ended_at = now()
-         WHERE s.status = 'active'
-           AND EXISTS (
-             SELECT 1 FROM users u
-              WHERE u.id IN (s.user_a_id, s.user_b_id)
-                AND u.is_premium = false
-                -- Minutes already banked today, plus the minutes this call has run.
-                AND (
-                  CASE
-                    WHEN u.daily_reset_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date
-                      THEN COALESCE(u.daily_minutes, 0)
-                    ELSE 0
-                  END
-                  + FLOOR(EXTRACT(EPOCH FROM (now() - s.started_at)) / 60)
-                ) >= ${dailyLimit}
-           )
-        RETURNING s.id, s.user_a_id, s.user_b_id, s.daily_room_name
-      `;
-
-      // Bill before announcing: the client navigates away on `partner_left` and its
-      // POST /session/:id/end then finds the session already ended and does nothing.
-      await bankSessionMinutes(overrun.map((x) => x.id)).catch(console.error);
-
-      for (const sess of overrun) {
-        io.to(`session:${sess.id}`).emit('limit_reached', { dailyLimit });
-        io.to(`session:${sess.id}`).emit('partner_left', { reason: 'daily_limit' });
-        if (sess.daily_room_name) deleteRoom(sess.daily_room_name).catch(() => {});
-      }
-
-      if (overrun.length) {
-        console.log(`[dailyLimit] ended ${overrun.length} session(s) over the free allowance`);
-      }
-    } catch (err) {
-      console.error('Daily limit sweeper error:', err);
-    }
-  };
-
-  const interval = setInterval(sweep, DAILY_LIMIT_SWEEP_MS);
-  interval.unref();
+function startDailyLimitSweeper(_io: Server) {
+  // Free and unlimited: sessions are never terminated for daily limit
+  return;
 }
+
+
 
 /**
  * Releases the audio held by mock tests nobody ever finished or abandoned.

@@ -9,7 +9,6 @@ import {
   tashkentNow,
   TZ,
 } from './notificationService.js';
-import { getSettingInt } from './settingsService.js';
 import appConfig from '../config/env.js';
 
 const HOUR_INACTIVE = 18;
@@ -131,70 +130,6 @@ async function sendWeeklySummary() {
   console.log(`[engagement] weekly summaries sent: ${sent}`);
 }
 
-const PRIME_TEMPLATES = [
-  ({ name, hours }: { name: string; hours: string }) =>
-    `<b>The busy hour has started.</b>\n\n` +
-    `Hi <b>${name}</b>! Most people practise at ${hours}. This is the best time to find a partner.\n\n` +
-    `Even one minute counts`,
-  ({ name, hours }: { name: string; hours: string }) =>
-    `<b>${name}</b>, the busy hour has started.\n\n` +
-    `${hours} every day — that is when people are here.\n\n` +
-    `Open the app and speak`,
-  ({ name, hours }: { name: string; hours: string }) =>
-    `<b>${name}</b>, the busy hour is running now (${hours}).\n\n` +
-    `Join the queue and speak English for five minutes`,
-];
-
-function primeHours(start: number): number[] {
-  return [start, (start + 1) % 24];
-}
-
-function fmtHours(hours: number[]): string {
-  return hours.map((h) => `${String(h).padStart(2, '0')}:00`).join(' & ');
-}
-
-async function sendPrimeTimePing(hours: number[]) {
-  const rows = await prisma.$queryRaw<Array<{ id: string; telegram_id: bigint; display_name: string | null; username: string | null }>>`
-    SELECT u.id, u.telegram_id, u.display_name, u.username
-     FROM users u
-     JOIN sessions s ON (s.user_a_id = u.id OR s.user_b_id = u.id)
-     WHERE s.status = 'ended' AND s.ended_at IS NOT NULL
-       AND u.telegram_id IS NOT NULL
-       AND u.bot_blocked = false
-       AND u.reminders_enabled = true
-       AND u.unanswered_pings < ${MAX_UNANSWERED_PINGS}
-       AND (u.notif_count_date IS DISTINCT FROM (now() AT TIME ZONE ${TZ})::date)
-       AND (u.last_primetime_at IS NULL
-            OR u.last_primetime_at < now() - interval '68 hours')
-     GROUP BY u.id, u.telegram_id, u.display_name, u.username
-     HAVING max(s.ended_at) > now() - interval '14 days'
-  `;
-
-  if (rows.length < 2) {
-    console.log(`[engagement] prime time skipped — only ${rows.length} candidate(s)`);
-    return;
-  }
-
-  const url = appConfig.miniAppUrl;
-
-  let sent = 0;
-  for (const row of rows) {
-    const text = pick(PRIME_TEMPLATES)({ name: displayName(row), hours: fmtHours(hours) });
-
-    if (await deliver({ id: row.id, telegramId: row.telegram_id }, text, { url })) {
-      sent++;
-      await prisma.$executeRaw`
-        UPDATE users SET
-           last_primetime_at = now(),
-           notif_count_date = (now() AT TIME ZONE ${TZ})::date,
-           notif_count = 1
-         WHERE id = ${row.id}::uuid
-      `.catch(() => {});
-    }
-  }
-  console.log(`[engagement] prime time pings sent: ${sent}/${rows.length}`);
-}
-
 const STREAK_TEMPLATES = [
   ({ name, streak, hoursLeft }: { name: string; streak: number; hoursLeft: number }) =>
     `Your <b>${streak}-day streak</b> ends tonight.\n\n` +
@@ -279,10 +214,7 @@ async function tick() {
   try {
     const { hour, weekday } = tashkentNow();
 
-    const hourPrime = await getSettingInt('prime_time_hour', { min: 0, max: 23 });
-    const hours = primeHours(hourPrime);
-    if (hours.includes(hour)) await sendPrimeTimePing(hours);
-
+    // Busy hour / Prime Time was removed per user request.
     if (hour === HOUR_INACTIVE) await sendInactiveNudges();
     if (hour === HOUR_WEEKLY && weekday === 'Sun') await sendWeeklySummary();
     if (hour === HOUR_STREAK) await sendStreakReminders(hour);

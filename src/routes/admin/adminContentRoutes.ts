@@ -14,6 +14,9 @@ const router = Router();
 const broadcastBodySchema = z.object({
   message: z.string().min(1).max(4096),
   parseMode: z.enum(['HTML', 'Markdown']).optional().default('HTML'),
+  buttonText: z.string().max(64).optional(),
+  buttonUrl: z.string().max(512).optional(),
+  disableNotification: z.boolean().optional(),
 });
 
 /**
@@ -25,7 +28,13 @@ const broadcastBodySchema = z.object({
  * job now runs in the background and the panel polls GET /admin/broadcast/status.
  */
 router.post('/broadcast', validateBody(broadcastBodySchema), async (req: Request, res: Response) => {
-  const { message, parseMode } = req.body as { message: string; parseMode: 'HTML' | 'Markdown' };
+  const { message, parseMode, buttonText, buttonUrl, disableNotification } = req.body as {
+    message: string;
+    parseMode: 'HTML' | 'Markdown';
+    buttonText?: string;
+    buttonUrl?: string;
+    disableNotification?: boolean;
+  };
 
   if (isBroadcastRunning()) {
     return res.status(409).json({
@@ -35,7 +44,12 @@ router.post('/broadcast', validateBody(broadcastBodySchema), async (req: Request
   }
 
   try {
-    const job = await startGlobalBroadcast(message, parseMode);
+    const job = await startGlobalBroadcast(message, {
+      parseMode,
+      buttonText,
+      buttonUrl,
+      disableNotification,
+    });
     return res.status(202).json({ success: true, job });
   } catch (err: any) {
     return res.status(503).json({ error: err?.message || 'Could not start the broadcast' });

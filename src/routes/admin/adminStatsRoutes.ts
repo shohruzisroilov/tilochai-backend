@@ -34,15 +34,8 @@ router.get('/stats', async (_req: Request, res: Response) => {
        FROM ielts_tests
     `;
 
-    const primeRes = await prisma.$queryRaw<Array<{ last_sent: Date | null; sent_today: number }>>`
-      SELECT max(last_primetime_at) AS last_sent,
-              count(*) FILTER (WHERE last_primetime_at > now() - interval '20 hours')::int AS sent_today
-       FROM users
-    `;
-
     const p = paymentsRes[0] || { total: 0, stars_total: 0, stars_30d: 0 };
     const i = ieltsRes[0] || { finished: 0, finished_30d: 0 };
-    const pr = primeRes[0] || { last_sent: null, sent_today: 0 };
 
     return res.json({
       stats: {
@@ -56,8 +49,8 @@ router.get('/stats', async (_req: Request, res: Response) => {
         paymentsTotal: p.total,
         starsTotal: p.stars_total,
         stars30d: p.stars_30d,
-        primeTimeLastSent: pr.last_sent,
-        primeTimeSentToday: pr.sent_today,
+        primeTimeLastSent: null,
+        primeTimeSentToday: 0,
         ieltsFinished: i.finished,
         ieltsFinished30d: i.finished_30d,
       },

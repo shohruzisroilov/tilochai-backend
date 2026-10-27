@@ -22,9 +22,6 @@ import { adminRoutes } from './routes/adminRoutes.js';
 import { reviewRoutes } from './routes/reviewRoutes.js';
 import { leaderboardRoutes } from './routes/leaderboardRoutes.js';
 import { paymentsRoutes } from './routes/paymentsRoutes.js';
-import { ieltsRoutes } from './routes/ieltsRoutes.js';
-import cefrRoutes from './routes/cefrRoutes.js';
-import aiPartnerRoutes from './routes/aiPartnerRoutes.js';
 import { partnerListingRoutes } from './routes/partnerListingRoutes.js';
 import { swaggerDocument, getSwaggerHtml } from './docs/swagger.js';
 
@@ -130,13 +127,10 @@ app.use(leaderboardRoutes);
 app.use('/listings', partnerListingRoutes);
 app.use('/payments', paymentsRoutes);
 // `authenticate` runs before the limiter so the limiter can see who is asking.
-// Mounted the other way round, req.user was still undefined when aiLimiter built its
-// key, so every request fell back to the IP — and Uzbek mobile networks put thousands
-// of subscribers behind one CGNAT address, where a handful of people sitting a mock
-// exam in the same evening would rate-limit each other off the product.
-app.use('/ielts', authenticate, aiLimiter, ieltsRoutes);
-app.use('/cefr', authenticate, aiLimiter, cefrRoutes);
-app.use('/ai-partner', authenticate, aiLimiter, aiPartnerRoutes);
+// AI features have been decommissioned to remove AI API costs and make the platform completely free
+app.use(['/ielts', '/cefr', '/ai-partner'], (_req: Request, res: Response) => {
+  return res.status(410).json({ error: 'AI features have been disabled. Suhbatdosh is 100% free for human speaking practice.' });
+});
 
 app.use((req: Request, res: Response) => {
   return res.status(404).json({

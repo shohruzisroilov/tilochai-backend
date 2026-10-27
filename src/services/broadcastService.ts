@@ -85,12 +85,24 @@ function retryAfterSeconds(err: any): number | null {
  * Throws if one is already running — two concurrent broadcasts would double every
  * message and race each other into Telegram's rate limiter.
  */
+export interface BroadcastOptions {
+  parseMode?: 'HTML' | 'Markdown';
+  buttonText?: string;
+  buttonUrl?: string;
+  disableNotification?: boolean;
+}
+
 export async function startGlobalBroadcast(
   text: string,
-  parseMode: 'HTML' | 'Markdown' = 'HTML'
+  optionsOrParseMode: 'HTML' | 'Markdown' | BroadcastOptions = 'HTML'
 ): Promise<BroadcastJob> {
   if (!getBot()) throw new Error('Bot instance is not initialized yet');
   if (isBroadcastRunning()) throw new Error('A broadcast is already running');
+
+  const options: BroadcastOptions =
+    typeof optionsOrParseMode === 'string'
+      ? { parseMode: optionsOrParseMode }
+      : (optionsOrParseMode || { parseMode: 'HTML' });
 
   const total = await prisma.user.count({ where: { botBlocked: false } });
 
@@ -108,12 +120,12 @@ export async function startGlobalBroadcast(
   current = job;
 
   // Deliberately not awaited: the caller answers 202 and the panel polls for progress.
-  void run(job, text, parseMode);
+  void run(job, text, options);
 
   return job;
 }
 
-async function run(job: BroadcastJob, text: string, parseMode: 'HTML' | 'Markdown') {
+async function run(job: BroadcastJob, text: string, options: BroadcastOptions) {
   const bot = getBot();
   if (!bot) {
     job.state = 'failed';
@@ -122,12 +134,27 @@ async function run(job: BroadcastJob, text: string, parseMode: 'HTML' | 'Markdow
     return;
   }
 
+  const parseMode = options.parseMode || 'HTML';
   const miniAppUrl = appConfig.miniAppUrl || '';
-  const opts: any = { parse_mode: parseMode };
-  if (miniAppUrl) {
-    opts.reply_markup = {
-      inline_keyboard: [[{ text: 'Open App', web_app: { url: miniAppUrl } }]],
-    };
+  const btnText = options.buttonText?.trim() || 'Open App';
+  const btnUrl = options.buttonUrl?.trim() || miniAppUrl;
+
+  const opts: any = {
+    parse_mode: parseMode,
+    disable_notification: !!options.disableNotification,
+    link_preview_options: { is_disabled: true },
+  };
+
+  if (btnUrl) {
+    if (miniAppUrl && btnUrl.startsWith(miniAppUrl)) {
+      opts.reply_markup = {
+        inline_keyboard: [[{ text: btnText, web_app: { url: btnUrl } }]],
+      };
+    } else {
+      opts.reply_markup = {
+        inline_keyboard: [[{ text: btnText, url: btnUrl }]],
+      };
+    }
   }
 
   /**
@@ -162,6 +189,22 @@ async function run(job: BroadcastJob, text: string, parseMode: 'HTML' | 'Markdow
           job.failed += 1;
         }
       } else {
+        const errMsg = String(err?.message || '').toLowerCase();
+        // If entity parsing failed, retry cleanly as plain text so the message is not lost!
+        if (errMsg.includes("can't parse entities") || errMsg.includes('entity')) {
+          const plainText = text.replace(/<[^>]*>/g, '');
+          const plainOpts = { ...opts };
+          delete plainOpts.parse_mode;
+          try {
+            await bot.telegram.sendMessage(chatId, plainText, plainOpts);
+            job.succeeded += 1;
+            return;
+          } catch {
+            job.failed += 1;
+            return;
+          }
+        }
+
         if (isBlockedError(err)) {
           // Stop paying for this chat on every future broadcast.
           await prisma.user

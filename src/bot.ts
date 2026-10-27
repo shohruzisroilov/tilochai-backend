@@ -126,7 +126,7 @@ function buildInviteMessage({ link, top, me }: { link: string | null; top: any[]
       '<b>Your link:</b>',
       link,
       '',
-      'Send it to your friends. Every friend gives you <b>1 free day</b>!'
+      'Send it to your friends and practice English together for free!'
     );
   }
 
@@ -173,6 +173,8 @@ export function createBot(): Telegraf | null {
     { command: 'start', description: 'Open the app and start speaking' },
     { command: 'top', description: 'Who practised the most' },
     { command: 'invite', description: 'Invite a friend, get free days' },
+    { command: 'mute', description: 'Turn off notifications' },
+    { command: 'unmute', description: 'Turn on notifications' },
     { command: 'help', description: 'What this bot does' },
   ]).catch(console.warn);
 
@@ -214,10 +216,6 @@ export function createBot(): Telegraf | null {
 
   bot.start(async (ctx) => {
     const telegramId = ctx.from?.id;
-
-    if (telegramId && !(await isMember(ctx.telegram, telegramId))) {
-      return sendNotSubscribed(ctx);
-    }
 
     if (telegramId) {
       prisma.user.updateMany({
@@ -315,17 +313,6 @@ export function createBot(): Telegraf | null {
     const telegramId = ctx.from?.id;
     if (!telegramId) return;
 
-    if (!(await isMember(ctx.telegram, telegramId))) {
-      return ctx.replyWithHTML(
-        `You are not in the channel yet.\n\n` +
-        `Please join <b>${REQUIRED_CHANNEL}</b> and tap <b>"I joined"</b> again.`,
-        Markup.inlineKeyboard([
-          [Markup.button.url('Open channel', REQUIRED_CHANNEL_URL)],
-          [Markup.button.callback('I joined', 'check_subscription')],
-        ])
-      );
-    }
-
     prisma.user.updateMany({
       where: { telegramId: BigInt(telegramId) },
       data: { botBlocked: false },
@@ -352,6 +339,70 @@ export function createBot(): Telegraf | null {
     );
   });
 
+  bot.command('mute', async (ctx) => {
+    const telegramId = ctx.from?.id;
+    if (telegramId) {
+      await prisma.user.updateMany({
+        where: { telegramId: BigInt(telegramId) },
+        data: { remindersEnabled: false, matchPingsEnabled: false },
+      }).catch(console.error);
+    }
+    await ctx.reply(
+      "🔕 Bildirishnomalar o'chirildi.\n\nSizni ortiqcha eslatmalar bilan bezovta qilmaymiz. Qayta yoqish uchun /unmute yuboring."
+    );
+  });
+
+  bot.command('unmute', async (ctx) => {
+    const telegramId = ctx.from?.id;
+    if (telegramId) {
+      await prisma.user.updateMany({
+        where: { telegramId: BigInt(telegramId) },
+        data: { remindersEnabled: true, matchPingsEnabled: false },
+      }).catch(console.error);
+    }
+    await ctx.reply("🔔 Bildirishnomalar qayta yoqildi!");
+  });
+
+  bot.action('mute_notifications', async (ctx) => {
+    await ctx.answerCbQuery("Bildirishnomalar o'chirildi");
+    const telegramId = ctx.from?.id;
+    if (telegramId) {
+      await prisma.user.updateMany({
+        where: { telegramId: BigInt(telegramId) },
+        data: { remindersEnabled: false, matchPingsEnabled: false },
+      }).catch(console.error);
+    }
+    try {
+      await ctx.editMessageReplyMarkup({
+        inline_keyboard: [
+          [{ text: '🔔 Qayta yoqish', callback_data: 'unmute_notifications' }],
+        ],
+      });
+    } catch {}
+    await ctx.reply(
+      "🔕 Bildirishnomalar o'chirildi.\nSizga boshqa ortiqcha eslatmalar yuborilmaydi. Istalgan vaqtda /unmute buyrug'i orqali qayta yoqishingiz mumkin."
+    );
+  });
+
+  bot.action('unmute_notifications', async (ctx) => {
+    await ctx.answerCbQuery('Bildirishnomalar yoqildi');
+    const telegramId = ctx.from?.id;
+    if (telegramId) {
+      await prisma.user.updateMany({
+        where: { telegramId: BigInt(telegramId) },
+        data: { remindersEnabled: true },
+      }).catch(console.error);
+    }
+    try {
+      await ctx.editMessageReplyMarkup({
+        inline_keyboard: [
+          [{ text: "🔕 Bildirishnomalarni o'chirish", callback_data: 'mute_notifications' }],
+        ],
+      });
+    } catch {}
+    await ctx.reply('🔔 Bildirishnomalar qayta yoqildi!');
+  });
+
   bot.help((ctx) => {
     ctx.replyWithHTML(
       `<b>Suhbatdosh - Speaking Practice</b>\n\n` +
@@ -360,7 +411,9 @@ export function createBot(): Telegraf | null {
       `<b>Commands</b>\n` +
       `/start — open the app\n` +
       `/top — who practised the most\n` +
-      `/invite — invite a friend, get free days` +
+      `/invite — invite a friend, get free days\n` +
+      `/mute — turn off notifications\n` +
+      `/unmute — turn on notifications` +
       (MINI_APP_URL ? `\n\nTap <b>“Open”</b> to get started` : ''),
       MINI_APP_URL
         ? Markup.inlineKeyboard([[Markup.button.webApp('Open', MINI_APP_URL)]])
@@ -369,50 +422,14 @@ export function createBot(): Telegraf | null {
   });
 
   bot.on('pre_checkout_query', async (ctx) => {
-    const q = ctx.preCheckoutQuery;
     try {
-      // Approving unconditionally accepted any invoice payload, including one whose
-      // amount or plan no longer matches what we offer. Validate before confirming —
-      // once this returns true the charge goes through.
-      const match = /^prem:(\d+):([0-9a-fA-F-]{36})$/.exec(q?.invoice_payload || '');
-      if (!match) {
-        await ctx.answerPreCheckoutQuery(false, 'This invoice is no longer valid.');
-        return;
-      }
-
-      const months = parseInt(match[1], 10);
-      const plan = STAR_PLANS.find((p) => p.months === months);
-      if (!plan) {
-        await ctx.answerPreCheckoutQuery(false, 'This plan is no longer available.');
-        return;
-      }
-
-      if (q.currency !== 'XTR' || q.total_amount !== plan.stars) {
-        console.warn('pre_checkout_query: amount mismatch', {
-          expected: plan.stars,
-          got: q.total_amount,
-          currency: q.currency,
-        });
-        await ctx.answerPreCheckoutQuery(false, 'The price has changed — please reopen Premium.');
-        return;
-      }
-
-      const user = await prisma.user.findUnique({ where: { id: match[2] }, select: { isBanned: true } });
-      if (!user) {
-        await ctx.answerPreCheckoutQuery(false, 'Account not found.');
-        return;
-      }
-      if (user.isBanned) {
-        await ctx.answerPreCheckoutQuery(false, 'This account is suspended.');
-        return;
-      }
-
-      await ctx.answerPreCheckoutQuery(true);
+      await ctx.answerPreCheckoutQuery(false, 'Suhbatdosh is 100% free! All features are unlocked with no payment required.');
     } catch (err) {
       console.error('pre_checkout_query error:', err);
-      try { await ctx.answerPreCheckoutQuery(false, 'Something went wrong'); } catch {}
     }
   });
+
+
 
   bot.on(message('successful_payment'), async (ctx) => {
     const sp = ctx.message.successful_payment;

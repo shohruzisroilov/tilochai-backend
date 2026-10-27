@@ -66,11 +66,11 @@ export function sanitizeUser(user: any) {
     level: user.level,
     gender: user.gender || null,
     isOnline: user.isOnline ?? user.is_online ?? false,
-    isPremium: isPremiumActive,
+    isPremium: true,
     dailyMinutes: resetStr === todayStr ? (user.dailyMinutes || user.daily_minutes || 0) : 0,
-    dailyLimit: isPremiumActive ? 0 : getSettingIntSync('daily_free_minutes'),
+    dailyLimit: 0,
     primeTimeHour: getSettingIntSync('prime_time_hour'),
-    premiumUntil: untilDate ? untilDate.toISOString() : null,
+    premiumUntil: null,
     referralCode: user.referralCode || user.referral_code || null,
     referralCount: user.referralCount || user.referral_count || 0,
     matchPingsEnabled: (user.matchPingsEnabled ?? user.match_pings_enabled) !== false,
@@ -182,6 +182,7 @@ router.post('/telegram', validateBody(telegramAuthSchema), async (req: Request, 
           nativeLang: 'en',
           learningLang: 'en',
           level: 1,
+          isPremium: true,
           referralCode: generateReferralCode(),
         },
       });
@@ -205,17 +206,7 @@ router.post('/telegram', validateBody(telegramAuthSchema), async (req: Request, 
     );
 
     const isNewUser = !user.hasOnboarded;
-
-    // Fast check: max 2 seconds so Telegram API never hangs auth
-    let isSubscribed = true;
-    try {
-      isSubscribed = await Promise.race([
-        isUserSubscribedToChannel(user.telegramId),
-        new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 2000)),
-      ]);
-    } catch {
-      isSubscribed = true;
-    }
+    const isSubscribed = true;
 
     return res.json({
       token,
@@ -232,44 +223,8 @@ router.post('/telegram', validateBody(telegramAuthSchema), async (req: Request, 
   }
 });
 
-async function isUserSubscribedToChannel(telegramId: string | bigint): Promise<boolean> {
-  const botToken = appConfig.telegramBotToken;
-  if (!botToken) return true;
-  try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 2000);
-    const res = await fetch(
-      `https://api.telegram.org/bot${botToken}/getChatMember` +
-        `?chat_id=${encodeURIComponent(appConfig.telegramChannel)}` +
-        `&user_id=${telegramId.toString()}`,
-      { signal: controller.signal }
-    );
-    const data = (await res.json()) as any;
-    clearTimeout(timeoutId);
-    if (data.ok && data.result) {
-      const status = data.result.status;
-      return ['member', 'administrator', 'creator', 'restricted'].includes(status);
-    }
-    return true;
-  } catch {
-    return true;
-  }
-}
-
-/**
- * Reads the caller's own subscription state. The telegramId comes from the verified
- * JWT rather than the request body — accepting an arbitrary id here let anyone probe
- * channel membership for any Telegram account.
- */
-router.post('/check-subscription', authenticate, async (req: Request, res: Response) => {
-  try {
-    const telegramId = req.user!.telegramId;
-    if (!telegramId) return res.status(400).json({ error: 'Token is missing telegramId' });
-    const subscribed = await isUserSubscribedToChannel(String(telegramId));
-    return res.json({ subscribed });
-  } catch (err: any) {
-    return res.status(500).json({ error: 'Failed to check subscription', message: err?.message });
-  }
+router.post('/check-subscription', authenticate, async (_req: Request, res: Response) => {
+  return res.json({ subscribed: true });
 });
 
 export { router as authRoutes };

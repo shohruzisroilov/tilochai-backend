@@ -338,7 +338,10 @@ router.put('/me/notifications', validateBody(updateNotificationsSchema), async (
 
     const updateData: any = {};
     if (typeof matchPingsEnabled === 'boolean') updateData.matchPingsEnabled = matchPingsEnabled;
-    if (typeof remindersEnabled === 'boolean') updateData.remindersEnabled = remindersEnabled;
+    if (typeof remindersEnabled === 'boolean') {
+      updateData.remindersEnabled = remindersEnabled;
+      if (!remindersEnabled) updateData.matchPingsEnabled = false;
+    }
 
     const updatedUser = await prisma.user.update({
       where: { id: userId },

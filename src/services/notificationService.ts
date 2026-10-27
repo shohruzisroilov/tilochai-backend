@@ -80,7 +80,7 @@ export function resetPingFatigue(userIds: string | string[]): Promise<any> {
 export async function deliver(
   user: { id?: string; telegramId?: number | bigint; telegram_id?: number | bigint },
   text: string,
-  options?: { url?: string; counts?: boolean; buttonText?: string }
+  options?: { url?: string; counts?: boolean; buttonText?: string; disableMuteButton?: boolean }
 ): Promise<boolean> {
   if (!_bot) return false;
 
@@ -91,11 +91,22 @@ export async function deliver(
   const counts = options?.counts ?? true;
   const buttonText = options?.buttonText ?? 'Open App';
 
-  const telegramOpts: any = { parse_mode: 'HTML' };
+  // Use silent notification (disable_notification: true) to prevent intrusive ring/vibrate
+  const telegramOpts: any = {
+    parse_mode: 'HTML',
+    disable_notification: true,
+  };
+
+  const keyboard: any[][] = [];
   if (url) {
-    telegramOpts.reply_markup = {
-      inline_keyboard: [[{ text: buttonText, web_app: { url } }]],
-    };
+    keyboard.push([{ text: buttonText, web_app: { url } }]);
+  }
+  if (!options?.disableMuteButton) {
+    keyboard.push([{ text: "🔕 Bildirishnomalarni o'chirish", callback_data: 'mute_notifications' }]);
+  }
+
+  if (keyboard.length > 0) {
+    telegramOpts.reply_markup = { inline_keyboard: keyboard };
   }
 
   try {
@@ -126,67 +137,6 @@ export async function deliver(
   }
 }
 
-let lastGlobalPingTime = 0;
-const GLOBAL_PING_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes
-
-interface MatchPingVars {
-  recipientName: string;
-  seekerLevel: string;
-}
-
-/**
- * The person searching is described by level, never by name.
- *
- * These go to twenty strangers at once. Naming the seeker handed their real display
- * name to twenty people who had not been introduced to them and who they never agreed
- * to be named to — which sits badly beside the women-only matching filter this app
- * offers for exactly the opposite reason. The recipient's own name stays: seeing your
- * name in a message addressed to you is not a disclosure.
- */
-const MATCH_PING_TEMPLATES = [
-  ({ recipientName, seekerLevel }: MatchPingVars) =>
-    `<b>${recipientName}</b>, do you want to talk now?\n\n` +
-    `Someone is online and looking for a partner.\n\n` +
-    `<b>Level:</b> ${seekerLevel}\n\n` +
-    `Ready to join?`,
-
-  ({ recipientName, seekerLevel }: MatchPingVars) =>
-    `Another learner is practising English right now.\n\n` +
-    `<b>${recipientName}</b>, they are waiting for a partner.\n\n` +
-    `<b>Level:</b> ${seekerLevel}\n\n` +
-    `Ready to talk?`,
-
-  ({ recipientName, seekerLevel }: MatchPingVars) =>
-    `<b>${recipientName}</b>, a partner is waiting for you.\n\n` +
-    `Someone wants to talk right now.\n\n` +
-    `<b>Level:</b> ${seekerLevel}\n\n` +
-    `Would you like to join?`,
-
-  ({ recipientName, seekerLevel }: MatchPingVars) =>
-    `Five minutes of English, <b>${recipientName}</b>?\n\n` +
-    `Someone is ready to talk with you.\n\n` +
-    `<b>Level:</b> ${seekerLevel}\n\n` +
-    `Shall we start?`,
-
-  ({ recipientName, seekerLevel }: MatchPingVars) =>
-    `Do you have 5 minutes?\n\n` +
-    `Someone wants to practise with you, <b>${recipientName}</b>.\n\n` +
-    `<b>Level:</b> ${seekerLevel}\n\n` +
-    `Join now?`,
-
-  ({ recipientName, seekerLevel }: MatchPingVars) =>
-    `Hello <b>${recipientName}</b>!\n\n` +
-    `Someone is looking for a partner at your level.\n\n` +
-    `<b>Level:</b> ${seekerLevel}\n\n` +
-    `Ready to join?`,
-
-  ({ recipientName, seekerLevel }: MatchPingVars) =>
-    `<b>${recipientName}</b>, someone has just started looking for a partner.\n\n` +
-    `They are waiting now.\n\n` +
-    `<b>Level:</b> ${seekerLevel}\n\n` +
-    `Please do not keep them waiting`,
-];
-
 export function getLevelLabel(level?: number): string {
   switch (level) {
     case 1: return 'Beginner';
@@ -198,52 +148,10 @@ export function getLevelLabel(level?: number): string {
   }
 }
 
-export async function triggerMatchPingNotification(seekerUserId: string, seekerUser: any) {
-  const now = Date.now();
-  if (now - lastGlobalPingTime < GLOBAL_PING_COOLDOWN_MS) {
-    console.log('[matchPing] Skipped due to global 10-minute cooldown');
-    return;
-  }
-
-  const seekerLevel = getLevelLabel(seekerUser.level);
-
-  try {
-    const candidates = await prisma.user.findMany({
-      where: {
-        id: { not: seekerUserId },
-        botBlocked: false,
-        matchPingsEnabled: true,
-        unansweredPings: { lt: MAX_UNANSWERED_PINGS },
-        isOnline: false,
-      },
-      take: 20,
-      orderBy: { lastSeen: 'desc' },
-      select: { id: true, telegramId: true, displayName: true, username: true },
-    });
-
-    if (candidates.length === 0) return;
-
-    lastGlobalPingTime = now;
-    let sentCount = 0;
-
-    for (const candidate of candidates) {
-      const recipientName = escapeHtml(candidate.displayName || candidate.username || 'there');
-      const template = pick(MATCH_PING_TEMPLATES);
-      const text = template({ recipientName, seekerLevel });
-
-      const success = await deliver(
-        { id: candidate.id, telegramId: candidate.telegramId },
-        text,
-        { buttonText: 'Practice Now' }
-      );
-
-      if (success) {
-        sentCount++;
-      }
-    }
-
-    console.log(`[matchPing] Sent notifications to ${sentCount}/${candidates.length} users for seeker ${seekerUserId}`);
-  } catch (err: any) {
-    console.error('[matchPing] Error triggering notifications:', err?.message);
-  }
+/**
+ * Disabled match ping spam: sending unrequested Telegram notifications to offline
+ * users whenever someone searched for a partner was the #1 cause of users blocking the bot.
+ */
+export async function triggerMatchPingNotification(_seekerUserId: string, _seekerUser: any) {
+  return;
 }

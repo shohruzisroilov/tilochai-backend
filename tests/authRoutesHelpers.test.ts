@@ -73,16 +73,15 @@ describe('Auth Routes Helpers', () => {
       assert.equal(sanitized.hasOnboarded, true);
     });
 
-    test('reports an elapsed premium_until as no longer premium', () => {
+    test('ensures all users have 100% free unlimited access', () => {
       const sanitized = sanitizeUser({
         id: 'usr-789',
-        is_premium: true,
+        is_premium: false,
         premium_until: daysFromNow(-1),
       });
 
-      assert.equal(sanitized.isPremium, false);
-      // A lapsed subscriber is back on the free allowance, not on the unlimited one.
-      assert.ok(sanitized.dailyLimit > 0);
+      assert.equal(sanitized.isPremium, true);
+      assert.equal(sanitized.dailyLimit, 0);
     });
 
     test('keeps premium active while premium_until is still in the future', () => {
