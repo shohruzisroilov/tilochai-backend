@@ -88,121 +88,148 @@ const telegramAuthSchema = z.object({
 });
 
 router.post('/telegram', validateBody(telegramAuthSchema), async (req: Request, res: Response) => {
-  const { initData, startParam: bodyStartParam } = req.body as { initData: string; startParam?: string };
-  const botToken = appConfig.telegramBotToken;
+  try {
+    const { initData, startParam: bodyStartParam } = req.body as { initData: string; startParam?: string };
+    const botToken = appConfig.telegramBotToken;
 
-  let telegramUser: any;
-  let startParam: string | null = null;
+    let telegramUser: any;
+    let startParam: string | null = null;
 
-  // Dev-only impersonation shortcut. Gated on BOTH a non-production NODE_ENV and an
-  // explicit opt-in flag, so a misconfigured NODE_ENV alone can no longer open it.
-  const testLoginAllowed = !appConfig.isProduction && process.env.ALLOW_TEST_LOGIN === '1';
+    // Dev-only impersonation shortcut. Gated on BOTH a non-production NODE_ENV and an
+    // explicit opt-in flag, so a misconfigured NODE_ENV alone can no longer open it.
+    const testLoginAllowed = !appConfig.isProduction && process.env.ALLOW_TEST_LOGIN === '1';
 
-  if (testLoginAllowed && initData.startsWith('test')) {
-    const testId = initData.includes(':') ? parseInt(initData.split(':')[1]) : 1;
-    telegramUser = {
-      id: 100000000 + testId,
-      username: `testuser${testId}`,
-      first_name: `Test${testId}`,
-      last_name: 'User',
-      photo_url: null,
-    };
-    startParam = (bodyStartParam ?? '').toString().trim() || null;
-  } else {
-    const parsed = parseInitData(initData, botToken);
+    if (testLoginAllowed && initData.startsWith('test')) {
+      const testId = initData.includes(':') ? parseInt(initData.split(':')[1]) : 1;
+      telegramUser = {
+        id: 100000000 + testId,
+        username: `testuser${testId}`,
+        first_name: `Test${testId}`,
+        last_name: 'User',
+        photo_url: null,
+      };
+      startParam = (bodyStartParam ?? '').toString().trim() || null;
+    } else {
+      const parsed = parseInitData(initData, botToken);
 
-    if (!parsed.ok) {
-      console.error('[Auth] initData rejected:', {
-        reason: parsed.reason,
-        ageSeconds: parsed.ageSeconds,
-        initDataLength: initData?.length,
-      });
-
-      // An expired launch is not a failed sign-in, and saying so is what lets the app
-      // offer the one thing that fixes it — reopening — instead of a retry that hands
-      // back the same stale signature every time.
-      if (parsed.reason === 'expired') {
-        return res.status(401).json({
-          code: 'INITDATA_EXPIRED',
-          error: 'This app session has expired. Close the app and open it again.',
+      if (!parsed.ok) {
+        console.error('[Auth] initData rejected:', {
+          reason: parsed.reason,
+          ageSeconds: parsed.ageSeconds,
+          initDataLength: initData?.length,
         });
+
+        // An expired launch is not a failed sign-in, and saying so is what lets the app
+        // offer the one thing that fixes it — reopening — instead of a retry that hands
+        // back the same stale signature every time.
+        if (parsed.reason === 'expired') {
+          return res.status(401).json({
+            code: 'INITDATA_EXPIRED',
+            error: 'This app session has expired. Close the app and open it again.',
+          });
+        }
+
+        return res.status(401).json({ code: 'INITDATA_INVALID', error: 'Invalid Telegram initData' });
       }
 
-      return res.status(401).json({ code: 'INITDATA_INVALID', error: 'Invalid Telegram initData' });
+      telegramUser = parsed.user;
+      startParam = new URLSearchParams(initData).get('start_param') || null;
     }
 
-    telegramUser = parsed.user;
-    startParam = new URLSearchParams(initData).get('start_param') || null;
-  }
+    if (!telegramUser?.id) {
+      return res.status(400).json({ error: 'Malformed Telegram user payload' });
+    }
 
-  const displayName = [telegramUser.first_name, telegramUser.last_name]
-    .filter(Boolean)
-    .join(' ');
+    const displayName = [telegramUser.first_name, telegramUser.last_name]
+      .filter(Boolean)
+      .join(' ');
 
-  const tgIdBig = BigInt(telegramUser.id);
-  const usernameVal = telegramUser.username ?? null;
-  const displayNameVal = displayName || telegramUser.username || 'Anonymous';
-  const avatarUrlVal = telegramUser.photo_url ?? null;
+    const tgIdBig = BigInt(telegramUser.id);
+    const usernameVal = telegramUser.username ? String(telegramUser.username).slice(0, 64) : null;
+    const displayNameVal = (displayName || telegramUser.username || 'Anonymous').slice(0, 100);
+    const avatarUrlVal = telegramUser.photo_url ?? null;
 
-  const existingUser = await prisma.user.findUnique({
-    where: { telegramId: tgIdBig },
-  });
+    let existingUser = null;
+    try {
+      existingUser = await prisma.user.findUnique({
+        where: { telegramId: tgIdBig },
+      });
+    } catch (dbErr: any) {
+      console.error('[Auth] prisma.user.findUnique failed:', dbErr?.message);
+    }
 
-  let user: any;
-  let isInserted = false;
+    let user: any;
+    let isInserted = false;
 
-  if (existingUser) {
-    user = await prisma.user.update({
-      where: { telegramId: tgIdBig },
-      data: {
-        username: usernameVal,
-        displayName: displayNameVal,
-        avatarUrl: avatarUrlVal || existingUser.avatarUrl,
-        lastSeen: new Date(),
-      },
+    if (existingUser) {
+      user = await prisma.user.update({
+        where: { telegramId: tgIdBig },
+        data: {
+          username: usernameVal,
+          displayName: displayNameVal,
+          avatarUrl: avatarUrlVal || existingUser.avatarUrl,
+          lastSeen: new Date(),
+        },
+      });
+    } else {
+      isInserted = true;
+      user = await prisma.user.create({
+        data: {
+          telegramId: tgIdBig,
+          username: usernameVal,
+          displayName: displayNameVal,
+          avatarUrl: avatarUrlVal,
+          nativeLang: 'en',
+          learningLang: 'en',
+          level: 1,
+          referralCode: generateReferralCode(),
+        },
+      });
+    }
+
+    if (user.isBanned) {
+      return res.status(403).json({ error: 'Account suspended' });
+    }
+
+    if (isInserted) {
+      attributeReferral(
+        { id: user.id, telegramId: user.telegramId },
+        startParam
+      ).catch((err: any) => console.error('attributeReferral error:', err));
+    }
+
+    const token = jwt.sign(
+      { userId: user.id, telegramId: user.telegramId.toString() },
+      appConfig.jwtSecret,
+      { expiresIn: '7d' }
+    );
+
+    const isNewUser = !user.hasOnboarded;
+
+    // Fast check: max 2 seconds so Telegram API never hangs auth
+    let isSubscribed = true;
+    try {
+      isSubscribed = await Promise.race([
+        isUserSubscribedToChannel(user.telegramId),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 2000)),
+      ]);
+    } catch {
+      isSubscribed = true;
+    }
+
+    return res.json({
+      token,
+      user: sanitizeUser(user),
+      isNewUser,
+      isSubscribed,
     });
-  } else {
-    isInserted = true;
-    user = await prisma.user.create({
-      data: {
-        telegramId: tgIdBig,
-        username: usernameVal,
-        displayName: displayNameVal,
-        avatarUrl: avatarUrlVal,
-        nativeLang: 'en',
-        learningLang: 'en',
-        level: 1,
-        referralCode: generateReferralCode(),
-      },
+  } catch (err: any) {
+    console.error('[Auth] Unhandled error in /telegram:', err);
+    return res.status(500).json({
+      error: 'Authentication failed',
+      message: err?.message || 'Unknown server error',
     });
   }
-
-  if (user.isBanned) {
-    return res.status(403).json({ error: 'Account suspended' });
-  }
-
-  if (isInserted) {
-    attributeReferral(
-      { id: user.id, telegramId: user.telegramId },
-      startParam
-    ).catch((err: any) => console.error('attributeReferral error:', err));
-  }
-
-  const token = jwt.sign(
-    { userId: user.id, telegramId: user.telegramId.toString() },
-    appConfig.jwtSecret,
-    { expiresIn: '7d' }
-  );
-
-  const isNewUser = !user.hasOnboarded;
-  const isSubscribed = await isUserSubscribedToChannel(user.telegramId);
-
-  return res.json({
-    token,
-    user: sanitizeUser(user),
-    isNewUser,
-    isSubscribed,
-  });
 });
 
 async function isUserSubscribedToChannel(telegramId: string | bigint): Promise<boolean> {
@@ -210,15 +237,15 @@ async function isUserSubscribedToChannel(telegramId: string | bigint): Promise<b
   if (!botToken) return true;
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 2500);
+    const timeoutId = setTimeout(() => controller.abort(), 2000);
     const res = await fetch(
       `https://api.telegram.org/bot${botToken}/getChatMember` +
         `?chat_id=${encodeURIComponent(appConfig.telegramChannel)}` +
         `&user_id=${telegramId.toString()}`,
       { signal: controller.signal }
     );
-    clearTimeout(timeoutId);
     const data = (await res.json()) as any;
+    clearTimeout(timeoutId);
     if (data.ok && data.result) {
       const status = data.result.status;
       return ['member', 'administrator', 'creator', 'restricted'].includes(status);
@@ -235,10 +262,14 @@ async function isUserSubscribedToChannel(telegramId: string | bigint): Promise<b
  * channel membership for any Telegram account.
  */
 router.post('/check-subscription', authenticate, async (req: Request, res: Response) => {
-  const telegramId = req.user!.telegramId;
-  if (!telegramId) return res.status(400).json({ error: 'Token is missing telegramId' });
-  const subscribed = await isUserSubscribedToChannel(String(telegramId));
-  return res.json({ subscribed });
+  try {
+    const telegramId = req.user!.telegramId;
+    if (!telegramId) return res.status(400).json({ error: 'Token is missing telegramId' });
+    const subscribed = await isUserSubscribedToChannel(String(telegramId));
+    return res.json({ subscribed });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to check subscription', message: err?.message });
+  }
 });
 
 export { router as authRoutes };
