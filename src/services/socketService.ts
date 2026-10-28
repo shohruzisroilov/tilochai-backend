@@ -16,6 +16,7 @@ const MAX_MESSAGE_LENGTH = 4000;
 const userSockets = new Map<string, string>();
 const disconnectTimers = new Map<string, NodeJS.Timeout>();
 const DISCONNECT_GRACE_MS = 30_000;
+const privateRoomWaiters = new Map<string, { socket: CustomSocket; userId: string; createdAt: number }>();
 
 let matchingLock = false;
 let matchingPending = false;
@@ -319,10 +320,53 @@ export function initSocketIO(httpServer: HttpServer): Server {
       broadcastWaiting(io);
     });
 
+    socket.on('join_private_room', async ({ room_code }: { room_code: string }) => {
+      if (!room_code) return;
+      const code = String(room_code).trim().toLowerCase().slice(0, 32);
+      if (!code) return;
+
+      const user = await prisma.user.findUnique({ where: { id: userId } }).catch(() => null);
+      if (!user || user.isBanned) {
+        socket.emit('banned', {});
+        return;
+      }
+
+      const existing = privateRoomWaiters.get(code);
+      if (existing && existing.userId !== userId && existing.socket.connected) {
+        privateRoomWaiters.delete(code);
+        await pairUsers(io, existing.userId, userId);
+      } else {
+        privateRoomWaiters.set(code, { socket, userId, createdAt: Date.now() });
+        socket.emit('private_room_waiting', { room_code: code });
+      }
+    });
+
+    socket.on('leave_private_room', ({ room_code }: { room_code?: string }) => {
+      if (room_code) {
+        const code = String(room_code).trim().toLowerCase().slice(0, 32);
+        if (privateRoomWaiters.get(code)?.userId === userId) {
+          privateRoomWaiters.delete(code);
+        }
+      } else {
+        for (const [c, w] of privateRoomWaiters.entries()) {
+          if (w.userId === userId) {
+            privateRoomWaiters.delete(c);
+          }
+        }
+      }
+      socket.emit('private_room_left', {});
+    });
+
     socket.on('disconnect', () => {
       if (socket.fallbackTimer) clearTimeout(socket.fallbackTimer);
       socket.isWaiting = false;
       socket.matchingUser = null;
+
+      for (const [c, w] of privateRoomWaiters.entries()) {
+        if (w.userId === userId || w.socket.id === socket.id) {
+          privateRoomWaiters.delete(c);
+        }
+      }
 
       /**
        * A disconnect from a socket this user has already replaced is not a departure.
