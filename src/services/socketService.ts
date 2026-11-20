@@ -499,38 +499,8 @@ const ABANDONED_TEST_SWEEP_MS = 60 * 60 * 1000;
 const ABANDONED_TEST_AFTER_HOURS = 6;
 
 function startAbandonedTestSweeper() {
-  const sweep = async () => {
-    for (const [tests, answers, fk] of [
-      ['ielts_tests', 'ielts_answers', 'test_id'],
-      ['cefr_tests', 'cefr_answers', 'test_id'],
-    ] as const) {
-      try {
-        // Table names come from this literal list, never from a request.
-        const stale = await prisma.$queryRawUnsafe<Array<{ id: string }>>(
-          `UPDATE ${tests}
-              SET status = 'abandoned', finished_at = now()
-            WHERE status = 'active'
-              AND started_at < now() - interval '${ABANDONED_TEST_AFTER_HOURS} hours'
-          RETURNING id`
-        );
-        if (!stale.length) continue;
-
-        await prisma.$executeRawUnsafe(
-          `UPDATE ${answers} SET audio = NULL WHERE ${fk} = ANY($1::uuid[]) AND audio IS NOT NULL`,
-          stale.map((t) => t.id)
-        );
-
-        console.log(`[mockSweeper] released audio for ${stale.length} abandoned ${tests}`);
-      } catch (err: any) {
-        console.error(`[mockSweeper] ${tests} error:`, err?.message);
-      }
-    }
-  };
-
-  const interval = setInterval(sweep, ABANDONED_TEST_SWEEP_MS);
-  interval.unref();
-  // Also once shortly after boot, so a restart clears whatever built up while down.
-  setTimeout(() => void sweep(), 60_000).unref();
+  // Decommissioned: AI features and mock tests have been disabled
+  return;
 }
 
 function startStaleSessionSweeper(io: Server) {

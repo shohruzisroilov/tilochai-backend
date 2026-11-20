@@ -5,7 +5,7 @@ import helmet from 'helmet';
 import pino from 'pino';
 
 import appConfig from './config/env.js';
-import { globalLimiter, authLimiter, adminLimiter, aiLimiter } from './middleware/rateLimit.js';
+import { globalLimiter, authLimiter, adminLimiter } from './middleware/rateLimit.js';
 import { authenticate } from './middleware/auth.js';
 import { isOriginAllowed } from './config/cors.js';
 import { primeSettingsCache } from './services/settingsService.js';
@@ -145,8 +145,14 @@ app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   }
 
   logger.error(err);
-  return res.status(err.statusCode || err.status || 500).json({
-    error: err.message || 'Internal server error',
+  const status = err.statusCode || err.status || 500;
+  const message =
+    appConfig.isProduction && status === 500
+      ? 'An unexpected error occurred'
+      : err.message || 'Internal server error';
+
+  return res.status(status).json({
+    error: message,
   });
 });
 

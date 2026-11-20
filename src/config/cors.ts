@@ -34,6 +34,8 @@ export function isOriginAllowed(origin: string): boolean {
   if (host === 'shohruzisroilov.uz' || host.endsWith('.shohruzisroilov.uz')) return true;
 
   // This project's Vercel deployments, including preview URLs.
+  if (host === 'tilochai.vercel.app' || host === 'tilochai-admin.vercel.app') return true;
+  if (/^tilochai(-admin)?-[a-z0-9-]+\.vercel\.app$/.test(host)) return true;
   if (host === 'suhbatdosh.vercel.app' || host === 'suhbatdosh-admin.vercel.app') return true;
   if (/^suhbatdosh(-admin)?-[a-z0-9-]+\.vercel\.app$/.test(host)) return true;
 
