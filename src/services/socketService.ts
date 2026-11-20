@@ -281,6 +281,20 @@ export function initSocketIO(httpServer: HttpServer): Server {
         return;
       }
 
+      // Check if user already has an active session
+      const activeSession = await prisma.session.findFirst({
+        where: {
+          OR: [{ userAId: userId }, { userBId: userId }],
+          status: 'active',
+        },
+        select: { id: true },
+      }).catch(() => null);
+
+      if (activeSession) {
+        socket.emit('already_in_call', { sessionId: activeSession.id });
+        return;
+      }
+
       // The platform is completely free and unlimited for all users
 
       const blocks = await prisma.block.findMany({
@@ -289,11 +303,33 @@ export function initSocketIO(httpServer: HttpServer): Server {
       const blockedIds = blocks.map((b: any) => (b.blockerId === userId ? b.blockedId : b.blockerId));
       socket.blockedSet = new Set(blockedIds);
 
+      // Fetch recent partners to avoid immediate rematch
+      const recentSessions = await prisma.session.findMany({
+        where: {
+          OR: [{ userAId: userId }, { userBId: userId }],
+          status: 'ended',
+        },
+        orderBy: { endedAt: 'desc' },
+        take: 3,
+        select: { userAId: true, userBId: true },
+      }).catch(() => []);
+
+      const recentPartnerIds = new Set<string>();
+      for (const s of recentSessions) {
+        if (s.userAId && s.userAId !== userId) recentPartnerIds.add(s.userAId);
+        if (s.userBId && s.userBId !== userId) recentPartnerIds.add(s.userBId);
+      }
+
       const rawPref = payload?.partnerPref;
       const partnerPref = (user.gender === 'female' && rawPref === 'female') ? 'female' : 'any';
 
       socket.isWaiting = true;
-      socket.matchingUser = { ...user, partnerPref };
+      socket.matchingUser = {
+        ...user,
+        partnerPref,
+        recentPartnerIds,
+        waitingSince: Date.now(),
+      };
 
       if (socket.fallbackTimer) clearTimeout(socket.fallbackTimer);
       socket.fallbackTimer = setTimeout(() => {
@@ -578,6 +614,22 @@ async function pairUsers(io: Server, userAId: string, userBId: string) {
       runMatching(io);
     }
     return;
+  }
+
+  // Ensure neither user already has an active call before pairing (concurrency guard)
+  const activeCount = await prisma.session.count({
+    where: {
+      OR: [
+        { userAId, status: 'active' },
+        { userBId: userAId, status: 'active' },
+        { userAId: userBId, status: 'active' },
+        { userBId, status: 'active' },
+      ],
+    },
+  }).catch(() => 0);
+
+  if (activeCount > 0) {
+    return handlePairError(io, userAId, userBId, new Error('User already in active session'));
   }
 
   const sessionId = randomUUID();

@@ -29,7 +29,7 @@ export async function deleteRoom(roomName: string): Promise<void> {
 }
 
 export async function createLiveKitTokens(sessionId: string, userAId: string, userBId: string) {
-  const roomName = `suhbatdosh-${sessionId}`;
+  const roomName = `tiloch-${sessionId}`;
 
   const tokenA = await generateToken(roomName, userAId);
   const tokenB = await generateToken(roomName, userBId);

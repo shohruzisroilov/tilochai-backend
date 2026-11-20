@@ -91,4 +91,63 @@ describe('Matching Service', () => {
     findAllPairs(waiting);
     assert.deepEqual(waiting.map((w) => w.userId), ['u1', 'u2']);
   });
+
+  test('isLanguageCompatible validates same target language and mutual exchange', () => {
+    // Both learning English
+    assert.equal(
+      canPair(
+        { userId: '1', matchingUser: { learningLang: 'en', nativeLang: 'uz' } },
+        { userId: '2', matchingUser: { learningLang: 'en', nativeLang: 'ru' } }
+      ),
+      true
+    );
+
+    // Mutual exchange: 1 learning Russian (native Uzbek), 2 learning Uzbek (native Russian)
+    assert.equal(
+      findAllPairs([
+        { userId: '1', isWaiting: true, matchingUser: { learningLang: 'ru', nativeLang: 'uz', level: 2 } },
+        { userId: '2', isWaiting: true, matchingUser: { learningLang: 'uz', nativeLang: 'ru', level: 2 } },
+      ]).length,
+      1
+    );
+
+    // Incompatible: 1 learning French, 2 learning English (different targets and not mutual exchange)
+    assert.equal(
+      findAllPairs([
+        { userId: '1', isWaiting: true, matchingUser: { learningLang: 'fr', nativeLang: 'uz', level: 2 } },
+        { userId: '2', isWaiting: true, matchingUser: { learningLang: 'en', nativeLang: 'uz', level: 2 } },
+      ]).length,
+      0
+    );
+  });
+
+  test('findAllPairs deprioritizes recent partner when a fresh compatible partner is available', () => {
+    const waiting: MatchableSocket[] = [
+      {
+        userId: 'u1',
+        isWaiting: true,
+        matchingUser: {
+          level: 2,
+          learningLang: 'en',
+          recentPartnerIds: new Set(['u2']), // u1 recently talked with u2
+        },
+      },
+      {
+        userId: 'u2',
+        isWaiting: true,
+        matchingUser: { level: 2, learningLang: 'en' },
+      },
+      {
+        userId: 'u3',
+        isWaiting: true,
+        matchingUser: { level: 2, learningLang: 'en' },
+      },
+    ];
+
+    const pairs = findAllPairs(waiting);
+    assert.equal(pairs.length, 1);
+    // u1 should pair with fresh partner u3 rather than recent partner u2
+    const matched = [pairs[0][0].userId, pairs[0][1].userId].sort();
+    assert.deepEqual(matched, ['u1', 'u3']);
+  });
 });

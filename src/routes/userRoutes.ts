@@ -34,8 +34,9 @@ async function getUserStreak(userId: string) {
        WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
          AND s.status = 'ended'
          AND s.ended_at IS NOT NULL
+         AND (s.minutes_counted = true OR EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) >= 30)
        ORDER BY day DESC
-       LIMIT 90
+       LIMIT 180
     `;
 
     const daysSet = new Set(rows.map((r) => r.day));
@@ -54,9 +55,29 @@ async function getUserStreak(userId: string) {
       checkStr = shiftDayString(checkStr, -1);
     }
 
-    return { streakCount: streak, hasPracticedToday };
+    // Calculate longest historical streak
+    const sortedDays = Array.from(daysSet).sort();
+    let longestStreak = 0;
+    let currentRun = 0;
+    let prevDay: string | null = null;
+
+    for (const d of sortedDays) {
+      if (prevDay && shiftDayString(prevDay, 1) === d) {
+        currentRun++;
+      } else {
+        currentRun = 1;
+      }
+      if (currentRun > longestStreak) {
+        longestStreak = currentRun;
+      }
+      prevDay = d;
+    }
+
+    longestStreak = Math.max(longestStreak, streak);
+
+    return { streakCount: streak, longestStreak, hasPracticedToday };
   } catch (e) {
-    return { streakCount: 0, hasPracticedToday: false };
+    return { streakCount: 0, longestStreak: 0, hasPracticedToday: false };
   }
 }
 
@@ -149,6 +170,7 @@ router.get('/me', async (req: Request, res: Response) => {
       stats: {
         ...(statsRows[0] || { total_sessions: 0, total_minutes: 0, avg_rating: 0 }),
         streakCount: streakInfo.streakCount,
+        longestStreak: streakInfo.longestStreak,
         hasPracticedToday: streakInfo.hasPracticedToday,
       },
       recentSessions: recentSessionsRows,

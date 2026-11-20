@@ -6,6 +6,9 @@ export interface SocketUserPref {
   nativeLang?: string | null;
   /** Premium is sold partly on reaching a partner sooner; see byPremiumFirst. */
   isPremium?: boolean | null;
+  /** Recent partners to deprioritize immediate repeat conversations */
+  recentPartnerIds?: Set<string>;
+  waitingSince?: number;
 }
 
 export interface MatchableSocket {
@@ -27,6 +30,30 @@ export function prefSatisfied<T extends MatchableSocket>(seeker: T, candidate: T
 
 export function genderCompatible<T extends MatchableSocket>(a: T, b: T): boolean {
   return prefSatisfied(a, b) && prefSatisfied(b, a);
+}
+
+export function isLanguageCompatible<T extends MatchableSocket>(a: T, b: T): boolean {
+  const langA = a.matchingUser?.learningLang || 'en';
+  const langB = b.matchingUser?.learningLang || 'en';
+  // Both practicing the same target language
+  if (langA === langB) return true;
+
+  // Mutual exchange: A wants B's native, B wants A's native
+  const nativeA = a.matchingUser?.nativeLang;
+  const nativeB = b.matchingUser?.nativeLang;
+  if (nativeA && nativeB && langA === nativeB && langB === nativeA) {
+    return true;
+  }
+
+  return false;
+}
+
+export function isRecentPartner<T extends MatchableSocket>(a: T, b: T): boolean {
+  if (!a.userId || !b.userId) return false;
+  return Boolean(
+    a.matchingUser?.recentPartnerIds?.has(b.userId) ||
+    b.matchingUser?.recentPartnerIds?.has(a.userId)
+  );
 }
 
 export function canPair<T extends MatchableSocket>(a: T, b: T): boolean {
@@ -65,7 +92,7 @@ export function findAllPairs<T extends MatchableSocket>(waiting: T[]): Array<[T,
     pairs.push([a, b]);
   };
 
-  const sweep = (extraRule?: (a: T, b: T) => boolean) => {
+  const sweep = (rule: (a: T, b: T) => boolean) => {
     for (let i = 0; i < waiting.length; i++) {
       const a = waiting[i];
       if (used.has(a.userId!)) continue;
@@ -74,7 +101,8 @@ export function findAllPairs<T extends MatchableSocket>(waiting: T[]): Array<[T,
         const b = waiting[j];
         if (used.has(b.userId!)) continue;
         if (!canPair(a, b)) continue;
-        if (extraRule && !extraRule(a, b)) continue;
+        if (!isLanguageCompatible(a, b)) continue;
+        if (!rule(a, b)) continue;
 
         lock(a, b);
         break;
@@ -82,29 +110,29 @@ export function findAllPairs<T extends MatchableSocket>(waiting: T[]): Array<[T,
     }
   };
 
-  // 1. Language compatible (mutual exchange or same target) + close level
+  // Pass 1: Same/compatible language + close level (delta <= 1) + not recent partner
   sweep((a, b) => {
-    const langA = a.matchingUser?.learningLang;
-    const langB = b.matchingUser?.learningLang;
-    const sameLang =
-      !langA ||
-      !langB ||
-      langA === langB ||
-      (a.matchingUser?.nativeLang === langB && b.matchingUser?.nativeLang === langA);
-    const levelA = a.matchingUser?.level ?? 1;
-    const levelB = b.matchingUser?.level ?? 1;
-    return sameLang && Math.abs(levelA - levelB) <= 1;
-  });
-
-  // 2. Close level
-  sweep((a, b) => {
+    if (isRecentPartner(a, b)) return false;
     const levelA = a.matchingUser?.level ?? 1;
     const levelB = b.matchingUser?.level ?? 1;
     return Math.abs(levelA - levelB) <= 1;
   });
 
-  // 3. Fallback to prevent users from waiting indefinitely
-  sweep();
+  // Pass 2: Compatible language + wider level (delta <= 2) + not recent partner
+  sweep((a, b) => {
+    if (isRecentPartner(a, b)) return false;
+    const levelA = a.matchingUser?.level ?? 1;
+    const levelB = b.matchingUser?.level ?? 1;
+    return Math.abs(levelA - levelB) <= 2;
+  });
+
+  // Pass 3: Compatible language + any level + not recent partner
+  sweep((a, b) => {
+    return !isRecentPartner(a, b);
+  });
+
+  // Pass 4: Compatible language + any level (fallback even with recent partner to avoid infinite wait)
+  sweep(() => true);
 
   return pairs;
 }
