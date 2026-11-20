@@ -21,10 +21,9 @@ const LEVEL_CODE: Record<number, string> = { 1: 'A1', 2: 'A2', 3: 'B1', 4: 'B2',
 const MEDALS = ['1.', '2.', '3.'];
 
 const WELCOME_TEXT =
-  `<b>Suhbatdosh - Speaking Practice</b>\n\n` +
-  `Speak English with real people.\n` +
-  `Find a speaking partner and practice together.\n\n` +
-  `Tap <b>“Open”</b> to get started`;
+  `<b>Tiloch AI — Speaking Practice</b>\n\n` +
+  `🎙 Inglizcha tushunasiz-u, gapira olmaysizmi? Real partner bilan har kuni jonli speaking qilib, darajangizni oshiring! 🇬🇧\n\n` +
+  `Boshlash uchun pastdagi <b>“Open”</b> tugmasini bosing`;
 
 function escapeHtml(str: any): string {
   return String(str ?? '')
@@ -155,15 +154,14 @@ export function createBot(): Telegraf | null {
     { command: 'help', description: 'What this bot does' },
   ]).catch(console.warn);
 
-  bot.telegram.setMyName('Suhbatdosh - Speaking Practice').catch(console.warn);
+  bot.telegram.setMyName('Tiloch AI — Speaking Practice').catch(console.warn);
 
   bot.telegram.setMyDescription(
-    'Speak English with real people.\n' +
-    'Find a speaking partner and practice together.'
+    '🎙 Inglizcha tushunasiz-u, gapira olmaysizmi? Real partner bilan har kuni jonli speaking qilib, darajangizni oshiring! 🇬🇧'
   ).catch(console.warn);
 
   bot.telegram.setMyShortDescription(
-    'Speak English with real people. Find a speaking partner and practice together.'
+    '🎙 Inglizcha tushunasiz-u, gapira olmaysizmi? Real partner bilan har kuni jonli speaking qiling! 🇬🇧'
   ).catch(console.warn);
 
   if (MINI_APP_URL) {
@@ -382,9 +380,8 @@ export function createBot(): Telegraf | null {
 
   bot.help((ctx) => {
     ctx.replyWithHTML(
-      `<b>Suhbatdosh - Speaking Practice</b>\n\n` +
-      `Speak English with real people.\n` +
-      `Find a speaking partner and practice together.\n\n` +
+      `<b>Tiloch AI — Speaking Practice</b>\n\n` +
+      `🎙 Inglizcha tushunasiz-u, gapira olmaysizmi? Real partner bilan har kuni jonli speaking qilib, darajangizni oshiring! 🇬🇧\n\n` +
       `<b>Commands</b>\n` +
       `/start — open the app\n` +
       `/top — who practised the most\n` +
