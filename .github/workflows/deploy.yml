@@ -45,7 +45,7 @@ jobs:
           port: 22
           script: |
             set -e
-            cd /opt/projects/suhbatdosh-backend
+            cd /var/www/tilochai-backend
             git pull origin main
 
             # ci, not install: `npm install` resolves ranges afresh on the server, so
@@ -84,7 +84,7 @@ jobs:
             # several instances, and that is blocked on the Redis adapter: matching
             # queues, the socket registry and the broadcast job all live in this
             # process's memory today (see socketService.ts).
-            pm2 reload suhbatdosh-backend --update-env
+            pm2 reload tilochai-backend --update-env
 
             # pm2 reports success the moment it spawns the process, which says nothing
             # about whether the app came up. Ask the app itself.
