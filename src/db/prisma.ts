@@ -339,6 +339,11 @@ export async function ensureDbSchema(): Promise<void> {
       DROP INDEX IF EXISTS idx_sessions_status_started;
     `);
 
+    // See migrations/046_referral_bonus_minutes.sql
+    await runScript('referral bonus minutes column', `
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS bonus_minutes INT DEFAULT 0;
+    `);
+
     clearSettingsCache();
     console.log('[DB] Schema auto-migration checked successfully');
   } catch (err: any) {

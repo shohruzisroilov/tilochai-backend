@@ -73,7 +73,7 @@ describe('Auth Routes Helpers', () => {
       assert.equal(sanitized.hasOnboarded, true);
     });
 
-    test('ensures all users have 100% free unlimited access', () => {
+    test('ensures all users have 15 minutes daily limit', () => {
       const sanitized = sanitizeUser({
         id: 'usr-789',
         is_premium: false,
@@ -81,19 +81,19 @@ describe('Auth Routes Helpers', () => {
       });
 
       assert.equal(sanitized.isPremium, true);
-      assert.equal(sanitized.dailyLimit, 0);
+      assert.equal(sanitized.dailyLimit, 15);
+      assert.equal(sanitized.availableMinutes, 15);
     });
 
-    test('keeps premium active while premium_until is still in the future', () => {
+    test('calculates available minutes with bonus minutes', () => {
       const sanitized = sanitizeUser({
         id: 'usr-790',
-        is_premium: true,
-        premium_until: daysFromNow(1),
+        bonus_minutes: 20,
       });
 
-      assert.equal(sanitized.isPremium, true);
-      // 0 is the sentinel for "no daily cap".
-      assert.equal(sanitized.dailyLimit, 0);
+      assert.equal(sanitized.dailyLimit, 15);
+      assert.equal(sanitized.bonusMinutes, 20);
+      assert.equal(sanitized.availableMinutes, 35);
     });
 
     test('resets dailyMinutes to 0 if reset date is not today', () => {

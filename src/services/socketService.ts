@@ -295,7 +295,22 @@ export function initSocketIO(httpServer: HttpServer): Server {
         return;
       }
 
-      // The platform is completely free and unlimited for all users
+      // Check daily limit (15 min base + referral bonus minutes):
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const resetStr = user.dailyResetAt ? new Date(user.dailyResetAt).toISOString().slice(0, 10) : '';
+      const usedToday = resetStr === todayStr ? (user.dailyMinutes || 0) : 0;
+      const bonusMinutes = (user as any).bonusMinutes || 0;
+      const available = Math.max(0, 15 - usedToday) + bonusMinutes;
+
+      if (available <= 0) {
+        socket.emit('daily_limit_reached', {
+          usedToday,
+          dailyLimit: 15,
+          bonusMinutes,
+          availableMinutes: 0,
+        });
+        return;
+      }
 
       const blocks = await prisma.block.findMany({
         where: { OR: [{ blockerId: userId }, { blockedId: userId }] },
@@ -511,11 +526,54 @@ function broadcastWaiting(io: Server) {
  * Sweeping is restart-safe in a way a per-session timer would not be: a redeploy in the
  * middle of a call does not hand anybody an unlimited session.
  */
-const DAILY_LIMIT_SWEEP_MS = 60_000;
+const DAILY_LIMIT_SWEEP_MS = 30_000;
 
-function startDailyLimitSweeper(_io: Server) {
-  // Free and unlimited: sessions are never terminated for daily limit
-  return;
+function startDailyLimitSweeper(io: Server) {
+  setInterval(async () => {
+    try {
+      const activeSessions = await prisma.session.findMany({
+        where: { status: 'active', startedAt: { not: null } },
+        select: {
+          id: true,
+          startedAt: true,
+          userA: { select: { id: true, dailyMinutes: true, dailyResetAt: true, bonusMinutes: true } },
+          userB: { select: { id: true, dailyMinutes: true, dailyResetAt: true, bonusMinutes: true } },
+        },
+      });
+
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const toEnd: string[] = [];
+
+      for (const sess of activeSessions) {
+        if (!sess.startedAt) continue;
+        const elapsedMins = (Date.now() - sess.startedAt.getTime()) / 60000;
+
+        const checkLimit = (u: any) => {
+          if (!u) return false;
+          const resetStr = u.dailyResetAt ? new Date(u.dailyResetAt).toISOString().slice(0, 10) : '';
+          const usedToday = resetStr === todayStr ? (u.dailyMinutes || 0) : 0;
+          const bonus = u.bonusMinutes || 0;
+          const available = Math.max(0, 15 - usedToday) + bonus;
+          return elapsedMins >= available;
+        };
+
+        if (checkLimit(sess.userA) || checkLimit(sess.userB)) {
+          toEnd.push(sess.id);
+        }
+      }
+
+      for (const sid of toEnd) {
+        await prisma.session.update({
+          where: { id: sid },
+          data: { status: 'ended', endedAt: new Date() },
+        }).catch(() => {});
+        io.to(`session:${sid}`).emit('partner_left', { reason: 'daily_limit' });
+        await bankSessionMinutes([sid]).catch(console.error);
+      }
+    } catch (err: any) {
+      console.warn('[dailyLimitSweeper]', err?.message);
+    }
+  }, DAILY_LIMIT_SWEEP_MS);
 }
 
 

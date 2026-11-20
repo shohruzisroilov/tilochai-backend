@@ -3,6 +3,7 @@ import { prisma } from '../db/prisma.js';
 import { deliver, getBotUsername } from './notificationService.js';
 
 export const DAYS_PER_REFERRAL = 1;
+export const MINUTES_PER_REFERRAL = 10;
 
 export function generateReferralCode(): string {
   return crypto.randomBytes(6).toString('hex');
@@ -79,6 +80,7 @@ export async function attributeReferral(referred: { id: string; telegramId: bigi
           isPremium: true,
           premiumUntil: newUntil,
           referralCount: { increment: 1 },
+          bonusMinutes: { increment: MINUTES_PER_REFERRAL },
         },
       });
 
@@ -87,7 +89,7 @@ export async function attributeReferral(referred: { id: string; telegramId: bigi
         data: { referredBy: referrer.id },
       });
 
-      notifyReferrer(referrer, updatedReferrer.referralCount || 1).catch(() => {});
+      notifyReferrer(referrer, updatedReferrer.referralCount || 1, updatedReferrer.bonusMinutes || 0).catch(() => {});
     });
   } catch (err: any) {
     console.error('[attributeReferral] error:', err?.message);
@@ -130,11 +132,12 @@ export async function getUserWeeklyReferralStats(userId: string): Promise<{ coun
   return { count: rows[0].cnt, rank: rows[0].rank };
 }
 
-async function notifyReferrer(referrer: { id: string; telegramId: bigint }, totalCount: number) {
+async function notifyReferrer(referrer: { id: string; telegramId: bigint }, totalCount: number, bonusMinutes = 0) {
   const text =
-    `<b>Your friend joined!</b>\n\n` +
-    `You got <b>1 free day</b>.\n` +
-    `Your friends: <b>${totalCount}</b>\n\n` +
-    `Invite more friends. Every friend gives you 1 free day!`;
+    `🎉 <b>Do'stingiz qo'shildi!</b>\n\n` +
+    `Sizga suhbatlashish uchun <b>+${MINUTES_PER_REFERRAL} daqiqa</b> bepul vaqt berildi!\n` +
+    `Hozirda jami taklif qilingan do'stlar: <b>${totalCount}</b> ta\n` +
+    (bonusMinutes > 0 ? `Sizdagi bonus daqiqalar: <b>${bonusMinutes} daqiqa</b>\n\n` : `\n`) +
+    `Yana do'stlaringizni taklif qiling — har bir do'stingiz uchun <b>+${MINUTES_PER_REFERRAL} daqiqa</b> olasiz! 🚀`;
   await deliver({ telegramId: Number(referrer.telegramId), botBlocked: false } as any, text, { counts: false });
 }

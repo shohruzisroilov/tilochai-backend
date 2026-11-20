@@ -38,6 +38,7 @@ model User {
   referralCode           String?   @unique @map("referral_code") @db.VarChar(16)
   referredBy             String?   @map("referred_by") @db.Uuid
   referralCount          Int?      @default(0) @map("referral_count")
+  bonusMinutes           Int       @default(0) @map("bonus_minutes")
   ieltsDailyCount        Int       @default(0) @map("ielts_daily_count")
   ieltsDailyDate         DateTime? @map("ielts_daily_date") @db.Date
   ieltsTrialUsed         Int       @default(0) @map("ielts_trial_used")

@@ -6,6 +6,7 @@ import {
   generateReferralCode,
   buildReferralLink,
   DAYS_PER_REFERRAL,
+  MINUTES_PER_REFERRAL,
   getWeeklyTopReferrers,
   getUserWeeklyReferralStats,
 } from '../services/referralService.js';
@@ -257,7 +258,7 @@ router.get('/invite', async (req: Request, res: Response) => {
 
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      select: { referralCode: true, referralCount: true, isPremium: true, premiumUntil: true },
+      select: { referralCode: true, referralCount: true, isPremium: true, premiumUntil: true, bonusMinutes: true, dailyMinutes: true, dailyResetAt: true },
     });
     if (!user) {
       return res.status(404).json({ error: 'User not found' });
@@ -278,10 +279,20 @@ router.get('/invite', async (req: Request, res: Response) => {
       getUserWeeklyReferralStats(userId),
     ]);
 
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const resetStr = user.dailyResetAt ? new Date(user.dailyResetAt).toISOString().slice(0, 10) : '';
+    const usedToday = resetStr === todayStr ? (user.dailyMinutes || 0) : 0;
+    const bonusMinutes = user.bonusMinutes || 0;
+    const availableMinutes = Math.max(0, 15 - usedToday) + bonusMinutes;
+
     return res.json({
       referralCode: code,
       referralLink: link,
       referralCount: user.referralCount || 0,
+      bonusMinutes,
+      availableMinutes,
+      dailyFreeMinutes: 15,
+      minutesPerReferral: MINUTES_PER_REFERRAL,
       daysPerReferral: DAYS_PER_REFERRAL,
       isPremium: user.isPremium || false,
       premiumUntil: user.premiumUntil || null,

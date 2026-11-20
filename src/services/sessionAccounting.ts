@@ -60,6 +60,14 @@ export async function bankSessionMinutes(sessionIds: string[]): Promise<number> 
                  THEN t.minutes
                ELSE COALESCE(u.daily_minutes, 0) + t.minutes
              END,
+             bonus_minutes = GREATEST(
+               0,
+               COALESCE(u.bonus_minutes, 0) - GREATEST(
+                 0,
+                 (CASE WHEN u.daily_reset_at IS DISTINCT FROM (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date THEN 0 ELSE COALESCE(u.daily_minutes, 0) END + t.minutes)
+                 - GREATEST(15, CASE WHEN u.daily_reset_at IS DISTINCT FROM (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date THEN 0 ELSE COALESCE(u.daily_minutes, 0) END)
+               )
+             ),
              daily_reset_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date
         FROM totals t
        WHERE u.id = t.user_id

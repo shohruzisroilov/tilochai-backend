@@ -56,6 +56,11 @@ export function sanitizeUser(user: any) {
     isPremiumActive = untilDate > now;
   }
 
+  const DAILY_FREE_MINUTES = 15;
+  const usedToday = resetStr === todayStr ? (user.dailyMinutes || user.daily_minutes || 0) : 0;
+  const bonusMinutes = (user as any).bonusMinutes || (user as any).bonus_minutes || 0;
+  const availableMinutes = Math.max(0, DAILY_FREE_MINUTES - usedToday) + bonusMinutes;
+
   return {
     id: user.id,
     displayName: user.displayName || user.display_name,
@@ -67,8 +72,10 @@ export function sanitizeUser(user: any) {
     gender: user.gender || null,
     isOnline: user.isOnline ?? user.is_online ?? false,
     isPremium: true,
-    dailyMinutes: resetStr === todayStr ? (user.dailyMinutes || user.daily_minutes || 0) : 0,
-    dailyLimit: 0,
+    dailyMinutes: usedToday,
+    dailyLimit: DAILY_FREE_MINUTES,
+    bonusMinutes,
+    availableMinutes,
     primeTimeHour: getSettingIntSync('prime_time_hour'),
     premiumUntil: null,
     referralCode: user.referralCode || user.referral_code || null,
