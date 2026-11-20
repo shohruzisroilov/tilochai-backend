@@ -2,6 +2,8 @@ export interface SocketUserPref {
   gender?: string | null;
   partnerPref?: string | null;
   level?: number;
+  learningLang?: string | null;
+  nativeLang?: string | null;
   /** Premium is sold partly on reaching a partner sooner; see byPremiumFirst. */
   isPremium?: boolean | null;
 }
@@ -80,11 +82,28 @@ export function findAllPairs<T extends MatchableSocket>(waiting: T[]): Array<[T,
     }
   };
 
+  // 1. Language compatible (mutual exchange or same target) + close level
+  sweep((a, b) => {
+    const langA = a.matchingUser?.learningLang;
+    const langB = b.matchingUser?.learningLang;
+    const sameLang =
+      !langA ||
+      !langB ||
+      langA === langB ||
+      (a.matchingUser?.nativeLang === langB && b.matchingUser?.nativeLang === langA);
+    const levelA = a.matchingUser?.level ?? 1;
+    const levelB = b.matchingUser?.level ?? 1;
+    return sameLang && Math.abs(levelA - levelB) <= 1;
+  });
+
+  // 2. Close level
   sweep((a, b) => {
     const levelA = a.matchingUser?.level ?? 1;
     const levelB = b.matchingUser?.level ?? 1;
     return Math.abs(levelA - levelB) <= 1;
   });
+
+  // 3. Fallback to prevent users from waiting indefinitely
   sweep();
 
   return pairs;
