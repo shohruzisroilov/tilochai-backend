@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { prisma } from '../db/prisma.js';
 import { deliver, getBotUsername } from './notificationService.js';
+import { getIO, userSockets } from './socketService.js';
 
 export const DAYS_PER_REFERRAL = 0;
 export const MINUTES_PER_REFERRAL = 15;
@@ -84,6 +85,21 @@ export async function attributeReferral(referred: { id: string; telegramId: bigi
       });
 
       notifyReferrer(referrer, updatedReferrer.referralCount || 1, updatedReferrer.bonusMinutes || 0).catch(() => {});
+
+      // Notify referrer immediately if connected to socket
+      try {
+        const io = getIO();
+        const refSocketId = userSockets.get(referrer.id);
+        if (io && refSocketId) {
+          io.to(refSocketId).emit('referral_bonus_credited', {
+            referralCount: updatedReferrer.referralCount,
+            bonusMinutes: updatedReferrer.bonusMinutes,
+            addedMinutes: MINUTES_PER_REFERRAL,
+          });
+        }
+      } catch (sockErr: any) {
+        console.warn('[attributeReferral] socket notify error:', sockErr?.message);
+      }
     });
   } catch (err: any) {
     console.error('[attributeReferral] error:', err?.message);

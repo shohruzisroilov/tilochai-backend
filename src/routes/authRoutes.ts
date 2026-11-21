@@ -71,13 +71,13 @@ export function sanitizeUser(user: any) {
     level: user.level,
     gender: user.gender || null,
     isOnline: user.isOnline ?? user.is_online ?? false,
-    isPremium: true,
+    isPremium: isPremiumActive,
     dailyMinutes: usedToday,
     dailyLimit: DAILY_FREE_MINUTES,
     bonusMinutes,
-    availableMinutes,
+    availableMinutes: isPremiumActive ? Infinity : availableMinutes,
     primeTimeHour: getSettingIntSync('prime_time_hour'),
-    premiumUntil: null,
+    premiumUntil: untilDate,
     referralCode: user.referralCode || user.referral_code || null,
     referralCount: user.referralCount || user.referral_count || 0,
     matchPingsEnabled: (user.matchPingsEnabled ?? user.match_pings_enabled) !== false,
@@ -140,7 +140,10 @@ router.post('/telegram', validateBody(telegramAuthSchema), async (req: Request, 
       }
 
       telegramUser = parsed.user;
-      startParam = new URLSearchParams(initData).get('start_param') || null;
+      startParam =
+        new URLSearchParams(initData).get('start_param') ||
+        (bodyStartParam ?? '').toString().trim() ||
+        null;
     }
 
     if (!telegramUser?.id) {
@@ -189,7 +192,7 @@ router.post('/telegram', validateBody(telegramAuthSchema), async (req: Request, 
           nativeLang: 'en',
           learningLang: 'en',
           level: 1,
-          isPremium: true,
+          isPremium: false,
           referralCode: generateReferralCode(),
         },
       });
@@ -199,7 +202,7 @@ router.post('/telegram', validateBody(telegramAuthSchema), async (req: Request, 
       return res.status(403).json({ error: 'Account suspended' });
     }
 
-    if (isInserted) {
+    if (isInserted || !existingUser?.referredBy) {
       attributeReferral(
         { id: user.id, telegramId: user.telegramId },
         startParam

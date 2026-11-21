@@ -13,7 +13,7 @@ import { bankSessionMinutes } from './sessionAccounting.js';
 import { isUserBanned } from './banCache.js';
 
 const MAX_MESSAGE_LENGTH = 4000;
-const userSockets = new Map<string, string>();
+export const userSockets = new Map<string, string>();
 const disconnectTimers = new Map<string, NodeJS.Timeout>();
 const DISCONNECT_GRACE_MS = 5_000;
 const privateRoomWaiters = new Map<string, { socket: CustomSocket; userId: string; createdAt: number }>();
@@ -296,20 +296,22 @@ export function initSocketIO(httpServer: HttpServer): Server {
       }
 
       // Check daily limit (15 min base + referral bonus minutes):
-      const todayStr = new Date().toISOString().slice(0, 10);
-      const resetStr = user.dailyResetAt ? new Date(user.dailyResetAt).toISOString().slice(0, 10) : '';
-      const usedToday = resetStr === todayStr ? (user.dailyMinutes || 0) : 0;
-      const bonusMinutes = (user as any).bonusMinutes || 0;
-      const available = Math.max(0, 15 - usedToday) + bonusMinutes;
+      if (!user.isPremium) {
+        const todayStr = new Date().toISOString().slice(0, 10);
+        const resetStr = user.dailyResetAt ? new Date(user.dailyResetAt).toISOString().slice(0, 10) : '';
+        const usedToday = resetStr === todayStr ? (user.dailyMinutes || 0) : 0;
+        const bonusMinutes = (user as any).bonusMinutes || 0;
+        const available = Math.max(0, 15 - usedToday) + bonusMinutes;
 
-      if (available <= 0) {
-        socket.emit('daily_limit_reached', {
-          usedToday,
-          dailyLimit: 15,
-          bonusMinutes,
-          availableMinutes: 0,
-        });
-        return;
+        if (available <= 0) {
+          socket.emit('daily_limit_reached', {
+            usedToday,
+            dailyLimit: 15,
+            bonusMinutes,
+            availableMinutes: 0,
+          });
+          return;
+        }
       }
 
       const blocks = await prisma.block.findMany({
