@@ -150,7 +150,8 @@ router.get('/me', async (req: Request, res: Response) => {
            CASE WHEN s.user_a_id = ${userId}::uuid THEN COALESCE(NULLIF(ub.display_name, ''), NULLIF(ub.username, ''), 'Speaking Partner') ELSE COALESCE(NULLIF(ua.display_name, ''), NULLIF(ua.username, ''), 'Speaking Partner') END AS partner_name,
            CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.avatar_url   ELSE ua.avatar_url   END AS partner_avatar_url,
            CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.native_lang  ELSE ua.native_lang  END AS partner_native_lang,
-           CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.learning_lang ELSE ua.learning_lang END AS partner_learning_lang
+           CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.learning_lang ELSE ua.learning_lang END AS partner_learning_lang,
+           CASE WHEN s.user_a_id = ${userId}::uuid THEN COALESCE(ub.is_premium, false) ELSE COALESCE(ua.is_premium, false) END AS partner_is_premium
          FROM sessions s
          LEFT JOIN users ua ON ua.id = s.user_a_id
          LEFT JOIN users ub ON ub.id = s.user_b_id

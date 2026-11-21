@@ -61,7 +61,8 @@ router.get('/session/:id', validateParams(idParamSchema), async (req: Request, r
        CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.avatar_url    ELSE ua.avatar_url    END AS partner_avatar_url,
        CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.native_lang   ELSE ua.native_lang   END AS partner_native_lang,
        CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.learning_lang ELSE ua.learning_lang END AS partner_learning_lang,
-       CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.level         ELSE ua.level         END AS partner_level
+       CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.level         ELSE ua.level         END AS partner_level,
+       CASE WHEN s.user_a_id = ${userId}::uuid THEN COALESCE(ub.is_premium, false) ELSE COALESCE(ua.is_premium, false) END AS partner_is_premium
      FROM sessions s
      -- An AI session has no second person, so an inner join dropped the row and the
      -- endpoint answered 404 for a session that exists. schema.prisma says as much on
@@ -101,6 +102,7 @@ router.get('/session/:id', validateParams(idParamSchema), async (req: Request, r
       partnerNativeLang: session.partner_native_lang,
       partnerLearningLang: session.partner_learning_lang,
       partnerLevel: session.partner_level,
+      partnerIsPremium: Boolean(session.partner_is_premium),
     },
     messages,
   });

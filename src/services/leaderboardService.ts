@@ -20,6 +20,7 @@ export interface MostActiveUser {
   level: number;
   session_count: number;
   total_minutes: number;
+  is_premium?: boolean;
 }
 
 export interface TopRatedUser {
@@ -30,6 +31,7 @@ export interface TopRatedUser {
   level: number;
   avg_rating: number;
   rating_count: number;
+  is_premium?: boolean;
 }
 
 export async function getMostActive({
@@ -59,6 +61,7 @@ export async function getMostActive({
   const query = `
     SELECT
        u.id, u.display_name, u.username, u.avatar_url, u.level,
+       COALESCE(u.is_premium, false) AS is_premium,
        COUNT(DISTINCT s.id)::int AS session_count,
        COALESCE(SUM(
          LEAST(EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) / 60, 60)
@@ -111,6 +114,7 @@ export async function getTopRated({
   const query = `
     SELECT
        u.id, u.display_name, u.username, u.avatar_url, u.level,
+       COALESCE(u.is_premium, false) AS is_premium,
        ROUND(AVG(r.score), 1)::numeric(3,1) AS avg_rating,
        COUNT(r.id)::int AS rating_count
      FROM users u
