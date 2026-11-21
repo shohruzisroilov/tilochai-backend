@@ -2,8 +2,8 @@ import crypto from 'crypto';
 import { prisma } from '../db/prisma.js';
 import { deliver, getBotUsername } from './notificationService.js';
 
-export const DAYS_PER_REFERRAL = 1;
-export const MINUTES_PER_REFERRAL = 10;
+export const DAYS_PER_REFERRAL = 0;
+export const MINUTES_PER_REFERRAL = 15;
 
 export function generateReferralCode(): string {
   return crypto.randomBytes(6).toString('hex');
@@ -70,15 +70,9 @@ export async function attributeReferral(referred: { id: string; telegramId: bigi
         },
       });
 
-      const now = new Date();
-      const currentUntil = referrer.premiumUntil && referrer.premiumUntil > now ? referrer.premiumUntil : now;
-      const newUntil = new Date(currentUntil.getTime() + DAYS_PER_REFERRAL * 24 * 60 * 60 * 1000);
-
       const updatedReferrer = await tx.user.update({
         where: { id: referrer.id },
         data: {
-          isPremium: true,
-          premiumUntil: newUntil,
           referralCount: { increment: 1 },
           bonusMinutes: { increment: MINUTES_PER_REFERRAL },
         },
