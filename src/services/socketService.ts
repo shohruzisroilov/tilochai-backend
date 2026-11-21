@@ -526,7 +526,7 @@ function broadcastWaiting(io: Server) {
  * Sweeping is restart-safe in a way a per-session timer would not be: a redeploy in the
  * middle of a call does not hand anybody an unlimited session.
  */
-const DAILY_LIMIT_SWEEP_MS = 30_000;
+const DAILY_LIMIT_SWEEP_MS = 10_000;
 
 function startDailyLimitSweeper(io: Server) {
   setInterval(async () => {
@@ -536,13 +536,16 @@ function startDailyLimitSweeper(io: Server) {
         select: {
           id: true,
           startedAt: true,
-          userA: { select: { id: true, dailyMinutes: true, dailyResetAt: true, bonusMinutes: true } },
-          userB: { select: { id: true, dailyMinutes: true, dailyResetAt: true, bonusMinutes: true } },
+          dailyRoomName: true,
+          userAId: true,
+          userBId: true,
+          userA: { select: { id: true, dailyMinutes: true, dailyResetAt: true, bonusMinutes: true, isPremium: true } },
+          userB: { select: { id: true, dailyMinutes: true, dailyResetAt: true, bonusMinutes: true, isPremium: true } },
         },
       });
 
       const todayStr = new Date().toISOString().slice(0, 10);
-      const toEnd: string[] = [];
+      const toEnd: Array<{ id: string; dailyRoomName: string | null; userAId: string | null; userBId: string | null }> = [];
 
       for (const sess of activeSessions) {
         if (!sess.startedAt) continue;
@@ -550,6 +553,7 @@ function startDailyLimitSweeper(io: Server) {
 
         const checkLimit = (u: any) => {
           if (!u) return false;
+          if (u.isPremium) return false;
           const resetStr = u.dailyResetAt ? new Date(u.dailyResetAt).toISOString().slice(0, 10) : '';
           const usedToday = resetStr === todayStr ? (u.dailyMinutes || 0) : 0;
           const bonus = u.bonusMinutes || 0;
@@ -558,17 +562,40 @@ function startDailyLimitSweeper(io: Server) {
         };
 
         if (checkLimit(sess.userA) || checkLimit(sess.userB)) {
-          toEnd.push(sess.id);
+          toEnd.push({
+            id: sess.id,
+            dailyRoomName: sess.dailyRoomName,
+            userAId: sess.userAId,
+            userBId: sess.userBId,
+          });
         }
       }
 
-      for (const sid of toEnd) {
+      for (const item of toEnd) {
+        console.log(`[dailyLimitSweeper] Ending session ${item.id} due to 15m daily limit reached`);
         await prisma.session.update({
-          where: { id: sid },
+          where: { id: item.id },
           data: { status: 'ended', endedAt: new Date() },
         }).catch(() => {});
-        io.to(`session:${sid}`).emit('partner_left', { reason: 'daily_limit' });
-        await bankSessionMinutes([sid]).catch(console.error);
+
+        // 1. Delete LiveKit room to cut off audio stream immediately
+        if (item.dailyRoomName) {
+          deleteRoom(item.dailyRoomName).catch(() => {});
+        }
+
+        // 2. Emit partner_left to room and individual sockets directly
+        io.to(`session:${item.id}`).emit('partner_left', { reason: 'daily_limit' });
+        if (item.userAId) {
+          const sA = userSockets.get(item.userAId);
+          if (sA) io.to(sA).emit('partner_left', { reason: 'daily_limit' });
+        }
+        if (item.userBId) {
+          const sB = userSockets.get(item.userBId);
+          if (sB) io.to(sB).emit('partner_left', { reason: 'daily_limit' });
+        }
+
+        // 3. Bank minutes
+        await bankSessionMinutes([item.id]).catch(console.error);
       }
     } catch (err: any) {
       console.warn('[dailyLimitSweeper]', err?.message);
