@@ -217,4 +217,49 @@ router.delete('/users/:telegramId', validateParams(deleteUserParamsSchema), asyn
   return res.json({ success: true, message: 'User deleted permanently', user });
 });
 
+router.post('/cleanup-blocked', async (req: Request, res: Response) => {
+  try {
+    const blockedUsers = await prisma.user.findMany({
+      where: { botBlocked: true },
+      select: { id: true, telegramId: true },
+    });
+
+    if (!blockedUsers.length) {
+      return res.json({ success: true, count: 0, message: 'Bloklagan foydalanuvchilar topilmadi' });
+    }
+
+    const ids = blockedUsers.map(u => u.id);
+    const tgIds = blockedUsers.map(u => u.telegramId);
+
+    const io = getIO();
+    if (io) {
+      [...io.sockets.sockets.values()].forEach((s: any) => {
+        if (ids.includes(s.userId)) {
+          s.emit('account_deleted', {});
+          s.disconnect(true);
+        }
+      });
+    }
+
+    await prisma.$queryRaw`UPDATE users SET referred_by = NULL WHERE referred_by::text = ANY(${ids})`;
+
+    await prisma.pendingReferral.deleteMany({
+      where: { telegramId: { in: tgIds } },
+    }).catch(() => {});
+
+    const deleted = await prisma.user.deleteMany({
+      where: { id: { in: ids } },
+    });
+
+    return res.json({
+      success: true,
+      count: deleted.count,
+      message: `${deleted.count} ta botni bloklagan foydalanuvchi bazadan butunlay tozalandi`,
+    });
+  } catch (err: any) {
+    console.error('Error cleaning up blocked users:', err);
+    return res.status(500).json({ error: 'Failed to cleanup blocked users: ' + (err?.message || '') });
+  }
+});
+
 export { router as adminUserRoutes };
