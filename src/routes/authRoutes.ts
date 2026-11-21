@@ -63,6 +63,7 @@ export function sanitizeUser(user: any) {
 
   return {
     id: user.id,
+    telegramId: user.telegramId != null ? String(user.telegramId) : (user.telegram_id != null ? String(user.telegram_id) : undefined),
     displayName: user.displayName || user.display_name,
     username: user.username,
     avatarUrl: user.avatarUrl || user.avatar_url,

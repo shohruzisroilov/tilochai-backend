@@ -26,7 +26,7 @@ router.get('/users', validateQuery(getUsersQuerySchema), async (req: Request, re
 
   const countResult = await prisma.$queryRaw<Array<{ count: bigint }>>`
     SELECT COUNT(*)::bigint AS count FROM users
-    WHERE (username ILIKE ${'%' + q + '%'} OR display_name ILIKE ${'%' + q + '%'} OR telegram_id::text ILIKE ${'%' + q + '%'})
+    WHERE (username ILIKE ${'%' + q + '%'} OR display_name ILIKE ${'%' + q + '%'} OR telegram_id::text ILIKE ${'%' + q + '%'} OR id::text ILIKE ${'%' + q + '%'})
       AND (${!isOnlyBlocked} OR bot_blocked = true)
   `;
   const total = Number(countResult[0]?.count || 0);
@@ -35,7 +35,7 @@ router.get('/users', validateQuery(getUsersQuerySchema), async (req: Request, re
     SELECT id, telegram_id, username, display_name, native_lang, learning_lang, level, is_premium, premium_until,
            daily_minutes, daily_reset_at, created_at, is_online, bot_blocked, is_banned
     FROM users
-    WHERE (username ILIKE ${'%' + q + '%'} OR display_name ILIKE ${'%' + q + '%'} OR telegram_id::text ILIKE ${'%' + q + '%'})
+    WHERE (username ILIKE ${'%' + q + '%'} OR display_name ILIKE ${'%' + q + '%'} OR telegram_id::text ILIKE ${'%' + q + '%'} OR id::text ILIKE ${'%' + q + '%'})
       AND (${!isOnlyBlocked} OR bot_blocked = true)
     ORDER BY created_at DESC
     LIMIT ${parsedLimit} OFFSET ${offset}
@@ -62,22 +62,34 @@ router.post('/reset-limit', validateBody(tgIdBodySchema), async (req: Request, r
 });
 
 const premiumBodySchema = z.object({
-  telegram_id: z.union([z.string(), z.number()]),
+  telegram_id: z.union([z.string(), z.number()]).optional(),
+  user_id: z.string().optional(),
   months: z.coerce.number().optional().default(1),
 });
 
 router.post('/premium', validateBody(premiumBodySchema), async (req: Request, res: Response) => {
-  const { telegram_id, months } = req.body as { telegram_id: string | number; months: number };
+  const { telegram_id, user_id, months } = req.body as { telegram_id?: string | number; user_id?: string; months: number };
   const validMonths = Math.min(Math.max(months || 1, 1), 120);
-  const tgIdBig = BigInt(telegram_id);
 
-  const updated = await prisma.$queryRaw<Array<any>>`
-    UPDATE users
-     SET is_premium = true,
-         premium_until = now() + (${validMonths} || ' months')::interval
-     WHERE telegram_id = ${tgIdBig}
-     RETURNING id, telegram_id, display_name, username, is_premium, premium_until
-  `;
+  let updated: any[] = [];
+  if (user_id) {
+    updated = await prisma.$queryRaw<Array<any>>`
+      UPDATE users
+       SET is_premium = true,
+           premium_until = now() + (${validMonths} || ' months')::interval
+       WHERE id = ${user_id}::uuid
+       RETURNING id, telegram_id, display_name, username, is_premium, premium_until
+    `;
+  } else if (telegram_id) {
+    const tgIdBig = BigInt(telegram_id);
+    updated = await prisma.$queryRaw<Array<any>>`
+      UPDATE users
+       SET is_premium = true,
+           premium_until = now() + (${validMonths} || ' months')::interval
+       WHERE telegram_id = ${tgIdBig}
+       RETURNING id, telegram_id, display_name, username, is_premium, premium_until
+    `;
+  }
 
   if (!updated.length) return res.status(404).json({ error: 'User not found' });
   return res.json({ success: true, user: updated[0] });
