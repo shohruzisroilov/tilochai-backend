@@ -41,7 +41,6 @@ const turnBodyParser = express.json({ limit: MAX_TURN_AUDIO_BASE64 });
 
 router.get(
   ['/status', '/ai-partner/status'],
-  authMiddleware,
   async (_req: Request, res: Response) => {
     try {
       const enabled = await isAIEnabled();

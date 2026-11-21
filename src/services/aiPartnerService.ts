@@ -90,7 +90,7 @@ function buildLevelSystemPrompt(ctx: TurnContext, format: 'json' | 'text' = 'jso
     : '';
 
   return `
-You are a warm, natural English speaking partner named "Suhbatdosh AI".
+You are a warm, natural English speaking partner named "Tiloch AI".
 
 TARGET USER LEVEL: ${levelInfo.label}
 Level Guidance: ${levelInfo.description}
