@@ -126,10 +126,16 @@ export function describeError(err: any): { message: string; status: number; retr
   if (status === 401 || /invalid[_ ]api[_ ]key|incorrect api key/i.test(raw)) {
     return { message: 'The OpenAI API key is missing or invalid.', status: 401 };
   }
-  if (status === 429 || /rate limit|quota/i.test(raw)) {
+  if (/quota|insufficient_quota|billing|credit/i.test(raw)) {
+    return {
+      message: 'OpenAI quota exceeded. Please check your account balance and billing at platform.openai.com/settings/organization/billing',
+      status: 429,
+    };
+  }
+  if (status === 429 || /rate limit/i.test(raw)) {
     const m = raw.match(/try again in ([\d.]+)s/i);
     return {
-      message: 'OpenAI is rate limiting this key right now. Try again shortly.',
+      message: raw.length > 10 && raw.length < 180 ? raw : 'OpenAI rate limit reached. Please try again in a few moments.',
       status: 429,
       retryAfter: m ? Math.ceil(Number(m[1])) : 20,
     };
