@@ -89,7 +89,7 @@ app.use(express.urlencoded({ extended: true, limit: '256kb' }));
 app.use(globalLimiter);
 
 app.get('/health', (_req: Request, res: Response) => {
-  return res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  return res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '1.0.1' });
 });
 
 /**
