@@ -133,12 +133,12 @@ adminListingRoutes.patch('/listings/:id/status', async (req: Request, res: Respo
     const { status, adminNote } = req.body;
 
     if (!['approved', 'rejected'].includes(status)) {
-      return res.status(400).json({ error: 'Status "approved" yoki "rejected" bo\'lishi kerak' });
+      return res.status(400).json({ error: 'Status must be "approved" or "rejected"' });
     }
 
     const listing = await (prisma as any).partnerListing.findUnique({ where: { id } });
     if (!listing) {
-      return res.status(404).json({ error: 'E\'lon topilmadi' });
+      return res.status(404).json({ error: 'Listing not found' });
     }
 
     const nextNote = adminNote !== undefined ? adminNote : listing.adminNote;
@@ -169,12 +169,12 @@ adminListingRoutes.patch('/listings/:id/status', async (req: Request, res: Respo
     await notifyAuthor(updated, status, nextNote);
 
     return res.json({
-      message: status === 'approved' ? 'E\'lon muvaffaqiyatli tasdiqlandi!' : 'E\'lon rad etildi.',
+      message: status === 'approved' ? 'Listing approved successfully.' : 'Listing rejected.',
       listing: updated,
     });
   } catch (err: any) {
     console.error('Error updating listing status:', err);
-    return res.status(500).json({ error: 'Statusni yangilashda xatolik' });
+    return res.status(500).json({ error: 'Failed to update listing status' });
   }
 });
 
@@ -187,7 +187,7 @@ adminListingRoutes.patch('/listings/:id/toggle-active', async (req: Request, res
     const { id } = req.params;
     const existing = await (prisma as any).partnerListing.findUnique({ where: { id } });
     if (!existing) {
-      return res.status(404).json({ error: 'E\'lon topilmadi' });
+      return res.status(404).json({ error: 'Listing not found' });
     }
 
     const updated = await (prisma as any).partnerListing.update({
@@ -198,7 +198,7 @@ adminListingRoutes.patch('/listings/:id/toggle-active', async (req: Request, res
     return res.json({ listing: updated });
   } catch (err: any) {
     console.error('Error toggling active:', err);
-    return res.status(500).json({ error: 'Faollik holatini o\'zgartirishda xatolik' });
+    return res.status(500).json({ error: 'Failed to toggle active state' });
   }
 });
 
@@ -213,7 +213,7 @@ adminListingRoutes.put('/listings/:id', async (req: Request, res: Response) => {
 
     const existing = await (prisma as any).partnerListing.findUnique({ where: { id } });
     if (!existing) {
-      return res.status(404).json({ error: 'E\'lon topilmadi' });
+      return res.status(404).json({ error: 'Listing not found' });
     }
 
     // The same validators the user-facing route runs, so a moderator's edit cannot
@@ -221,7 +221,7 @@ adminListingRoutes.put('/listings/:id', async (req: Request, res: Response) => {
     const data: any = { updatedAt: new Date() };
 
     if (type !== undefined) {
-      if (!isListingType(type)) return res.status(400).json({ error: 'Notog\'ri e\'lon turi' });
+      if (!isListingType(type)) return res.status(400).json({ error: 'Invalid listing type' });
       data.type = type;
     }
 
@@ -241,7 +241,7 @@ adminListingRoutes.put('/listings/:id', async (req: Request, res: Response) => {
 
     if (genderPreference !== undefined) {
       if (!isGenderPreference(genderPreference)) {
-        return res.status(400).json({ error: 'Notog\'ri jins afzalligi' });
+        return res.status(400).json({ error: 'Invalid gender preference' });
       }
       data.genderPreference = genderPreference;
     }
@@ -253,7 +253,7 @@ adminListingRoutes.put('/listings/:id', async (req: Request, res: Response) => {
     }
 
     if (status !== undefined) {
-      if (!isListingStatus(status)) return res.status(400).json({ error: 'Notog\'ri status' });
+      if (!isListingStatus(status)) return res.status(400).json({ error: 'Invalid status' });
       data.status = status;
     }
 
@@ -283,10 +283,10 @@ adminListingRoutes.put('/listings/:id', async (req: Request, res: Response) => {
       await notifyAuthor(updated, data.status, data.adminNote ?? existing.adminNote);
     }
 
-    return res.json({ message: 'E\'lon yangilandi', listing: updated });
+    return res.json({ message: 'Listing updated successfully', listing: updated });
   } catch (err: any) {
     console.error('Error admin editing listing:', err);
-    return res.status(500).json({ error: 'E\'lonni tahrirlashda xatolik' });
+    return res.status(500).json({ error: 'Failed to edit listing' });
   }
 });
 
@@ -299,13 +299,13 @@ adminListingRoutes.delete('/listings/:id', async (req: Request, res: Response) =
     const { id } = req.params;
     const existing = await (prisma as any).partnerListing.findUnique({ where: { id } });
     if (!existing) {
-      return res.status(404).json({ error: 'E\'lon topilmadi' });
+      return res.status(404).json({ error: 'Listing not found' });
     }
 
     await (prisma as any).partnerListing.delete({ where: { id } });
-    return res.json({ message: 'E\'lon o\'chirib tashlandi' });
+    return res.json({ message: 'Listing deleted successfully' });
   } catch (err: any) {
     console.error('Error admin deleting listing:', err);
-    return res.status(500).json({ error: 'E\'lonni o\'chirishda xatolik' });
+    return res.status(500).json({ error: 'Failed to delete listing' });
   }
 });

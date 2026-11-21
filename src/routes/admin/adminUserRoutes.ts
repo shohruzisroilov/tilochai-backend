@@ -226,7 +226,7 @@ router.post('/cleanup-blocked', async (req: Request, res: Response) => {
     });
 
     if (!blockedUsers.length) {
-      return res.json({ success: true, count: 0, message: 'Bloklagan foydalanuvchilar topilmadi' });
+      return res.json({ success: true, count: 0, message: 'No blocked users found' });
     }
 
     const ids = blockedUsers.map(u => u.id);
