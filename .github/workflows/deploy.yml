@@ -23,12 +23,18 @@ jobs:
       # The test suite imports the generated client, so it has to exist first.
       - name: Generate Prisma client
         run: npx prisma generate
+        env:
+          DATABASE_URL: "postgresql://dummy:dummy@localhost:5432/dummy"
 
       - name: Typecheck
         run: npm run typecheck
 
       - name: Run tests
         run: npm test
+        env:
+          DATABASE_URL: "postgresql://dummy:dummy@localhost:5432/dummy"
+          JWT_SECRET: "ci-test-jwt-secret-key-min-16-chars"
+          ADMIN_SECRET: "ci-test-admin-secret-key-min-16-chars"
 
   deploy:
     name: Deploy
