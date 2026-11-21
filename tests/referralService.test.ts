@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateReferralCode, buildReferralLink, DAYS_PER_REFERRAL } from '../src/services/referralService.js';
+import { generateReferralCode, buildReferralLink, DAYS_PER_REFERRAL, MINUTES_PER_REFERRAL } from '../src/services/referralService.js';
 
 describe('Referral Service', () => {
   describe('generateReferralCode', () => {
@@ -28,9 +28,10 @@ describe('Referral Service', () => {
     });
   });
 
-  describe('DAYS_PER_REFERRAL constant', () => {
-    test('is set to 1 day per referral', () => {
-      assert.equal(DAYS_PER_REFERRAL, 1);
+  describe('referral bonus constants', () => {
+    test('is set to 15 minutes per referral', () => {
+      assert.equal(DAYS_PER_REFERRAL, 0);
+      assert.equal(MINUTES_PER_REFERRAL, 15);
     });
   });
 });

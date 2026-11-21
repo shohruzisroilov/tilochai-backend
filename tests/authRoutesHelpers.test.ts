@@ -80,7 +80,7 @@ describe('Auth Routes Helpers', () => {
         premium_until: daysFromNow(-1),
       });
 
-      assert.equal(sanitized.isPremium, true);
+      assert.equal(sanitized.isPremium, false);
       assert.equal(sanitized.dailyLimit, 15);
       assert.equal(sanitized.availableMinutes, 15);
     });
