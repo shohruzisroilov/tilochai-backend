@@ -15,7 +15,7 @@ import { isUserBanned } from './banCache.js';
 const MAX_MESSAGE_LENGTH = 4000;
 const userSockets = new Map<string, string>();
 const disconnectTimers = new Map<string, NodeJS.Timeout>();
-const DISCONNECT_GRACE_MS = 30_000;
+const DISCONNECT_GRACE_MS = 5_000;
 const privateRoomWaiters = new Map<string, { socket: CustomSocket; userId: string; createdAt: number }>();
 
 let matchingLock = false;
@@ -724,6 +724,8 @@ async function pairUsers(io: Server, userAId: string, userBId: string) {
 
     if (socketA) {
       if (socketA.fallbackTimer) clearTimeout(socketA.fallbackTimer);
+      socketA.currentSessionId = session.id;
+      socketA.join(`session:${session.id}`);
       socketA.emit('match_found', {
         status: 'matched',
         session_id: session.id,
@@ -733,6 +735,8 @@ async function pairUsers(io: Server, userAId: string, userBId: string) {
     }
     if (socketB) {
       if (socketB.fallbackTimer) clearTimeout(socketB.fallbackTimer);
+      socketB.currentSessionId = session.id;
+      socketB.join(`session:${session.id}`);
       socketB.emit('match_found', {
         status: 'matched',
         session_id: session.id,
