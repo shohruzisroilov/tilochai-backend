@@ -147,7 +147,7 @@ router.get('/me', async (req: Request, res: Response) => {
       recentSessionsRows = await prisma.$queryRaw<Array<any>>`
         SELECT
            s.id, s.status, s.started_at, s.ended_at, s.kind,
-           CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.display_name ELSE ua.display_name END AS partner_name,
+           CASE WHEN s.user_a_id = ${userId}::uuid THEN COALESCE(NULLIF(ub.display_name, ''), NULLIF(ub.username, ''), 'Speaking Partner') ELSE COALESCE(NULLIF(ua.display_name, ''), NULLIF(ua.username, ''), 'Speaking Partner') END AS partner_name,
            CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.avatar_url   ELSE ua.avatar_url   END AS partner_avatar_url,
            CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.native_lang  ELSE ua.native_lang  END AS partner_native_lang,
            CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.learning_lang ELSE ua.learning_lang END AS partner_learning_lang
