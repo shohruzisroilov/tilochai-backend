@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { getAllSettings, setSetting, SECRET_SETTINGS } from '../../services/settingsService.js';
+import { describeKey, resetModelAvailability, testConnection, listModels } from '../../services/openaiClient.js';
 import { cleanPastedSecret } from './adminAuth.js';
 
 const INT_SETTINGS = {
@@ -90,8 +91,8 @@ const router = Router();
 
 router.get('/settings', async (_req: Request, res: Response) => {
   try {
-    const settings = await getAllSettings();
-    return res.json({ settings, ai: { configured: false, status: 'disabled' } });
+    const [settings, ai] = await Promise.all([getAllSettings(), describeKey()]);
+    return res.json({ settings, ai });
   } catch (err: any) {
     console.error('[AdminSettings] /settings error:', err);
     return res.status(500).json({ error: 'Failed to load settings', message: err?.message });
@@ -134,16 +135,22 @@ router.put('/settings', async (req: Request, res: Response) => {
     await setSetting(key, value);
   }
 
-  const settings = await getAllSettings();
-  return res.json({ settings, ai: { configured: false, status: 'disabled' } });
+  if (updates.some(([key]) => key.startsWith('openai_'))) {
+    resetModelAvailability();
+  }
+
+  const [settings, ai] = await Promise.all([getAllSettings(), describeKey()]);
+  return res.json({ settings, ai });
 });
 
 router.post('/settings/test-ai', async (_req: Request, res: Response) => {
-  return res.json({ ok: false, error: 'AI features have been disabled. Suhbatdosh is 100% free.' });
+  const result = await testConnection();
+  return res.json(result);
 });
 
 router.get('/settings/ai-models', async (_req: Request, res: Response) => {
-  return res.json({ models: [] });
+  const result = await listModels();
+  return res.json(result);
 });
 
 export { router as adminSettingsRoutes };

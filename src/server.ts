@@ -23,6 +23,7 @@ import { reviewRoutes } from './routes/reviewRoutes.js';
 import { leaderboardRoutes } from './routes/leaderboardRoutes.js';
 import { paymentsRoutes } from './routes/paymentsRoutes.js';
 import { partnerListingRoutes } from './routes/partnerListingRoutes.js';
+import aiPartnerRoutes from './routes/aiPartnerRoutes.js';
 import { swaggerDocument, getSwaggerHtml } from './docs/swagger.js';
 
 const PORT = appConfig.port;
@@ -126,10 +127,12 @@ app.use(reviewRoutes);
 app.use(leaderboardRoutes);
 app.use('/listings', partnerListingRoutes);
 app.use('/payments', paymentsRoutes);
-// `authenticate` runs before the limiter so the limiter can see who is asking.
-// AI features have been decommissioned to remove AI API costs and make the platform completely free
-app.use(['/ielts', '/cefr', '/ai-partner'], (_req: Request, res: Response) => {
-  return res.status(410).json({ error: 'AI features have been disabled. Suhbatdosh is 100% free for human speaking practice.' });
+app.use('/ai-partner', aiPartnerRoutes);
+app.use(aiPartnerRoutes);
+
+// IELTS and CEFR mock tests remain disabled
+app.use(['/ielts', '/cefr'], (_req: Request, res: Response) => {
+  return res.status(410).json({ error: 'Mock test features are currently disabled.' });
 });
 
 app.use((req: Request, res: Response) => {

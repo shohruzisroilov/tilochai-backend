@@ -8,7 +8,7 @@ import { getSetting, maskSecret } from './settingsService.js';
  * list to what the project actually needs.
  */
 
-export const DEFAULT_CHAT_MODEL = 'gpt-4o-mini';
+export const DEFAULT_CHAT_MODEL = 'gpt-4o';
 export const DEFAULT_GRADER_MODEL = 'gpt-5.5';
 
 // The faster transcription and speech models. Both fall back to the older, universally
@@ -99,26 +99,48 @@ export async function getExaminerVoice(): Promise<string> {
 }
 
 export async function isAiEnabled(): Promise<boolean> {
-  return false;
+  if ((await getSetting('ai_enabled')) === 'false') return false;
+  const { key } = await resolveKey();
+  return Boolean(key);
 }
 
 export async function describeKey() {
   const { key, source } = await resolveKey();
   return {
-    configured: false,
+    configured: Boolean(key),
     source,
-    masked: '',
+    masked: maskSecret(key),
     model: await getChatModel(),
     graderModel: await getGraderModel(),
     modelAuto: false,
     fallbackModel: DEFAULT_CHAT_MODEL,
-    lastError: 'AI features disabled',
+    lastError: _lastError,
   };
 }
 
 /** Human-readable reason plus a retry hint, for surfacing to the client. */
 export function describeError(err: any): { message: string; status: number; retryAfter?: number } {
-  return { message: 'AI features have been disabled to make Suhbatdosh completely free.', status: 403 };
+  const raw = String(err?.message || err || 'Unknown error');
+  const status = Number(err?.status) || 0;
+
+  if (status === 401 || /invalid[_ ]api[_ ]key|incorrect api key/i.test(raw)) {
+    return { message: 'The OpenAI API key is missing or invalid.', status: 401 };
+  }
+  if (status === 429 || /rate limit|quota/i.test(raw)) {
+    const m = raw.match(/try again in ([\d.]+)s/i);
+    return {
+      message: 'OpenAI is rate limiting this key right now. Try again shortly.',
+      status: 429,
+      retryAfter: m ? Math.ceil(Number(m[1])) : 20,
+    };
+  }
+  if (status === 404 || /does not exist|model_not_found/i.test(raw)) {
+    return { message: 'The configured OpenAI model is not available to this key.', status: 404 };
+  }
+  if (/timeout|ETIMEDOUT|ECONNRESET|fetch failed/i.test(raw)) {
+    return { message: 'Could not reach OpenAI. Check the server connection.', status: 503 };
+  }
+  return { message: raw.slice(0, 200), status: status || 503 };
 }
 
 class OpenAiError extends Error {
@@ -130,7 +152,34 @@ class OpenAiError extends Error {
 }
 
 async function request(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
-  throw new OpenAiError('AI features are disabled to eliminate AI API costs.', 403);
+  const { key } = await resolveKey();
+  if (!key) throw new OpenAiError('OpenAI API key is not configured', 401);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(`${API}${path}`, {
+      ...init,
+      signal: controller.signal,
+      headers: { Authorization: `Bearer ${key}`, ...(init.headers || {}) },
+    });
+
+    if (!res.ok) {
+      const body = await res.text();
+      let detail = body.slice(0, 400);
+      try {
+        detail = JSON.parse(body)?.error?.message || detail;
+      } catch {
+        /* keep the raw body */
+      }
+      throw new OpenAiError(detail, res.status);
+    }
+
+    return res;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
