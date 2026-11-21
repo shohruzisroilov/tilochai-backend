@@ -121,14 +121,14 @@ if (docsEnabled) {
 
 app.use('/auth', authLimiter, authRoutes);
 app.use('/admin', adminLimiter, adminRoutes);
+app.use('/ai-partner', aiPartnerRoutes);
+app.use(aiPartnerRoutes);
 app.use(userRoutes);
 app.use(sessionRoutes);
 app.use(reviewRoutes);
 app.use(leaderboardRoutes);
 app.use('/listings', partnerListingRoutes);
 app.use('/payments', paymentsRoutes);
-app.use('/ai-partner', aiPartnerRoutes);
-app.use(aiPartnerRoutes);
 
 // IELTS and CEFR mock tests remain disabled
 app.use(['/ielts', '/cefr'], (_req: Request, res: Response) => {
