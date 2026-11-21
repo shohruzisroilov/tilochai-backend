@@ -66,7 +66,7 @@ export function formatTime(minutes: number): string {
   return `${h}h ${m}m`;
 }
 
-export const MAX_UNANSWERED_PINGS = 2;
+export const MAX_UNANSWERED_PINGS = 4;
 
 export function resetPingFatigue(userIds: string | string[]): Promise<any> {
   const ids = (Array.isArray(userIds) ? userIds : [userIds]).filter(Boolean);
@@ -80,7 +80,13 @@ export function resetPingFatigue(userIds: string | string[]): Promise<any> {
 export async function deliver(
   user: { id?: string; telegramId?: number | bigint; telegram_id?: number | bigint },
   text: string,
-  options?: { url?: string; counts?: boolean; buttonText?: string; disableMuteButton?: boolean }
+  options?: {
+    url?: string;
+    counts?: boolean;
+    buttonText?: string;
+    showMuteButton?: boolean;
+    silent?: boolean;
+  }
 ): Promise<boolean> {
   if (!_bot) return false;
 
@@ -89,19 +95,21 @@ export async function deliver(
 
   const url = options?.url ?? appConfig.miniAppUrl;
   const counts = options?.counts ?? true;
-  const buttonText = options?.buttonText ?? 'Open App';
+  const buttonText = options?.buttonText ?? '🎙 Ilovani ochish';
 
-  // Use silent notification (disable_notification: true) to prevent intrusive ring/vibrate
+  // Important engagement notifications (streaks, bonuses, active matches) alert with sound.
+  // Gentle or late-night updates can specify silent: true.
   const telegramOpts: any = {
     parse_mode: 'HTML',
-    disable_notification: true,
+    disable_notification: options?.silent ?? false,
   };
 
   const keyboard: any[][] = [];
   if (url) {
     keyboard.push([{ text: buttonText, web_app: { url } }]);
   }
-  if (!options?.disableMuteButton) {
+  // Keep notification clean and high-converting; only add mute button if explicitly requested
+  if (options?.showMuteButton) {
     keyboard.push([{ text: "🔕 Bildirishnomalarni o'chirish", callback_data: 'mute_notifications' }]);
   }
 
@@ -139,12 +147,12 @@ export async function deliver(
 
 export function getLevelLabel(level?: number): string {
   switch (level) {
-    case 1: return 'Beginner';
-    case 2: return 'Elementary';
-    case 3: return 'Intermediate';
-    case 4: return 'Upper-Intermediate';
-    case 5: return 'Advanced';
-    default: return 'Intermediate';
+    case 1: return 'Beginner (A1)';
+    case 2: return 'Elementary (A2)';
+    case 3: return 'Intermediate (B1)';
+    case 4: return 'Upper-Intermediate (B2)';
+    case 5: return 'Advanced (C1)';
+    default: return 'Intermediate (B1)';
   }
 }
 

@@ -146,12 +146,12 @@ export function createBot(): Telegraf | null {
   const bot = new Telegraf(token);
 
   bot.telegram.setMyCommands([
-    { command: 'start', description: 'Open the app and start speaking' },
-    { command: 'top', description: 'Who practised the most' },
-    { command: 'invite', description: 'Invite a friend, get free days' },
-    { command: 'mute', description: 'Turn off notifications' },
-    { command: 'unmute', description: 'Turn on notifications' },
-    { command: 'help', description: 'What this bot does' },
+    { command: 'start', description: 'Ilovani ochish va suhbat boshlash' },
+    { command: 'top', description: 'Eng faol oʻrganuvchilar reytingi' },
+    { command: 'invite', description: 'Doʻstlarni taklif qilib, +15m bonus olish' },
+    { command: 'mute', description: "Bildirishnomalarni o'chirish" },
+    { command: 'unmute', description: 'Bildirishnomalarni qayta yoqish' },
+    { command: 'help', description: 'Yordam va qoʻllanma' },
   ]).catch(console.warn);
 
   bot.telegram.setMyName('Tiloch AI — Speaking Practice').catch(console.warn);
