@@ -66,7 +66,7 @@ export function formatTime(minutes: number): string {
   return `${h}h ${m}m`;
 }
 
-export const MAX_UNANSWERED_PINGS = 4;
+export const MAX_UNANSWERED_PINGS = 2;
 
 export function resetPingFatigue(userIds: string | string[]): Promise<any> {
   const ids = (Array.isArray(userIds) ? userIds : [userIds]).filter(Boolean);
@@ -95,7 +95,7 @@ export async function deliver(
 
   const url = options?.url ?? appConfig.miniAppUrl;
   const counts = options?.counts ?? true;
-  const buttonText = options?.buttonText ?? '🎙 Ilovani ochish';
+  const buttonText = options?.buttonText ?? '🎙 Practice Now';
 
   // Important engagement notifications (streaks, bonuses, active matches) alert with sound.
   // Gentle or late-night updates can specify silent: true.
@@ -110,7 +110,7 @@ export async function deliver(
   }
   // Keep notification clean and high-converting; only add mute button if explicitly requested
   if (options?.showMuteButton) {
-    keyboard.push([{ text: "🔕 Bildirishnomalarni o'chirish", callback_data: 'mute_notifications' }]);
+    keyboard.push([{ text: "🔕 Mute notifications", callback_data: 'mute_notifications' }]);
   }
 
   if (keyboard.length > 0) {

@@ -144,10 +144,13 @@ export async function getUserWeeklyReferralStats(userId: string): Promise<{ coun
 
 async function notifyReferrer(referrer: { id: string; telegramId: bigint }, totalCount: number, bonusMinutes = 0) {
   const text =
-    `🎉 <b>Do'stingiz qo'shildi!</b>\n\n` +
-    `Sizga suhbatlashish uchun <b>+${MINUTES_PER_REFERRAL} daqiqa</b> bepul vaqt berildi!\n` +
-    `Hozirda jami taklif qilingan do'stlar: <b>${totalCount}</b> ta\n` +
-    (bonusMinutes > 0 ? `Sizdagi bonus daqiqalar: <b>${bonusMinutes} daqiqa</b>\n\n` : `\n`) +
-    `Yana do'stlaringizni taklif qiling — har bir do'stingiz uchun <b>+${MINUTES_PER_REFERRAL} daqiqa</b> olasiz! 🚀`;
-  await deliver({ telegramId: Number(referrer.telegramId), botBlocked: false } as any, text, { counts: false });
+    `🎉 <b>Friend joined!</b>\n\n` +
+    `You earned <b>+${MINUTES_PER_REFERRAL} bonus minutes</b> to practice English!\n` +
+    `Total invited: <b>${totalCount}</b>` +
+    (bonusMinutes > 0 ? ` · Bonus minutes: <b>${bonusMinutes} mins</b>\n\n` : `\n\n`) +
+    `Invite more friends to earn more practice time! 🚀`;
+  await deliver({ telegramId: Number(referrer.telegramId), botBlocked: false } as any, text, {
+    buttonText: '🎙 Practice Now',
+    counts: false,
+  });
 }

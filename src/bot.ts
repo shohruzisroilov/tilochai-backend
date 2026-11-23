@@ -21,9 +21,9 @@ const LEVEL_CODE: Record<number, string> = { 1: 'A1', 2: 'A2', 3: 'B1', 4: 'B2',
 const MEDALS = ['1.', '2.', '3.'];
 
 const WELCOME_TEXT =
-  `<b>Tiloch AI — Speaking Practice</b>\n\n` +
-  `🎙 Inglizcha tushunasiz-u, gapira olmaysizmi? Real partner bilan har kuni jonli speaking qilib, darajangizni oshiring! 🇬🇧\n\n` +
-  `Boshlash uchun pastdagi <b>“Open”</b> tugmasini bosing`;
+  `<b>Tiloch AI — English Speaking Practice</b>\n\n` +
+  `Understand English but find it hard to speak? Practice daily with real speaking partners and build your fluency! 🎙🇬🇧\n\n` +
+  `Tap <b>“Open”</b> below to get started.`;
 
 function escapeHtml(str: any): string {
   return String(str ?? '')
@@ -146,22 +146,22 @@ export function createBot(): Telegraf | null {
   const bot = new Telegraf(token);
 
   bot.telegram.setMyCommands([
-    { command: 'start', description: 'Ilovani ochish va suhbat boshlash' },
-    { command: 'top', description: 'Eng faol oʻrganuvchilar reytingi' },
-    { command: 'invite', description: 'Doʻstlarni taklif qilib, +15m bonus olish' },
-    { command: 'mute', description: "Bildirishnomalarni o'chirish" },
-    { command: 'unmute', description: 'Bildirishnomalarni qayta yoqish' },
-    { command: 'help', description: 'Yordam va qoʻllanma' },
+    { command: 'start', description: 'Open app & start speaking' },
+    { command: 'top', description: 'Top learners leaderboard' },
+    { command: 'invite', description: 'Invite friends, earn bonus minutes' },
+    { command: 'mute', description: 'Turn off notifications' },
+    { command: 'unmute', description: 'Turn on notifications' },
+    { command: 'help', description: 'Help & commands' },
   ]).catch(console.warn);
 
   bot.telegram.setMyName('Tiloch AI — Speaking Practice').catch(console.warn);
 
   bot.telegram.setMyDescription(
-    '🎙 Inglizcha tushunasiz-u, gapira olmaysizmi? Real partner bilan har kuni jonli speaking qilib, darajangizni oshiring! 🇬🇧'
+    'Practice English daily with real speaking partners. Boost your fluency in just 5 minutes a day! 🎙🇬🇧'
   ).catch(console.warn);
 
   bot.telegram.setMyShortDescription(
-    '🎙 Inglizcha tushunasiz-u, gapira olmaysizmi? Real partner bilan har kuni jonli speaking qiling! 🇬🇧'
+    'Practice English daily with real partners. Boost your speaking fluency! 🎙🇬🇧'
   ).catch(console.warn);
 
   if (MINI_APP_URL) {
@@ -323,7 +323,7 @@ export function createBot(): Telegraf | null {
       }).catch(console.error);
     }
     await ctx.reply(
-      "🔕 Bildirishnomalar o'chirildi.\n\nSizni ortiqcha eslatmalar bilan bezovta qilmaymiz. Qayta yoqish uchun /unmute yuboring."
+      "🔕 Notifications turned off.\n\nWe won't disturb you with reminders. Send /unmute anytime to turn them back on."
     );
   });
 
@@ -335,11 +335,11 @@ export function createBot(): Telegraf | null {
         data: { remindersEnabled: true, matchPingsEnabled: false },
       }).catch(console.error);
     }
-    await ctx.reply("🔔 Bildirishnomalar qayta yoqildi!");
+    await ctx.reply("🔔 Notifications turned on!");
   });
 
   bot.action('mute_notifications', async (ctx) => {
-    await ctx.answerCbQuery("Bildirishnomalar o'chirildi");
+    await ctx.answerCbQuery("Notifications muted");
     const telegramId = ctx.from?.id;
     if (telegramId) {
       await prisma.user.updateMany({
@@ -350,17 +350,17 @@ export function createBot(): Telegraf | null {
     try {
       await ctx.editMessageReplyMarkup({
         inline_keyboard: [
-          [{ text: '🔔 Qayta yoqish', callback_data: 'unmute_notifications' }],
+          [{ text: '🔔 Turn back on', callback_data: 'unmute_notifications' }],
         ],
       });
     } catch {}
     await ctx.reply(
-      "🔕 Bildirishnomalar o'chirildi.\nSizga boshqa ortiqcha eslatmalar yuborilmaydi. Istalgan vaqtda /unmute buyrug'i orqali qayta yoqishingiz mumkin."
+      "🔕 Notifications turned off.\nYou will not receive automated reminders. Send /unmute anytime to turn them back on."
     );
   });
 
   bot.action('unmute_notifications', async (ctx) => {
-    await ctx.answerCbQuery('Bildirishnomalar yoqildi');
+    await ctx.answerCbQuery('Notifications enabled');
     const telegramId = ctx.from?.id;
     if (telegramId) {
       await prisma.user.updateMany({
@@ -371,24 +371,24 @@ export function createBot(): Telegraf | null {
     try {
       await ctx.editMessageReplyMarkup({
         inline_keyboard: [
-          [{ text: "🔕 Bildirishnomalarni o'chirish", callback_data: 'mute_notifications' }],
+          [{ text: "🔕 Mute notifications", callback_data: 'mute_notifications' }],
         ],
       });
     } catch {}
-    await ctx.reply('🔔 Bildirishnomalar qayta yoqildi!');
+    await ctx.reply('🔔 Notifications turned on!');
   });
 
   bot.help((ctx) => {
     ctx.replyWithHTML(
-      `<b>Tiloch AI — Speaking Practice</b>\n\n` +
-      `🎙 Inglizcha tushunasiz-u, gapira olmaysizmi? Real partner bilan har kuni jonli speaking qilib, darajangizni oshiring! 🇬🇧\n\n` +
-      `<b>Commands</b>\n` +
-      `/start — open the app\n` +
-      `/top — who practised the most\n` +
-      `/invite — invite a friend, get free days\n` +
-      `/mute — turn off notifications\n` +
-      `/unmute — turn on notifications` +
-      (MINI_APP_URL ? `\n\nTap <b>“Open”</b> to get started` : ''),
+      `<b>Tiloch AI — English Speaking Practice</b>\n\n` +
+      `Practice speaking with live partners and build real confidence every day! 🎙🇬🇧\n\n` +
+      `<b>Commands:</b>\n` +
+      `/start — Open the app\n` +
+      `/top — Who practiced the most\n` +
+      `/invite — Invite friends, get bonus time\n` +
+      `/mute — Turn off notifications\n` +
+      `/unmute — Turn on notifications` +
+      (MINI_APP_URL ? `\n\nTap <b>“Open”</b> below to get started.` : ''),
       MINI_APP_URL
         ? Markup.inlineKeyboard([[Markup.button.webApp('Open', MINI_APP_URL)]])
         : {}
