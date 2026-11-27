@@ -8,44 +8,13 @@ import appConfig from '../config/env.js';
 import { prisma } from '../db/prisma.js';
 import { validateBody } from '../middleware/validate.js';
 import { authenticate } from '../middleware/auth.js';
+import { tashkentToday, dateToString } from '../utils/timezone.js';
 
-export function getDailyResetDateString(dateVal: any): string | null {
-  if (!dateVal) return null;
-
-  if (dateVal instanceof Date) {
-    const iso = dateVal.toISOString();
-    if (iso.endsWith('T00:00:00.000Z')) {
-      return iso.slice(0, 10);
-    }
-    const year = dateVal.getFullYear();
-    const month = String(dateVal.getMonth() + 1).padStart(2, '0');
-    const day = String(dateVal.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  }
-
-  const str = String(dateVal);
-  if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
-    return str.slice(0, 10);
-  }
-
-  const d = new Date(str);
-  if (!isNaN(d.getTime())) {
-    const iso = d.toISOString();
-    if (iso.endsWith('T00:00:00.000Z')) {
-      return iso.slice(0, 10);
-    }
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  }
-
-  return str.slice(0, 10);
-}
+export { dateToString as getDailyResetDateString } from '../utils/timezone.js';
 
 export function sanitizeUser(user: any) {
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const resetStr = getDailyResetDateString(user.dailyResetAt || user.daily_reset_at);
+  const todayStr = tashkentToday();
+  const resetStr = dateToString(user.dailyResetAt || user.daily_reset_at);
 
   const now = new Date();
   const rawUntil = user.premiumUntil || user.premium_until;

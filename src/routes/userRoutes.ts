@@ -13,6 +13,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { prisma } from '../db/prisma.js';
 import { validateBody, validateQuery } from '../middleware/validate.js';
+import { tashkentToday, dateToString } from '../utils/timezone.js';
 
 const VALID_LANGS = ['uz', 'ru', 'en'];
 const VALID_LEVELS = [1, 2, 3, 4, 5, 6];
@@ -43,8 +44,7 @@ async function getUserStreak(userId: string) {
     const daysSet = new Set(rows.map((r) => r.day));
 
     const todayStr =
-      rows[0]?.today ??
-      new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      rows[0]?.today ?? tashkentToday();
 
     const hasPracticedToday = daysSet.has(todayStr);
 
@@ -280,8 +280,8 @@ router.get('/invite', async (req: Request, res: Response) => {
       getUserWeeklyReferralStats(userId),
     ]);
 
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const resetStr = user.dailyResetAt ? new Date(user.dailyResetAt).toISOString().slice(0, 10) : '';
+    const todayStr = tashkentToday();
+    const resetStr = dateToString(user.dailyResetAt) || '';
     const usedToday = resetStr === todayStr ? (user.dailyMinutes || 0) : 0;
     const bonusMinutes = user.bonusMinutes || 0;
     const availableMinutes = Math.max(0, 15 - usedToday) + bonusMinutes;

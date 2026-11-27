@@ -11,6 +11,7 @@ import { findAllPairs } from './matchingService.js';
 import { isOriginAllowed } from '../config/cors.js';
 import { bankSessionMinutes } from './sessionAccounting.js';
 import { isUserBanned } from './banCache.js';
+import { tashkentToday, dateToString } from '../utils/timezone.js';
 
 const MAX_MESSAGE_LENGTH = 4000;
 export const userSockets = new Map<string, string>();
@@ -35,11 +36,8 @@ export interface CustomSocket extends Socket {
   currentSessionId?: string;
 }
 
-export function getDailyResetDateString(dateVal: any): string | null {
-  if (!dateVal) return null;
-  if (dateVal instanceof Date) return dateVal.toISOString().slice(0, 10);
-  return String(dateVal).slice(0, 10);
-}
+// Imported from shared timezone utility — Tashkent-aware
+export { dateToString as getDailyResetDateString } from '../utils/timezone.js';
 
 export function initSocketIO(httpServer: HttpServer): Server {
   const io = new Server(httpServer, {
@@ -305,8 +303,8 @@ export function initSocketIO(httpServer: HttpServer): Server {
       // Check daily limit (base free minutes + referral bonus minutes):
       const dailyLimit = getSettingIntSync('daily_free_minutes');
       if (!user.isPremium) {
-        const todayStr = new Date().toISOString().slice(0, 10);
-        const resetStr = user.dailyResetAt ? new Date(user.dailyResetAt).toISOString().slice(0, 10) : '';
+        const todayStr = tashkentToday();
+        const resetStr = dateToString(user.dailyResetAt) || '';
         const usedToday = resetStr === todayStr ? (user.dailyMinutes || 0) : 0;
         const bonusMinutes = (user as any).bonusMinutes || 0;
         const available = Math.max(0, dailyLimit - usedToday) + bonusMinutes;
@@ -407,8 +405,8 @@ export function initSocketIO(httpServer: HttpServer): Server {
 
       const dailyLimit = getSettingIntSync('daily_free_minutes');
       if (!user.isPremium) {
-        const todayStr = new Date().toISOString().slice(0, 10);
-        const resetStr = user.dailyResetAt ? new Date(user.dailyResetAt).toISOString().slice(0, 10) : '';
+        const todayStr = tashkentToday();
+        const resetStr = dateToString(user.dailyResetAt) || '';
         const usedToday = resetStr === todayStr ? (user.dailyMinutes || 0) : 0;
         const bonusMinutes = (user as any).bonusMinutes || 0;
         const available = Math.max(0, dailyLimit - usedToday) + bonusMinutes;
@@ -596,7 +594,7 @@ function startDailyLimitSweeper(io: Server) {
       });
 
       const dailyLimit = getSettingIntSync('daily_free_minutes');
-      const todayStr = new Date().toISOString().slice(0, 10);
+      const todayStr = tashkentToday();
       const toEnd: Array<{ id: string; dailyRoomName: string | null; userAId: string | null; userBId: string | null }> = [];
 
       for (const sess of activeSessions) {
@@ -606,7 +604,7 @@ function startDailyLimitSweeper(io: Server) {
         const checkLimit = (u: any) => {
           if (!u) return false;
           if (u.isPremium) return false;
-          const resetStr = u.dailyResetAt ? new Date(u.dailyResetAt).toISOString().slice(0, 10) : '';
+          const resetStr = dateToString(u.dailyResetAt) || '';
           const usedToday = resetStr === todayStr ? (u.dailyMinutes || 0) : 0;
           const bonus = u.bonusMinutes || 0;
           const available = Math.max(0, dailyLimit - usedToday) + bonus;

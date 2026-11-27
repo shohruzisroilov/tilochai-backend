@@ -29,6 +29,7 @@ import { getExaminerVoice } from '../services/openaiClient.js';
 import { countedMinutes, MAX_COUNTED_MINUTES } from '../services/sessionDuration.js';
 import { sanitizeUser, getDailyResetDateString } from './authRoutes.js';
 import { prisma } from '../db/prisma.js';
+import { tashkentToday } from '../utils/timezone.js';
 
 const router = Router();
 
@@ -134,7 +135,7 @@ function callerId(req: Request): string | null {
  */
 async function limitReached(dbUser: any): Promise<boolean> {
   if (!dbUser || dbUser.isPremium) return false;
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = tashkentToday();
   const resetStr = getDailyResetDateString(dbUser.dailyResetAt);
   const usedMinutes = resetStr === todayStr ? (dbUser.dailyMinutes || 0) : 0;
   const bonusMinutes = dbUser.bonusMinutes || 0;
@@ -561,10 +562,10 @@ router.post(
         await prisma.$executeRaw`
           UPDATE users SET
              daily_minutes = CASE
-               WHEN daily_reset_at IS NULL OR daily_reset_at < (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date THEN ${minutesToAdd}
+               WHEN daily_reset_at IS NULL OR daily_reset_at < (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tashkent')::date THEN ${minutesToAdd}
                ELSE COALESCE(daily_minutes, 0) + ${minutesToAdd}
              END,
-             daily_reset_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date
+             daily_reset_at = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tashkent')::date
            WHERE id = ${userId}::uuid
         `;
 
