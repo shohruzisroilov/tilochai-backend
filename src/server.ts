@@ -23,6 +23,7 @@ import { reviewRoutes } from './routes/reviewRoutes.js';
 import { leaderboardRoutes } from './routes/leaderboardRoutes.js';
 import { paymentsRoutes } from './routes/paymentsRoutes.js';
 import { partnerListingRoutes } from './routes/partnerListingRoutes.js';
+import { videoRoutes } from './routes/videoRoutes.js';
 import aiPartnerRoutes from './routes/aiPartnerRoutes.js';
 import { swaggerDocument, getSwaggerHtml } from './docs/swagger.js';
 
@@ -128,6 +129,7 @@ app.use(sessionRoutes);
 app.use(reviewRoutes);
 app.use(leaderboardRoutes);
 app.use('/listings', partnerListingRoutes);
+app.use(videoRoutes);
 app.use('/payments', paymentsRoutes);
 
 // IELTS and CEFR mock tests remain disabled
