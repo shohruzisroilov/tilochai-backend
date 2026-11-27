@@ -20,6 +20,7 @@ interface FeedSource {
 }
 
 const ENGLISH_CHANNELS: FeedSource[] = [
+  // Engaging English-learning channels
   { channelId: 'UCZJJTxA36ZPNxs1W1SYoQDg', channelName: 'Learn English with Bob the Canadian', defaultBand: 'beginner' },
   { channelId: 'UCxJGMJbjokfnr2-s4_GXKHQ', channelName: 'Speak English With Vanessa', defaultBand: 'beginner' },
   { channelId: 'UCHaHD477h-FeBbVh9Sh7syA', channelName: 'BBC Learning English', defaultBand: 'intermediate' },
@@ -27,6 +28,13 @@ const ENGLISH_CHANNELS: FeedSource[] = [
   { channelId: 'UCvn_XCl_mgQmt3sD753zdJA', channelName: "Rachel's English", defaultBand: 'intermediate' },
   { channelId: 'UCrRiVfHqBIIvSgKmgnSY66g', channelName: 'mmmEnglish', defaultBand: 'intermediate' },
   { channelId: 'UCKgpamMlm872zkGDcBJHYDg', channelName: 'Learn English With TV Series', defaultBand: 'intermediate' },
+
+  // Fun, storytelling, science & curiosity English Shorts
+  { channelId: 'UCJsUvAqDzczBw2jrNyyv-Vg', channelName: 'Nas Daily', defaultBand: 'beginner' },
+  { channelId: 'UC4rlAVgAK0SGk-yTfe48Qpw', channelName: 'Bright Side', defaultBand: 'beginner' },
+  { channelId: 'UC_A--fhX5gea0i4UtpD99Gg', channelName: 'Zack D. Films', defaultBand: 'intermediate' },
+  { channelId: 'UCHnyfMqiRRG1u-2MsSQLbXA', channelName: 'Veritasium', defaultBand: 'advanced' },
+  { channelId: 'UCsXVk37bltHxD1rDPwtNM8Q', channelName: 'Kurzgesagt', defaultBand: 'advanced' },
   { channelId: 'UCsooa4yRKGN_zEE8iknghZA', channelName: 'TED-Ed', defaultBand: 'advanced' },
 ];
 
