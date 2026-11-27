@@ -21,9 +21,32 @@ const LEVEL_CODE: Record<number, string> = { 1: 'A1', 2: 'A2', 3: 'B1', 4: 'B2',
 const MEDALS = ['1.', '2.', '3.'];
 
 const WELCOME_TEXT =
-  `<b>Tiloch AI — English Speaking Practice</b>\n\n` +
-  `Understand English but find it hard to speak? Practice daily with real speaking partners and build your fluency! 🎙🇬🇧\n\n` +
-  `Tap <b>“Open”</b> below to get started.`;
+  `<b>Tiloch AI — English Speaking Practice</b> 🎙🇬🇧\n\n` +
+  `🇺🇿 <b>O‘zbekcha:</b>\n` +
+  `1️⃣ Pastdagi <b>“Suhbatni boshlash”</b> tugmasini bosing\n` +
+  `2️⃣ Ingliz tili darajangizni tanlang (A1–C2)\n` +
+  `3️⃣ Jonli sherik bilan gaplashing yoki Shorts ko‘ring (kuniga 15 daqiqa bepul!)\n\n` +
+  `🇬🇧 <b>English:</b>\n` +
+  `Tap <b>“Open App”</b> below to choose your level, match with real speaking partners, or watch English Shorts daily.`;
+
+const HOW_IT_WORKS_TEXT =
+  `<b>❓ Qanday ishlaydi? / How it works</b>\n\n` +
+  `🎙 <b>Jonli suhbat:</b> Ilovani oching → “Start Speaking” ni bosing → sizga mos sherik topiladi.\n` +
+  `🎬 <b>English Shorts:</b> Darajangizga mos qisqa inglizcha videolarni tomosha qiling.\n` +
+  `🎁 <b>Bepul vaqt:</b> Har kuni 15 daqiqa bepul. Do‘st chaqirsangiz har biri uchun +15 daqiqa bonus olasiz!\n\n` +
+  `<i>Tap “Open App” below to start in 10 seconds 👇</i>`;
+
+function buildStartKeyboard(openUrl: string) {
+  const rows: any[] = [];
+  if (openUrl) {
+    rows.push([Markup.button.webApp('🎙 Suhbatni boshlash / Open App', openUrl)]);
+  }
+  rows.push([
+    Markup.button.callback('❓ Qanday ishlaydi? / Guide', 'how_it_works'),
+    Markup.button.callback('🎁 +15 min Bonus', 'open_invite'),
+  ]);
+  return Markup.inlineKeyboard(rows);
+}
 
 function escapeHtml(str: any): string {
   return String(str ?? '')
@@ -168,7 +191,7 @@ export function createBot(): Telegraf | null {
     bot.telegram.setChatMenuButton({
       menuButton: {
         type: 'web_app',
-        text: 'Open',
+        text: '🎙 Start',
         web_app: { url: MINI_APP_URL },
       },
     }).catch(console.warn);
@@ -212,20 +235,14 @@ export function createBot(): Telegraf | null {
     if (MINI_APP_URL) {
       ctx.setChatMenuButton({
         type: 'web_app',
-        text: 'Open',
+        text: '🎙 Start',
         web_app: { url: openUrl }
       }).catch(console.warn);
     }
 
-    const buttons = openUrl
-      ? [[Markup.button.webApp('Open', openUrl)]]
-      : [];
-
     ctx.replyWithHTML(
       WELCOME_TEXT,
-      buttons.length
-        ? Markup.inlineKeyboard(buttons)
-        : {}
+      buildStartKeyboard(openUrl)
     );
   });
 
@@ -245,7 +262,7 @@ export function createBot(): Telegraf | null {
     }
   });
 
-  bot.command('invite', async (ctx) => {
+  async function sendInviteReply(ctx: any) {
     const telegramId = ctx.from?.id;
     try {
       let user: any = null;
@@ -274,13 +291,30 @@ export function createBot(): Telegraf | null {
       ctx.replyWithHTML(
         text,
         MINI_APP_URL
-          ? Markup.inlineKeyboard([[Markup.button.webApp('Open', MINI_APP_URL)]])
+          ? Markup.inlineKeyboard([[Markup.button.webApp('🎙 Suhbatni boshlash / Open App', MINI_APP_URL)]])
           : {}
       );
     } catch (err) {
       console.error('Error building invite contest:', err);
       ctx.reply('Sorry, this does not work now. Please try again later.');
     }
+  }
+
+  bot.command('invite', sendInviteReply);
+
+  bot.action('open_invite', async (ctx) => {
+    await ctx.answerCbQuery();
+    return sendInviteReply(ctx);
+  });
+
+  bot.action('how_it_works', async (ctx) => {
+    await ctx.answerCbQuery();
+    return ctx.replyWithHTML(
+      HOW_IT_WORKS_TEXT,
+      MINI_APP_URL
+        ? Markup.inlineKeyboard([[Markup.button.webApp('🎙 Suhbatni boshlash / Open App', MINI_APP_URL)]])
+        : {}
+    );
   });
 
   bot.action('check_subscription', async (ctx) => {
@@ -380,18 +414,14 @@ export function createBot(): Telegraf | null {
 
   bot.help((ctx) => {
     ctx.replyWithHTML(
-      `<b>Tiloch AI — English Speaking Practice</b>\n\n` +
-      `Practice speaking with live partners and build real confidence every day! 🎙🇬🇧\n\n` +
-      `<b>Commands:</b>\n` +
-      `/start — Open the app\n` +
-      `/top — Who practiced the most\n` +
-      `/invite — Invite friends, get bonus time\n` +
-      `/mute — Turn off notifications\n` +
-      `/unmute — Turn on notifications` +
-      (MINI_APP_URL ? `\n\nTap <b>“Open”</b> below to get started.` : ''),
-      MINI_APP_URL
-        ? Markup.inlineKeyboard([[Markup.button.webApp('Open', MINI_APP_URL)]])
-        : {}
+      `${HOW_IT_WORKS_TEXT}\n\n` +
+      `<b>Buyruqlar / Commands:</b>\n` +
+      `/start — Ilovani ochish / Open app\n` +
+      `/top — Eng faollar / Leaderboard\n` +
+      `/invite — Do‘st chaqirish / Invite friends (+15 min)\n` +
+      `/mute — Eslatmalarni o‘chirish / Mute\n` +
+      `/unmute — Eslatmalarni yoqish / Unmute`,
+      buildStartKeyboard(MINI_APP_URL || '')
     );
   });
 
@@ -464,6 +494,17 @@ export function createBot(): Telegraf | null {
       console.error('Premium grant (payment) error:', { chargeId, userId, months }, err);
       await ctx.reply('We got your payment, but Premium is not on yet. Please write to @Shohruz_Isroilov.');
     }
+  });
+
+  // Friendly fallback when a user sends plain text instead of tapping a button
+  bot.on(message('text'), async (ctx) => {
+    const text = ctx.message.text?.trim() || '';
+    if (text.startsWith('/')) return;
+    await ctx.replyWithHTML(
+      `👋 Ilovani ochish uchun pastdagi <b>“Suhbatni boshlash”</b> tugmasini bosing (yoki /help ni tanlang).\n\n` +
+      `<i>Tap “Open App” below to start practicing!</i>`,
+      buildStartKeyboard(MINI_APP_URL || '')
+    );
   });
 
   return bot;
