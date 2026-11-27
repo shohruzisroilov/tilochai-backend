@@ -421,7 +421,7 @@ export function createBot(): Telegraf | null {
 
   bot.on('pre_checkout_query', async (ctx) => {
     try {
-      await ctx.answerPreCheckoutQuery(false, 'Suhbatdosh is 100% free! All features are unlocked with no payment required.');
+      await ctx.answerPreCheckoutQuery(false, 'Telegram Stars checkout is disabled. Please use the in-app Premium payment option.');
     } catch (err) {
       console.error('pre_checkout_query error:', err);
     }
