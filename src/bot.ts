@@ -22,13 +22,13 @@ const MEDALS = ['1.', '2.', '3.'];
 
 const WELCOME_TEXT =
   `<b>Tiloch AI</b>\n\n` +
-  `Ingliz tilida erkin gapirish uchun kunlik jonli suhbatlar va qisqa videolar. Kuniga 15 daqiqa bepul.\n\n` +
-  `<i>Daily live English speaking practice and short videos. 15 minutes free every day.</i>`;
+  `Ingliz tilida erkin gapirish uchun jonli suhbatlar va qisqa videolar.\n\n` +
+  `<i>Live English speaking practice and short videos.</i>`;
 
 const HOW_IT_WORKS_TEXT =
   `<b>Qanday ishlaydi</b>\n\n` +
   `Ilovani ochib darajangizni tanlang — tizim sizga mos suhbatdosh topib beradi. Shuningdek darajangizga mos qisqa inglizcha videolarni ham ko‘rishingiz mumkin.\n\n` +
-  `Har bir taklif qilgan do‘stingiz uchun +15 daqiqa qo‘shimcha vaqt beriladi.`;
+  `Do‘stlaringizni taklif qilib qo‘shimcha bonus daqiqalar olishingiz mumkin.`;
 
 function buildStartKeyboard(openUrl: string) {
   const rows: any[] = [];
