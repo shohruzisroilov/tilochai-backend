@@ -42,10 +42,10 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - name: Deploy via SSH to Contabo VPS
+      - name: Deploy via SSH to Hetzner VPS
         uses: appleboy/ssh-action@v1.0.3
         with:
-          host: ${{ secrets.VPS_HOST || '169.58.47.106' }}
+          host: ${{ secrets.VPS_HOST || '5.222.38.229' }}
           username: ${{ secrets.VPS_USERNAME || 'root' }}
           key: ${{ secrets.VPS_SSH_KEY }}
           passphrase: ${{ secrets.VPS_PASSPHRASE }}
