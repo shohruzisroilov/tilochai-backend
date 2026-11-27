@@ -1,14 +1,16 @@
 import { Router, Request, Response } from 'express';
 import z from 'zod';
+import { prisma } from '../db/prisma.js';
 import { authenticate } from '../middleware/auth.js';
 import { asyncHandler, validateQuery } from '../middleware/validate.js';
-import { getEnglishVideos } from '../services/videoFeedService.js';
+import { getEnglishVideos, userLevelToBand } from '../services/videoFeedService.js';
 
 const router = Router();
 
 const videosQuerySchema = z.object({
   page: z.coerce.number().int().min(1).optional().default(1),
-  limit: z.coerce.number().int().min(1).max(30).optional().default(12),
+  limit: z.coerce.number().int().min(1).max(30).optional().default(15),
+  band: z.enum(['for_you', 'all', 'beginner', 'intermediate', 'advanced']).optional().default('for_you'),
   shortsOnly: z
     .enum(['true', 'false', '1', '0'])
     .optional()
@@ -20,13 +22,22 @@ router.get(
   authenticate,
   validateQuery(videosQuerySchema),
   asyncHandler(async (req: Request, res: Response) => {
-    const { page, limit, shortsOnly } = req.query as unknown as {
+    const { page, limit, band, shortsOnly } = req.query as unknown as {
       page: number;
       limit: number;
+      band: 'for_you' | 'all' | 'beginner' | 'intermediate' | 'advanced';
       shortsOnly: boolean;
     };
 
-    const all = await getEnglishVideos({ shortsOnly });
+    const dbUser = await prisma.user
+      .findUnique({
+        where: { id: req.user!.userId },
+        select: { level: true },
+      })
+      .catch(() => null);
+
+    const userLevelBand = userLevelToBand(dbUser?.level);
+    const all = await getEnglishVideos({ shortsOnly, band, userBand: userLevelBand });
     const start = (page - 1) * limit;
     const videos = all.slice(start, start + limit);
 
@@ -36,6 +47,7 @@ router.get(
       page,
       limit,
       hasMore: start + videos.length < all.length,
+      userLevelBand,
     });
   })
 );
