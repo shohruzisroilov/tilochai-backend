@@ -1,5 +1,6 @@
 import express, { Router, Response, Request } from 'express';
 import { authMiddleware } from '../middleware/auth.js';
+import { aiLimiter } from '../middleware/rateLimit.js';
 import {
   processAIPartnerTurn,
   streamAIPartnerTurn,
@@ -54,6 +55,7 @@ router.get(
 router.post(
   ['/chat', '/ai-partner/chat'],
   authMiddleware,
+  aiLimiter,
   turnBodyParser,
   async (req: Request, res: Response) => {
     try {
@@ -135,7 +137,9 @@ async function limitReached(dbUser: any): Promise<boolean> {
   const todayStr = new Date().toISOString().slice(0, 10);
   const resetStr = getDailyResetDateString(dbUser.dailyResetAt);
   const usedMinutes = resetStr === todayStr ? (dbUser.dailyMinutes || 0) : 0;
-  return usedMinutes >= getSettingIntSync('daily_free_minutes');
+  const bonusMinutes = dbUser.bonusMinutes || 0;
+  const available = Math.max(0, getSettingIntSync('daily_free_minutes') - usedMinutes) + bonusMinutes;
+  return available <= 0;
 }
 
 const LIMIT_MESSAGE =
@@ -244,6 +248,7 @@ router.delete(
 router.post(
   ['/transcribe', '/ai-partner/transcribe'],
   authMiddleware,
+  aiLimiter,
   turnBodyParser,
   async (req: Request, res: Response) => {
     try {
@@ -291,26 +296,38 @@ router.post(
 router.post(
   ['/stream', '/ai-partner/stream'],
   authMiddleware,
+  aiLimiter,
   async (req: Request, res: Response) => {
     const userId = callerId(req);
     if (!userId) return res.status(401).json({ ok: false, error: 'Unauthorized' });
 
-    const dbUser = await prisma.user.findUnique({ where: { id: userId } }).catch(() => null);
-    if (await limitReached(dbUser)) {
-      return res.status(403).json({ ok: false, limitReached: true, error: LIMIT_MESSAGE, message: LIMIT_MESSAGE });
+    let conversation: Awaited<ReturnType<typeof conversationMeta>> = null;
+    let dbUser: any = null;
+    try {
+      dbUser = await prisma.user.findUnique({ where: { id: userId } }).catch(() => null);
+      if (await limitReached(dbUser)) {
+        return res.status(403).json({ ok: false, limitReached: true, error: LIMIT_MESSAGE, message: LIMIT_MESSAGE });
+      }
+
+      const regenerating = req.body?.regenerate === true;
+      const bodyText = String(req.body?.text || '').trim();
+      if (!bodyText && !regenerating) {
+        return res.status(400).json({ ok: false, error: 'text is required' });
+      }
+
+      const conversationId = String(req.body?.conversationId || '').trim();
+      conversation = conversationId ? await conversationMeta(userId, conversationId) : null;
+      if (!conversation) {
+        return res.status(404).json({ ok: false, error: 'Conversation not found' });
+      }
+    } catch (err: any) {
+      console.error('[ai-partner-stream] preflight error:', err?.message || err);
+      return res.status(500).json({ ok: false, error: 'Failed to prepare stream' });
     }
 
     const regenerating = req.body?.regenerate === true;
     const bodyText = String(req.body?.text || '').trim();
-    if (!bodyText && !regenerating) {
-      return res.status(400).json({ ok: false, error: 'text is required' });
-    }
-
     const conversationId = String(req.body?.conversationId || '').trim();
-    const conversation = conversationId ? await conversationMeta(userId, conversationId) : null;
-    if (!conversation) {
-      return res.status(404).json({ ok: false, error: 'Conversation not found' });
-    }
 
     const speakSentences = req.body?.voice === true;
     const isVoiceTurn = speakSentences;
@@ -423,6 +440,7 @@ router.post(
 router.post(
   ['/tts', '/ai-partner/tts'],
   authMiddleware,
+  aiLimiter,
   async (req: Request, res: Response) => {
     try {
       const { text, role } = req.body || {};
@@ -503,11 +521,14 @@ router.delete(
     try {
       const userId = (req as any).user?.userId || (req as any).user?.id || (req as any).userId;
       if (!userId) return res.status(401).json({ ok: false, error: 'Unauthorized' });
-      const { id } = req.params;
+      const vocabId = Number(req.params.id);
+      if (!Number.isInteger(vocabId) || vocabId <= 0) {
+        return res.status(400).json({ ok: false, error: 'Invalid vocabulary id' });
+      }
 
       await prisma.$executeRawUnsafe(
         `DELETE FROM user_vocabulary_bank WHERE id = $1 AND user_id = $2::uuid`,
-        parseInt(id, 10),
+        vocabId,
         String(userId)
       );
       return res.json({ ok: true, message: 'Deleted from vocabulary bank' });
@@ -540,8 +561,8 @@ router.post(
         await prisma.$executeRaw`
           UPDATE users SET
              daily_minutes = CASE
-               WHEN daily_reset_at < (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date THEN ${minutesToAdd}
-               ELSE daily_minutes + ${minutesToAdd}
+               WHEN daily_reset_at IS NULL OR daily_reset_at < (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date THEN ${minutesToAdd}
+               ELSE COALESCE(daily_minutes, 0) + ${minutesToAdd}
              END,
              daily_reset_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date
            WHERE id = ${userId}::uuid

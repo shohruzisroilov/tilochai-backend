@@ -56,7 +56,7 @@ export function sanitizeUser(user: any) {
     isPremiumActive = untilDate > now;
   }
 
-  const DAILY_FREE_MINUTES = 15;
+  const DAILY_FREE_MINUTES = getSettingIntSync('daily_free_minutes');
   const usedToday = resetStr === todayStr ? (user.dailyMinutes || user.daily_minutes || 0) : 0;
   const bonusMinutes = (user as any).bonusMinutes || (user as any).bonus_minutes || 0;
   const availableMinutes = Math.max(0, DAILY_FREE_MINUTES - usedToday) + bonusMinutes;

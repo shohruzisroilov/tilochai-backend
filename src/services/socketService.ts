@@ -4,7 +4,7 @@ import jwt from 'jsonwebtoken';
 import { prisma } from '../db/prisma.js';
 import { createLiveKitTokens, deleteRoom } from './livekitService.js';
 import { resetPingFatigue } from './notificationService.js';
-import { getSettingInt } from './settingsService.js';
+import { getSettingInt, getSettingIntSync } from './settingsService.js';
 import appConfig from '../config/env.js';
 import { Server as HttpServer } from 'http';
 import { findAllPairs } from './matchingService.js';
@@ -252,7 +252,14 @@ export function initSocketIO(httpServer: HttpServer): Server {
       }
 
       const partnerId = sess.userAId === userId ? sess.userBId : sess.userAId;
-      const lk = await createLiveKitTokens(session_id, userId, partnerId);
+      let lk: Awaited<ReturnType<typeof createLiveKitTokens>>;
+      try {
+        lk = await createLiveKitTokens(session_id, userId, partnerId);
+      } catch (err: any) {
+        console.error('[start_call] createLiveKitTokens failed:', err?.message || err);
+        socket.emit('error', { message: 'Could not start call right now' });
+        return;
+      }
 
       socket.emit('call_started', {
         livekit_url: lk.wsUrl,
@@ -295,18 +302,19 @@ export function initSocketIO(httpServer: HttpServer): Server {
         return;
       }
 
-      // Check daily limit (15 min base + referral bonus minutes):
+      // Check daily limit (base free minutes + referral bonus minutes):
+      const dailyLimit = getSettingIntSync('daily_free_minutes');
       if (!user.isPremium) {
         const todayStr = new Date().toISOString().slice(0, 10);
         const resetStr = user.dailyResetAt ? new Date(user.dailyResetAt).toISOString().slice(0, 10) : '';
         const usedToday = resetStr === todayStr ? (user.dailyMinutes || 0) : 0;
         const bonusMinutes = (user as any).bonusMinutes || 0;
-        const available = Math.max(0, 15 - usedToday) + bonusMinutes;
+        const available = Math.max(0, dailyLimit - usedToday) + bonusMinutes;
 
         if (available <= 0) {
           socket.emit('daily_limit_reached', {
             usedToday,
-            dailyLimit: 15,
+            dailyLimit,
             bonusMinutes,
             availableMinutes: 0,
           });
@@ -384,8 +392,49 @@ export function initSocketIO(httpServer: HttpServer): Server {
         return;
       }
 
+      const activeSession = await prisma.session.findFirst({
+        where: {
+          OR: [{ userAId: userId }, { userBId: userId }],
+          status: 'active',
+        },
+        select: { id: true },
+      }).catch(() => null);
+
+      if (activeSession) {
+        socket.emit('already_in_call', { sessionId: activeSession.id });
+        return;
+      }
+
+      const dailyLimit = getSettingIntSync('daily_free_minutes');
+      if (!user.isPremium) {
+        const todayStr = new Date().toISOString().slice(0, 10);
+        const resetStr = user.dailyResetAt ? new Date(user.dailyResetAt).toISOString().slice(0, 10) : '';
+        const usedToday = resetStr === todayStr ? (user.dailyMinutes || 0) : 0;
+        const bonusMinutes = (user as any).bonusMinutes || 0;
+        const available = Math.max(0, dailyLimit - usedToday) + bonusMinutes;
+        if (available <= 0) {
+          socket.emit('daily_limit_reached', { usedToday, dailyLimit, bonusMinutes });
+          return;
+        }
+      }
+
       const existing = privateRoomWaiters.get(code);
       if (existing && existing.userId !== userId && existing.socket.connected) {
+        const blocked = await prisma.block.findFirst({
+          where: {
+            OR: [
+              { blockerId: userId, blockedId: existing.userId },
+              { blockerId: existing.userId, blockedId: userId },
+            ],
+          },
+          select: { id: true },
+        }).catch(() => null);
+
+        if (blocked) {
+          socket.emit('error', { message: 'Cannot join room with a blocked user' });
+          return;
+        }
+
         privateRoomWaiters.delete(code);
         await pairUsers(io, existing.userId, userId);
       } else {
@@ -531,7 +580,7 @@ function broadcastWaiting(io: Server) {
 const DAILY_LIMIT_SWEEP_MS = 10_000;
 
 function startDailyLimitSweeper(io: Server) {
-  setInterval(async () => {
+  const timer = setInterval(async () => {
     try {
       const activeSessions = await prisma.session.findMany({
         where: { status: 'active', startedAt: { not: null } },
@@ -546,6 +595,7 @@ function startDailyLimitSweeper(io: Server) {
         },
       });
 
+      const dailyLimit = getSettingIntSync('daily_free_minutes');
       const todayStr = new Date().toISOString().slice(0, 10);
       const toEnd: Array<{ id: string; dailyRoomName: string | null; userAId: string | null; userBId: string | null }> = [];
 
@@ -559,7 +609,7 @@ function startDailyLimitSweeper(io: Server) {
           const resetStr = u.dailyResetAt ? new Date(u.dailyResetAt).toISOString().slice(0, 10) : '';
           const usedToday = resetStr === todayStr ? (u.dailyMinutes || 0) : 0;
           const bonus = u.bonusMinutes || 0;
-          const available = Math.max(0, 15 - usedToday) + bonus;
+          const available = Math.max(0, dailyLimit - usedToday) + bonus;
           return elapsedMins >= available;
         };
 
@@ -573,36 +623,41 @@ function startDailyLimitSweeper(io: Server) {
         }
       }
 
-      for (const item of toEnd) {
-        console.log(`[dailyLimitSweeper] Ending session ${item.id} due to 15m daily limit reached`);
-        await prisma.session.update({
-          where: { id: item.id },
+      if (toEnd.length > 0) {
+        const endIds = toEnd.map((item) => item.id);
+        await prisma.session.updateMany({
+          where: { id: { in: endIds } },
           data: { status: 'ended', endedAt: new Date() },
         }).catch(() => {});
 
-        // 1. Delete LiveKit room to cut off audio stream immediately
-        if (item.dailyRoomName) {
-          deleteRoom(item.dailyRoomName).catch(() => {});
+        for (const item of toEnd) {
+          console.log(`[dailyLimitSweeper] Ending session ${item.id} due to ${dailyLimit}m daily limit reached`);
+
+          // 1. Delete LiveKit room to cut off audio stream immediately
+          if (item.dailyRoomName) {
+            deleteRoom(item.dailyRoomName).catch(() => {});
+          }
+
+          // 2. Emit partner_left to room and individual sockets directly
+          io.to(`session:${item.id}`).emit('partner_left', { reason: 'daily_limit' });
+          if (item.userAId) {
+            const sA = userSockets.get(item.userAId);
+            if (sA) io.to(sA).emit('partner_left', { reason: 'daily_limit' });
+          }
+          if (item.userBId) {
+            const sB = userSockets.get(item.userBId);
+            if (sB) io.to(sB).emit('partner_left', { reason: 'daily_limit' });
+          }
         }
 
-        // 2. Emit partner_left to room and individual sockets directly
-        io.to(`session:${item.id}`).emit('partner_left', { reason: 'daily_limit' });
-        if (item.userAId) {
-          const sA = userSockets.get(item.userAId);
-          if (sA) io.to(sA).emit('partner_left', { reason: 'daily_limit' });
-        }
-        if (item.userBId) {
-          const sB = userSockets.get(item.userBId);
-          if (sB) io.to(sB).emit('partner_left', { reason: 'daily_limit' });
-        }
-
-        // 3. Bank minutes
-        await bankSessionMinutes([item.id]).catch(console.error);
+        // 3. Batch bank minutes
+        await bankSessionMinutes(endIds).catch(console.error);
       }
     } catch (err: any) {
       console.warn('[dailyLimitSweeper]', err?.message);
     }
   }, DAILY_LIMIT_SWEEP_MS);
+  timer.unref();
 }
 
 
@@ -779,18 +834,25 @@ async function pairUsers(io: Server, userAId: string, userBId: string) {
   }
 }
 
+async function restoreWaitingSocket(socket: CustomSocket | undefined, uid: string) {
+  if (!socket?.connected) return;
+  const prevMeta = {
+    partnerPref: socket.matchingUser?.partnerPref,
+    recentPartnerIds: socket.matchingUser?.recentPartnerIds,
+    waitingSince: socket.matchingUser?.waitingSince,
+  };
+  socket.isWaiting = true;
+  const freshUser = await prisma.user.findUnique({ where: { id: uid } }).catch(() => null);
+  socket.matchingUser = freshUser ? { ...freshUser, ...prevMeta } : null;
+  socket.emit('match_waiting', {});
+}
+
 async function handlePairError(io: Server, userAId: string, userBId: string, err: any) {
   console.error('pairUsers error:', err);
   const socketA = [...io.sockets.sockets.values()].find((s) => (s as CustomSocket).userId === userAId) as CustomSocket;
   const socketB = [...io.sockets.sockets.values()].find((s) => (s as CustomSocket).userId === userBId) as CustomSocket;
-  if (socketA?.connected) {
-    socketA.isWaiting = true;
-    socketA.matchingUser = await prisma.user.findUnique({ where: { id: userAId } }).catch(() => null);
-    socketA.emit('match_waiting', {});
-  }
-  if (socketB?.connected) {
-    socketB.isWaiting = true;
-    socketB.matchingUser = await prisma.user.findUnique({ where: { id: userBId } }).catch(() => null);
-    socketB.emit('match_waiting', {});
-  }
+  await Promise.all([
+    restoreWaitingSocket(socketA, userAId),
+    restoreWaitingSocket(socketB, userBId),
+  ]);
 }

@@ -5,7 +5,7 @@ import { invalidateBanCache } from '../../services/banCache.js';
 import { getIO } from '../../services/socketService.js';
 import { deleteRoom } from '../../services/livekitService.js';
 import { parsePagination } from './adminAuth.js';
-import { validateBody, validateQuery, validateParams } from '../../middleware/validate.js';
+import { validateBody, validateQuery, validateParams, asyncHandler } from '../../middleware/validate.js';
 
 const router = Router();
 
@@ -16,7 +16,7 @@ const getUsersQuerySchema = z.object({
   filter: z.string().optional(),
 });
 
-router.get('/users', validateQuery(getUsersQuerySchema), async (req: Request, res: Response) => {
+router.get('/users', validateQuery(getUsersQuerySchema), asyncHandler(async (req: Request, res: Response) => {
   const query = req.query as any;
   const rawQ = (query.q || '').trim();
   const q = rawQ.replace(/^@/, '');
@@ -43,13 +43,18 @@ router.get('/users', validateQuery(getUsersQuerySchema), async (req: Request, re
   `;
 
   return res.json({ users, total });
-});
+}));
+
+const tgIdValueSchema = z.union([
+  z.string().regex(/^\d+$/, 'telegram_id must be a positive integer'),
+  z.number().int().nonnegative(),
+]);
 
 const tgIdBodySchema = z.object({
-  telegram_id: z.union([z.string(), z.number()]),
+  telegram_id: tgIdValueSchema,
 });
 
-router.post('/reset-limit', validateBody(tgIdBodySchema), async (req: Request, res: Response) => {
+router.post('/reset-limit', validateBody(tgIdBodySchema), asyncHandler(async (req: Request, res: Response) => {
   const { telegram_id } = req.body as { telegram_id: string | number };
   const tgIdBig = BigInt(telegram_id);
 
@@ -60,15 +65,15 @@ router.post('/reset-limit', validateBody(tgIdBodySchema), async (req: Request, r
 
   if (!updated) return res.status(404).json({ error: 'User not found' });
   return res.json({ success: true, user: updated });
-});
+}));
 
 const premiumBodySchema = z.object({
-  telegram_id: z.union([z.string(), z.number()]).optional(),
-  user_id: z.string().optional(),
+  telegram_id: tgIdValueSchema.optional(),
+  user_id: z.string().uuid().optional(),
   months: z.coerce.number().optional().default(1),
 });
 
-router.post('/premium', validateBody(premiumBodySchema), async (req: Request, res: Response) => {
+router.post('/premium', validateBody(premiumBodySchema), asyncHandler(async (req: Request, res: Response) => {
   const { telegram_id, user_id, months } = req.body as { telegram_id?: string | number; user_id?: string; months: number };
   const validMonths = Math.min(Math.max(months || 1, 1), 120);
 
@@ -94,9 +99,9 @@ router.post('/premium', validateBody(premiumBodySchema), async (req: Request, re
 
   if (!updated.length) return res.status(404).json({ error: 'User not found' });
   return res.json({ success: true, user: updated[0] });
-});
+}));
 
-router.post('/revoke', validateBody(tgIdBodySchema), async (req: Request, res: Response) => {
+router.post('/revoke', validateBody(tgIdBodySchema), asyncHandler(async (req: Request, res: Response) => {
   const { telegram_id } = req.body as { telegram_id: string | number };
   const tgIdBig = BigInt(telegram_id);
 
@@ -107,9 +112,9 @@ router.post('/revoke', validateBody(tgIdBodySchema), async (req: Request, res: R
 
   if (!updated) return res.status(404).json({ error: 'User not found' });
   return res.json({ success: true, user: updated });
-});
+}));
 
-router.post('/users/ban', validateBody(tgIdBodySchema), async (req: Request, res: Response) => {
+router.post('/users/ban', validateBody(tgIdBodySchema), asyncHandler(async (req: Request, res: Response) => {
   const { telegram_id } = req.body as { telegram_id: string | number };
   const tgIdBig = BigInt(telegram_id);
 
@@ -140,9 +145,9 @@ router.post('/users/ban', validateBody(tgIdBodySchema), async (req: Request, res
   }
 
   return res.json({ success: true, user });
-});
+}));
 
-router.post('/users/unban', validateBody(tgIdBodySchema), async (req: Request, res: Response) => {
+router.post('/users/unban', validateBody(tgIdBodySchema), asyncHandler(async (req: Request, res: Response) => {
   const { telegram_id } = req.body as { telegram_id: string | number };
   const tgIdBig = BigInt(telegram_id);
 
@@ -156,13 +161,13 @@ router.post('/users/unban', validateBody(tgIdBodySchema), async (req: Request, r
   invalidateBanCache(user.id);
 
   return res.json({ success: true, user });
-});
+}));
 
 const deleteUserParamsSchema = z.object({
-  telegramId: z.string(),
+  telegramId: z.string().regex(/^\d+$/, 'telegramId must be numeric'),
 });
 
-router.delete('/users/:telegramId', validateParams(deleteUserParamsSchema), async (req: Request, res: Response) => {
+router.delete('/users/:telegramId', validateParams(deleteUserParamsSchema), asyncHandler(async (req: Request, res: Response) => {
   const telegramId = String(req.params.telegramId);
   const tgIdBig = BigInt(telegramId);
 
@@ -176,24 +181,27 @@ router.delete('/users/:telegramId', validateParams(deleteUserParamsSchema), asyn
       OR: [{ userAId: user.id }, { userBId: user.id }],
       status: 'active',
     },
+    select: { id: true, userAId: true, userBId: true, dailyRoomName: true },
   });
 
-  for (const session of activeSessions) {
-    await prisma.session.update({
-      where: { id: session.id },
+  if (activeSessions.length) {
+    await prisma.session.updateMany({
+      where: { id: { in: activeSessions.map((s) => s.id) } },
       data: { status: 'ended', endedAt: new Date() },
     });
 
     const io = getIO();
-    if (io) {
-      [...io.sockets.sockets.values()].forEach((s: any) => {
-        if (s.userId === session.userAId || s.userId === session.userBId) {
-          s.emit('partner_left', {});
-        }
-      });
-    }
-    if (session.dailyRoomName) {
-      deleteRoom(session.dailyRoomName).catch(console.warn);
+    for (const session of activeSessions) {
+      if (io) {
+        [...io.sockets.sockets.values()].forEach((s: any) => {
+          if (s.userId === session.userAId || s.userId === session.userBId) {
+            s.emit('partner_left', {});
+          }
+        });
+      }
+      if (session.dailyRoomName) {
+        deleteRoom(session.dailyRoomName).catch(console.warn);
+      }
     }
   }
 
@@ -207,6 +215,11 @@ router.delete('/users/:telegramId', validateParams(deleteUserParamsSchema), asyn
     });
   }
 
+  await prisma.user.updateMany({
+    where: { referredBy: user.id },
+    data: { referredBy: null },
+  }).catch(() => {});
+
   await prisma.pendingReferral.deleteMany({
     where: { telegramId: tgIdBig },
   }).catch(() => {});
@@ -216,7 +229,7 @@ router.delete('/users/:telegramId', validateParams(deleteUserParamsSchema), asyn
   });
 
   return res.json({ success: true, message: 'User deleted permanently', user });
-});
+}));
 
 router.post('/cleanup-blocked', async (req: Request, res: Response) => {
   try {

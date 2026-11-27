@@ -2,7 +2,8 @@ import { Router, Request, Response } from 'express';
 import z from 'zod';
 import { authenticate } from '../middleware/auth.js';
 import { prisma } from '../db/prisma.js';
-import { validateBody, validateQuery } from '../middleware/validate.js';
+import { validateBody, validateQuery, asyncHandler } from '../middleware/validate.js';
+import { writeLimiter } from '../middleware/rateLimit.js';
 
 const router = Router();
 
@@ -11,7 +12,7 @@ const reviewQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(50).optional().default(10),
 });
 
-router.get('/reviews', validateQuery(reviewQuerySchema), async (req: Request, res: Response) => {
+router.get('/reviews', validateQuery(reviewQuerySchema), asyncHandler(async (req: Request, res: Response) => {
   const page = Number(req.query.page) || 1;
   const limit = Number(req.query.limit) || 10;
   const offset = (page - 1) * limit;
@@ -63,14 +64,14 @@ router.get('/reviews', validateQuery(reviewQuerySchema), async (req: Request, re
     limit,
     hasMore: offset + reviews.length < total,
   });
-});
+}));
 
 const reviewBodySchema = z.object({
   rating: z.number().int().min(1).max(5),
   comment: z.string().max(500).optional(),
 });
 
-router.post('/reviews', authenticate, validateBody(reviewBodySchema), async (req: Request, res: Response) => {
+router.post('/reviews', authenticate, writeLimiter, validateBody(reviewBodySchema), asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const { rating, comment } = req.body as { rating: number; comment?: string };
   const trimmedComment = comment?.trim() || null;
@@ -92,14 +93,14 @@ router.post('/reviews', authenticate, validateBody(reviewBodySchema), async (req
   });
 
   return res.json({ review });
-});
+}));
 
-router.get('/reviews/me', authenticate, async (req: Request, res: Response) => {
+router.get('/reviews/me', authenticate, asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const review = await prisma.appReview.findUnique({
     where: { userId },
   });
   return res.json({ review: review || null });
-});
+}));
 
 export { router as reviewRoutes };

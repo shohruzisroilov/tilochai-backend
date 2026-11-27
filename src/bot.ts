@@ -332,7 +332,7 @@ export function createBot(): Telegraf | null {
     if (telegramId) {
       await prisma.user.updateMany({
         where: { telegramId: BigInt(telegramId) },
-        data: { remindersEnabled: true, matchPingsEnabled: false },
+        data: { remindersEnabled: true, matchPingsEnabled: true },
       }).catch(console.error);
     }
     await ctx.reply("🔔 Notifications turned on!");

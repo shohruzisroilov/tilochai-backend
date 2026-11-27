@@ -7,7 +7,7 @@ import {
   startGlobalBroadcast,
 } from '../../services/broadcastService.js';
 import { parsePagination } from './adminAuth.js';
-import { validateBody, validateQuery, validateParams } from '../../middleware/validate.js';
+import { validateBody, validateQuery, validateParams, asyncHandler } from '../../middleware/validate.js';
 
 const router = Router();
 
@@ -66,7 +66,7 @@ const reviewsQuerySchema = z.object({
   limit: z.coerce.number().optional(),
 });
 
-router.get('/reviews', validateQuery(reviewsQuerySchema), async (req: Request, res: Response) => {
+router.get('/reviews', validateQuery(reviewsQuerySchema), asyncHandler(async (req: Request, res: Response) => {
   const query = req.query as any;
   const { limit: parsedLimit, offset } = parsePagination(query);
 
@@ -82,13 +82,13 @@ router.get('/reviews', validateQuery(reviewsQuerySchema), async (req: Request, r
   `;
 
   return res.json({ reviews, total });
-});
+}));
 
 const uuidParamSchema = z.object({
   id: z.string().uuid(),
 });
 
-router.post('/reviews/:id/approve', validateParams(uuidParamSchema), async (req: Request, res: Response) => {
+router.post('/reviews/:id/approve', validateParams(uuidParamSchema), asyncHandler(async (req: Request, res: Response) => {
   const { id } = req.params as { id: string };
 
   const updated = await prisma.appReview.update({
@@ -98,9 +98,9 @@ router.post('/reviews/:id/approve', validateParams(uuidParamSchema), async (req:
 
   if (!updated) return res.status(404).json({ error: 'Review not found' });
   return res.json({ success: true, review: updated });
-});
+}));
 
-router.post('/reviews/:id/reject', validateParams(uuidParamSchema), async (req: Request, res: Response) => {
+router.post('/reviews/:id/reject', validateParams(uuidParamSchema), asyncHandler(async (req: Request, res: Response) => {
   const { id } = req.params as { id: string };
 
   const updated = await prisma.appReview.update({
@@ -110,9 +110,9 @@ router.post('/reviews/:id/reject', validateParams(uuidParamSchema), async (req: 
 
   if (!updated) return res.status(404).json({ error: 'Review not found' });
   return res.json({ success: true, review: updated });
-});
+}));
 
-router.delete('/reviews/:id', validateParams(uuidParamSchema), async (req: Request, res: Response) => {
+router.delete('/reviews/:id', validateParams(uuidParamSchema), asyncHandler(async (req: Request, res: Response) => {
   const { id } = req.params as { id: string };
 
   const deleted = await prisma.appReview.delete({
@@ -121,7 +121,7 @@ router.delete('/reviews/:id', validateParams(uuidParamSchema), async (req: Reque
 
   if (!deleted) return res.status(404).json({ error: 'Review not found' });
   return res.json({ success: true, message: 'Review deleted' });
-});
+}));
 
 const reportsQuerySchema = z.object({
   page: z.coerce.number().optional(),
@@ -129,7 +129,7 @@ const reportsQuerySchema = z.object({
   status: z.enum(['open', 'reviewed', 'dismissed']).optional(),
 });
 
-router.get('/reports', validateQuery(reportsQuerySchema), async (req: Request, res: Response) => {
+router.get('/reports', validateQuery(reportsQuerySchema), asyncHandler(async (req: Request, res: Response) => {
   const query = req.query as any;
   const { limit: parsedLimit, offset } = parsePagination(query);
   const status = ['open', 'reviewed', 'dismissed'].includes(query.status) ? query.status : null;
@@ -171,9 +171,9 @@ router.get('/reports', validateQuery(reportsQuerySchema), async (req: Request, r
   }
 
   return res.json({ reports, total });
-});
+}));
 
-router.post('/reports/:id/dismiss', validateParams(uuidParamSchema), async (req: Request, res: Response) => {
+router.post('/reports/:id/dismiss', validateParams(uuidParamSchema), asyncHandler(async (req: Request, res: Response) => {
   const { id } = req.params as { id: string };
 
   const updated = await prisma.report.update({
@@ -183,6 +183,6 @@ router.post('/reports/:id/dismiss', validateParams(uuidParamSchema), async (req:
 
   if (!updated) return res.status(404).json({ error: 'Report not found' });
   return res.json({ success: true });
-});
+}));
 
 export { router as adminContentRoutes };

@@ -9,7 +9,7 @@ export function clearSettingsCache(): void {
 
 export const SETTING_DEFAULTS: Record<string, string> = {
   prime_time_hour: '20',
-  daily_free_minutes: '10',
+  daily_free_minutes: '15',
   // OpenAI is the only provider. Chat, transcription and speech all run on one key.
   openai_api_key: '',
   openai_model: 'gpt-4o-mini',

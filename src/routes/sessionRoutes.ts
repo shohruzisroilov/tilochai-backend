@@ -4,7 +4,7 @@ import { authenticate } from '../middleware/auth.js';
 import { deleteRoom } from '../services/livekitService.js';
 import { getIO } from '../services/socketService.js';
 import { prisma } from '../db/prisma.js';
-import { validateBody, validateParams } from '../middleware/validate.js';
+import { validateBody, validateParams, asyncHandler } from '../middleware/validate.js';
 import { writeLimiter } from '../middleware/rateLimit.js';
 import { bankSessionMinutes } from '../services/sessionAccounting.js';
 import { invalidateBanCache } from '../services/banCache.js';
@@ -50,7 +50,7 @@ const idParamSchema = z.object({
   id: z.string().uuid(),
 });
 
-router.get('/session/:id', validateParams(idParamSchema), async (req: Request, res: Response) => {
+router.get('/session/:id', validateParams(idParamSchema), asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const { id } = req.params as { id: string };
 
@@ -106,9 +106,9 @@ router.get('/session/:id', validateParams(idParamSchema), async (req: Request, r
     },
     messages,
   });
-});
+}));
 
-router.post('/session/:id/end', validateParams(idParamSchema), async (req: Request, res: Response) => {
+router.post('/session/:id/end', validateParams(idParamSchema), asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const { id } = req.params as { id: string };
 
@@ -155,13 +155,13 @@ router.post('/session/:id/end', validateParams(idParamSchema), async (req: Reque
   }
 
   return res.json({ status: 'ended', sessionId: id });
-});
+}));
 
 const reportBodySchema = z.object({
   reason: z.string().optional(),
 });
 
-router.post('/session/:id/report', writeLimiter, validateParams(idParamSchema), validateBody(reportBodySchema), async (req: Request, res: Response) => {
+router.post('/session/:id/report', writeLimiter, validateParams(idParamSchema), validateBody(reportBodySchema), asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const { id } = req.params as { id: string };
   const body = (req.body as any) || {};
@@ -246,9 +246,9 @@ router.post('/session/:id/report', writeLimiter, validateParams(idParamSchema), 
   }
 
   return res.json({ success: true, blocked: true });
-});
+}));
 
-router.post('/session/:id/block', writeLimiter, validateParams(idParamSchema), async (req: Request, res: Response) => {
+router.post('/session/:id/block', writeLimiter, validateParams(idParamSchema), asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const { id } = req.params as { id: string };
 
@@ -266,13 +266,13 @@ router.post('/session/:id/block', writeLimiter, validateParams(idParamSchema), a
   });
 
   return res.json({ success: true, blocked: true });
-});
+}));
 
 const rateBodySchema = z.object({
   score: z.number().int().min(1).max(5),
 });
 
-router.post('/session/:id/rate', writeLimiter, validateParams(idParamSchema), validateBody(rateBodySchema), async (req: Request, res: Response) => {
+router.post('/session/:id/rate', writeLimiter, validateParams(idParamSchema), validateBody(rateBodySchema), asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const { id } = req.params as { id: string };
   const { score } = req.body as { score: number };
@@ -307,6 +307,6 @@ router.post('/session/:id/rate', writeLimiter, validateParams(idParamSchema), va
   });
 
   return res.json({ success: true });
-});
+}));
 
 export { router as sessionRoutes };

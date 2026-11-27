@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { getAllSettings, setSetting, SECRET_SETTINGS } from '../../services/settingsService.js';
 import { describeKey, resetModelAvailability, testConnection, listModels } from '../../services/openaiClient.js';
 import { cleanPastedSecret } from './adminAuth.js';
+import { asyncHandler } from '../../middleware/validate.js';
 
 const INT_SETTINGS = {
   prime_time_hour: { min: 0, max: 23 },
@@ -99,7 +100,7 @@ router.get('/settings', async (_req: Request, res: Response) => {
   }
 });
 
-router.put('/settings', async (req: Request, res: Response) => {
+router.put('/settings', asyncHandler(async (req: Request, res: Response) => {
   const body = (req.body as any) || {};
   const updates: Array<[string, any]> = [];
 
@@ -141,16 +142,16 @@ router.put('/settings', async (req: Request, res: Response) => {
 
   const [settings, ai] = await Promise.all([getAllSettings(), describeKey()]);
   return res.json({ settings, ai });
-});
+}));
 
-router.post('/settings/test-ai', async (_req: Request, res: Response) => {
+router.post('/settings/test-ai', asyncHandler(async (_req: Request, res: Response) => {
   const result = await testConnection();
   return res.json(result);
-});
+}));
 
-router.get('/settings/ai-models', async (_req: Request, res: Response) => {
+router.get('/settings/ai-models', asyncHandler(async (_req: Request, res: Response) => {
   const result = await listModels();
   return res.json(result);
-});
+}));
 
 export { router as adminSettingsRoutes };

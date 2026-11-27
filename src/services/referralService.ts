@@ -44,7 +44,7 @@ export async function attributeReferral(referred: { id: string; telegramId: bigi
   }
 
   // Delete pending record
-  prisma.pendingReferral.delete({ where: { telegramId: tgIdBig } }).catch(() => {});
+  await prisma.pendingReferral.delete({ where: { telegramId: tgIdBig } }).catch(() => {});
 
   if (!code) return;
 
@@ -63,7 +63,7 @@ export async function attributeReferral(referred: { id: string; telegramId: bigi
     });
     if (existingRef) return;
 
-    await prisma.$transaction(async (tx: any) => {
+    const updatedReferrer = await prisma.$transaction(async (tx: any) => {
       await tx.referral.create({
         data: {
           referrerId: referrer.id,
@@ -71,7 +71,7 @@ export async function attributeReferral(referred: { id: string; telegramId: bigi
         },
       });
 
-      const updatedReferrer = await tx.user.update({
+      const updated = await tx.user.update({
         where: { id: referrer.id },
         data: {
           referralCount: { increment: 1 },
@@ -84,23 +84,25 @@ export async function attributeReferral(referred: { id: string; telegramId: bigi
         data: { referredBy: referrer.id },
       });
 
-      notifyReferrer(referrer, updatedReferrer.referralCount || 1, updatedReferrer.bonusMinutes || 0).catch(() => {});
-
-      // Notify referrer immediately if connected to socket
-      try {
-        const io = getIO();
-        const refSocketId = userSockets.get(referrer.id);
-        if (io && refSocketId) {
-          io.to(refSocketId).emit('referral_bonus_credited', {
-            referralCount: updatedReferrer.referralCount,
-            bonusMinutes: updatedReferrer.bonusMinutes,
-            addedMinutes: MINUTES_PER_REFERRAL,
-          });
-        }
-      } catch (sockErr: any) {
-        console.warn('[attributeReferral] socket notify error:', sockErr?.message);
-      }
+      return updated;
     });
+
+    notifyReferrer(referrer, updatedReferrer.referralCount || 1, updatedReferrer.bonusMinutes || 0).catch(() => {});
+
+    // Notify referrer immediately if connected to socket
+    try {
+      const io = getIO();
+      const refSocketId = userSockets.get(referrer.id);
+      if (io && refSocketId) {
+        io.to(refSocketId).emit('referral_bonus_credited', {
+          referralCount: updatedReferrer.referralCount,
+          bonusMinutes: updatedReferrer.bonusMinutes,
+          addedMinutes: MINUTES_PER_REFERRAL,
+        });
+      }
+    } catch (sockErr: any) {
+      console.warn('[attributeReferral] socket notify error:', sockErr?.message);
+    }
   } catch (err: any) {
     console.error('[attributeReferral] error:', err?.message);
   }
