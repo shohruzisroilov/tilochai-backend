@@ -25,6 +25,8 @@ const ENGLISH_CHANNELS: FeedSource[] = [
   { channelId: 'UCHaHD477h-FeBbVh9Sh7syA', channelName: 'BBC Learning English', defaultBand: 'intermediate' },
   { channelId: 'UCz4tgANd4yy8Oe0iXCdSWfA', channelName: 'English with Lucy', defaultBand: 'intermediate' },
   { channelId: 'UCvn_XCl_mgQmt3sD753zdJA', channelName: "Rachel's English", defaultBand: 'intermediate' },
+  { channelId: 'UCrRiVfHqBIIvSgKmgnSY66g', channelName: 'mmmEnglish', defaultBand: 'intermediate' },
+  { channelId: 'UCKgpamMlm872zkGDcBJHYDg', channelName: 'Learn English With TV Series', defaultBand: 'intermediate' },
   { channelId: 'UCsooa4yRKGN_zEE8iknghZA', channelName: 'TED-Ed', defaultBand: 'advanced' },
 ];
 
@@ -145,14 +147,38 @@ async function fetchChannelFeed(source: FeedSource): Promise<EnglishVideoItem[]>
   return parseYouTubeRssXml(xml, source.channelName, source.defaultBand);
 }
 
+function hashSeed(seed: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export function shuffleWithSeed<T>(items: T[], seed?: string): T[] {
+  const arr = [...items];
+  let state = seed ? hashSeed(seed) : Math.floor(Math.random() * 0xffffffff);
+  const nextRand = () => {
+    state = (Math.imul(1664525, state) + 1013904223) >>> 0;
+    return state / 0x100000000;
+  };
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(nextRand() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
 /**
- * Returns cached English-learning YouTube Shorts prioritized/filtered by CEFR level band.
+ * Returns cached English-learning YouTube Shorts prioritized by CEFR level band and shuffled per session.
  */
 export async function getEnglishVideos(options?: {
   shortsOnly?: boolean;
   forceRefresh?: boolean;
   band?: 'for_you' | 'all' | LevelBand;
   userBand?: LevelBand;
+  seed?: string;
 }): Promise<EnglishVideoItem[]> {
   const now = Date.now();
   const isFresh = cachedVideos.length > 0 && now - lastFetchedAt < CACHE_TTL_MS;
@@ -185,19 +211,24 @@ export async function getEnglishVideos(options?: {
   }
 
   const band = options?.band || 'for_you';
+  const seed = options?.seed;
+
   if (band === 'beginner' || band === 'intermediate' || band === 'advanced') {
-    return pool.filter((v) => v.levelBand === band);
+    return shuffleWithSeed(pool.filter((v) => v.levelBand === band), seed);
   }
 
   if (band === 'for_you' && options?.userBand) {
     const targetOrder = BAND_ORDER[options.userBand];
-    return [...pool].sort((a, b) => {
-      const distA = Math.abs(BAND_ORDER[a.levelBand] - targetOrder);
-      const distB = Math.abs(BAND_ORDER[b.levelBand] - targetOrder);
-      if (distA !== distB) return distA - distB;
-      return new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime();
-    });
+    const tiers = new Map<number, EnglishVideoItem[]>();
+    for (const item of pool) {
+      const dist = Math.abs(BAND_ORDER[item.levelBand] - targetOrder);
+      const bucket = tiers.get(dist) || [];
+      bucket.push(item);
+      tiers.set(dist, bucket);
+    }
+    const sortedDists = [...tiers.keys()].sort((a, b) => a - b);
+    return sortedDists.flatMap((d) => shuffleWithSeed(tiers.get(d) || [], seed ? `${seed}:${d}` : undefined));
   }
 
-  return pool;
+  return shuffleWithSeed(pool, seed);
 }

@@ -11,6 +11,7 @@ const videosQuerySchema = z.object({
   page: z.coerce.number().int().min(1).optional().default(1),
   limit: z.coerce.number().int().min(1).max(30).optional().default(15),
   band: z.enum(['for_you', 'all', 'beginner', 'intermediate', 'advanced']).optional().default('for_you'),
+  seed: z.string().max(40).optional(),
   shortsOnly: z
     .enum(['true', 'false', '1', '0'])
     .optional()
@@ -22,10 +23,11 @@ router.get(
   authenticate,
   validateQuery(videosQuerySchema),
   asyncHandler(async (req: Request, res: Response) => {
-    const { page, limit, band, shortsOnly } = req.query as unknown as {
+    const { page, limit, band, seed, shortsOnly } = req.query as unknown as {
       page: number;
       limit: number;
       band: 'for_you' | 'all' | 'beginner' | 'intermediate' | 'advanced';
+      seed?: string;
       shortsOnly: boolean;
     };
 
@@ -37,7 +39,7 @@ router.get(
       .catch(() => null);
 
     const userLevelBand = userLevelToBand(dbUser?.level);
-    const all = await getEnglishVideos({ shortsOnly, band, userBand: userLevelBand });
+    const all = await getEnglishVideos({ shortsOnly, band, userBand: userLevelBand, seed });
     const start = (page - 1) * limit;
     const videos = all.slice(start, start + limit);
 
