@@ -21,26 +21,23 @@ const LEVEL_CODE: Record<number, string> = { 1: 'A1', 2: 'A2', 3: 'B1', 4: 'B2',
 const MEDALS = ['1.', '2.', '3.'];
 
 const WELCOME_TEXT =
-  `<b>Tiloch AI — English Speaking Practice</b> 🎙\n\n` +
-  `🇺🇿 1. Pastdagi tugmani bosing\n` +
-  `2. Darajangizni tanlang (A1–C2)\n` +
-  `3. Jonli sherik bilan gaplashing yoki Shorts ko‘ring (kuniga 15 daqiqa bepul)\n\n` +
-  `🇬🇧 Tap <b>Open App</b> below to pick your level, talk with real partners, or watch English Shorts.`;
+  `<b>Tiloch AI</b>\n\n` +
+  `Ingliz tilida erkin gapirish uchun kunlik jonli suhbatlar va qisqa videolar. Kuniga 15 daqiqa bepul.\n\n` +
+  `<i>Daily live English speaking practice and short videos. 15 minutes free every day.</i>`;
 
 const HOW_IT_WORKS_TEXT =
-  `<b>Qanday ishlaydi? / How it works</b>\n\n` +
-  `🎙 <b>Speaking:</b> Ilovani ochib <b>Start Speaking</b> ni bosing — sizga mos sherik topiladi.\n` +
-  `🎬 <b>Shorts:</b> Darajangizga mos qisqa inglizcha videolarni tomosha qiling.\n` +
-  `🎁 <b>Bepul vaqt:</b> Kuniga 15 daqiqa bepul. Har bir do‘st uchun +15 daqiqa bonus!`;
+  `<b>Qanday ishlaydi</b>\n\n` +
+  `Ilovani ochib darajangizni tanlang — tizim sizga mos suhbatdosh topib beradi. Shuningdek darajangizga mos qisqa inglizcha videolarni ham ko‘rishingiz mumkin.\n\n` +
+  `Har bir taklif qilgan do‘stingiz uchun +15 daqiqa qo‘shimcha vaqt beriladi.`;
 
 function buildStartKeyboard(openUrl: string) {
   const rows: any[] = [];
   if (openUrl) {
-    rows.push([Markup.button.webApp('🎙 Boshlash / Open App', openUrl)]);
+    rows.push([Markup.button.webApp('Boshlash / Open App', openUrl)]);
   }
   rows.push([
-    Markup.button.callback('❓ Qo‘llanma / Guide', 'how_it_works'),
-    Markup.button.callback('🎁 +15 min Bonus', 'open_invite'),
+    Markup.button.callback('Qanday ishlaydi', 'how_it_works'),
+    Markup.button.callback('Do‘st chaqirish', 'open_invite'),
   ]);
   return Markup.inlineKeyboard(rows);
 }
@@ -188,7 +185,7 @@ export function createBot(): Telegraf | null {
     bot.telegram.setChatMenuButton({
       menuButton: {
         type: 'web_app',
-        text: '🎙 Start',
+        text: 'Boshlash',
         web_app: { url: MINI_APP_URL },
       },
     }).catch(console.warn);
@@ -232,7 +229,7 @@ export function createBot(): Telegraf | null {
     if (MINI_APP_URL) {
       ctx.setChatMenuButton({
         type: 'web_app',
-        text: '🎙 Start',
+        text: 'Boshlash',
         web_app: { url: openUrl }
       }).catch(console.warn);
     }
@@ -288,7 +285,7 @@ export function createBot(): Telegraf | null {
       ctx.replyWithHTML(
         text,
         MINI_APP_URL
-          ? Markup.inlineKeyboard([[Markup.button.webApp('🎙 Boshlash / Open App', MINI_APP_URL)]])
+          ? Markup.inlineKeyboard([[Markup.button.webApp('Boshlash / Open App', MINI_APP_URL)]])
           : {}
       );
     } catch (err) {
@@ -309,7 +306,7 @@ export function createBot(): Telegraf | null {
     return ctx.replyWithHTML(
       HOW_IT_WORKS_TEXT,
       MINI_APP_URL
-        ? Markup.inlineKeyboard([[Markup.button.webApp('🎙 Boshlash / Open App', MINI_APP_URL)]])
+        ? Markup.inlineKeyboard([[Markup.button.webApp('Boshlash / Open App', MINI_APP_URL)]])
         : {}
     );
   });
@@ -498,7 +495,7 @@ export function createBot(): Telegraf | null {
     const text = ctx.message.text?.trim() || '';
     if (text.startsWith('/')) return;
     await ctx.replyWithHTML(
-      `Ilovani ochish uchun pastdagi tugmani bosing 👇\n\n` +
+      `Ilovani ochish uchun pastdagi tugmani bosing.\n\n` +
       `<i>Tap Open App below to get started.</i>`,
       buildStartKeyboard(MINI_APP_URL || '')
     );
