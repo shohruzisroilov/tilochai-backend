@@ -21,7 +21,6 @@ import { sessionRoutes } from './routes/sessionRoutes.js';
 import { adminRoutes } from './routes/adminRoutes.js';
 import { reviewRoutes } from './routes/reviewRoutes.js';
 import { leaderboardRoutes } from './routes/leaderboardRoutes.js';
-import { paymentsRoutes } from './routes/paymentsRoutes.js';
 import { partnerListingRoutes } from './routes/partnerListingRoutes.js';
 import { videoRoutes } from './routes/videoRoutes.js';
 import aiPartnerRoutes from './routes/aiPartnerRoutes.js';
@@ -130,7 +129,6 @@ app.use(reviewRoutes);
 app.use(leaderboardRoutes);
 app.use('/listings', partnerListingRoutes);
 app.use(videoRoutes);
-app.use('/payments', paymentsRoutes);
 
 // IELTS and CEFR mock tests remain disabled
 app.use(['/ielts', '/cefr'], (_req: Request, res: Response) => {

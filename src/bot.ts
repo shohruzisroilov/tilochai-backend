@@ -1,8 +1,6 @@
 import { Telegraf, Markup } from 'telegraf';
 import { message } from 'telegraf/filters';
-import { Prisma } from '@prisma/client';
 import { prisma } from './db/prisma.js';
-import { STAR_PLANS } from './config/premiumPlans.js';
 import appConfig from './config/env.js';
 import { getLeaderboard } from './services/leaderboardService.js';
 import {
@@ -417,77 +415,6 @@ export function createBot(): Telegraf | null {
       `/unmute — Eslatmalarni yoqish / Unmute`,
       buildStartKeyboard(MINI_APP_URL || '')
     );
-  });
-
-  bot.on('pre_checkout_query', async (ctx) => {
-    try {
-      await ctx.answerPreCheckoutQuery(false, 'Telegram Stars checkout is disabled. Please use the in-app Premium payment option.');
-    } catch (err) {
-      console.error('pre_checkout_query error:', err);
-    }
-  });
-
-
-
-  bot.on(message('successful_payment'), async (ctx) => {
-    const sp = ctx.message.successful_payment;
-    const payload = sp?.invoice_payload || '';
-    const m = /^prem:(\d+):([0-9a-fA-F-]{36})$/.exec(payload);
-    if (!m) {
-      console.warn('successful_payment: unknown payload:', payload);
-      return;
-    }
-    const months = parseInt(m[1], 10);
-    const userId = m[2];
-    const chargeId = sp?.telegram_payment_charge_id;
-    const stars = sp?.total_amount ?? 0;
-
-    if (!chargeId) {
-      console.error('successful_payment: missing charge_id', payload);
-      await ctx.reply('We got your payment, but Premium is not on yet. Please write to @Shohruz_Isroilov.');
-      return;
-    }
-
-    try {
-      const existingPayment = await prisma.payment.findUnique({
-        where: { chargeId },
-      });
-
-      if (existingPayment) {
-        console.warn('successful_payment: duplicate payment ignored:', chargeId);
-        return;
-      }
-
-      await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-        await tx.payment.create({
-          data: {
-            chargeId,
-            userId,
-            telegramId: ctx.from?.id ? BigInt(ctx.from.id) : null,
-            months,
-            stars,
-            payload,
-          },
-        });
-
-        await tx.$executeRaw`
-          UPDATE users SET
-             is_premium = true,
-             premium_until = GREATEST(COALESCE(premium_until, now()), now()) + (${months} || ' months')::interval
-           WHERE id = ${userId}::uuid
-        `;
-      });
-
-      await ctx.replyWithHTML(
-        `<b>Premium is on!</b>\n\n` +
-        `For ${months} ${months === 1 ? 'month' : 'months'} you can:\n` +
-        `• talk with no daily limit\n\n` +
-        `Thank you!`
-      );
-    } catch (err) {
-      console.error('Premium grant (payment) error:', { chargeId, userId, months }, err);
-      await ctx.reply('We got your payment, but Premium is not on yet. Please write to @Shohruz_Isroilov.');
-    }
   });
 
   // Friendly fallback when a user sends plain text instead of tapping a button
