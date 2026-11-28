@@ -20,12 +20,12 @@ const MEDALS = ['1.', '2.', '3.'];
 
 const WELCOME_TEXT =
   `<b>Tiloch AI</b>\n\n` +
-  `Ingliz tilida erkin gapirish uchun 1 ga 1 va guruhli (Group Speaking) jonli suhbatlar.\n\n` +
-  `<i>Live 1-on-1 &amp; Group English speaking practice and short videos.</i>`;
+  `Ingliz tilida erkin gapirish uchun jonli suhbatlar va qisqa videolar.\n\n` +
+  `<i>Live English speaking practice and short videos.</i>`;
 
 const HOW_IT_WORKS_TEXT =
   `<b>Qanday ishlaydi</b>\n\n` +
-  `Ilovani ochib darajangizni tanlang — <b>1 ga 1</b> formatda tezkor suhbatdosh toping yoki <b>Group Rooms</b> bo‘limida mavzuli kichik guruhlarga qo‘shilib (yoki o‘zingiz xona ochib) birgalikda gaplashing.\n\n` +
+  `Ilovani ochib darajangizni tanlang — tizim sizga mos suhbatdosh topib beradi. Shuningdek darajangizga mos qisqa inglizcha videolarni ham ko‘rishingiz mumkin.\n\n` +
   `Do‘stlaringizni taklif qilib qo‘shimcha bonus daqiqalar olishingiz mumkin.`;
 
 function buildStartKeyboard(openUrl: string) {

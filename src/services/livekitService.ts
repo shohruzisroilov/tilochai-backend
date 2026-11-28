@@ -42,42 +42,6 @@ export async function createLiveKitTokens(sessionId: string, userAId: string, us
   };
 }
 
-export async function generateGroupRoomToken(roomName: string, userId: string, name?: string) {
-  const token = await generateToken(roomName, userId, name);
-  return {
-    roomName,
-    wsUrl: appConfig.livekitUrl,
-    token,
-  };
-}
-
-export async function removeRoomParticipant(roomName: string, identity: string): Promise<void> {
-  try {
-    await getRoomService().removeParticipant(roomName, String(identity));
-  } catch (err: any) {
-    console.warn(`Failed to remove LiveKit participant ${identity} from ${roomName}:`, err?.message);
-  }
-}
-
-export async function muteRoomParticipantAudio(
-  roomName: string,
-  identity: string,
-  muted: boolean
-): Promise<void> {
-  try {
-    const svc = getRoomService();
-    const participant = await svc.getParticipant(roomName, String(identity));
-    const audioTracks = (participant?.tracks || []).filter((t: any) => t.type === 0 || t.type === 'AUDIO');
-    await Promise.all(
-      audioTracks.map((t: any) =>
-        t.sid ? svc.mutePublishedTrack(roomName, String(identity), t.sid, muted) : Promise.resolve()
-      )
-    );
-  } catch (err: any) {
-    console.warn(`Failed to mute LiveKit participant ${identity} in ${roomName}:`, err?.message);
-  }
-}
-
 /**
  * Must outlive the longest possible session. The stale-session sweeper in
  * socketService only ends `active` sessions after 3 hours, so a 1h TTL expired
@@ -85,13 +49,12 @@ export async function muteRoomParticipantAudio(
  */
 const TOKEN_TTL = '4h';
 
-async function generateToken(roomName: string, userId: string, name?: string): Promise<string> {
+async function generateToken(roomName: string, userId: string): Promise<string> {
   const key = appConfig.livekitApiKey;
   const secret = appConfig.livekitApiSecret;
 
   const token = new AccessToken(key, secret, {
     identity: String(userId),
-    name: name ? String(name).slice(0, 80) : undefined,
     ttl: TOKEN_TTL,
   });
 

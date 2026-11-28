@@ -30,16 +30,16 @@ function displayName(row: { display_name?: string | null; username?: string | nu
  * ───────────────────────────────────────────────────────── */
 const EVENING_PEAK_TEMPLATES = [
   ({ name, levelName }: { name: string; levelName: string }) =>
-    `👥 <b>Speaking Club &amp; partners are live now!</b>\n\n` +
-    `Hey ${name}, join a Group Room or find a 1-on-1 partner (<b>${levelName}</b>) for a quick 5-minute chat! 🎙`,
+    `👥 <b>English partners are online now</b>\n\n` +
+    `Hey ${name}, find a partner at your level (<b>${levelName}</b>) for a quick 5-minute chat! 🎙`,
 
   ({ name }: { name: string; levelName: string }) =>
-    `🎙 <b>20:00 Speaking Club is open!</b>\n\n` +
-    `Jump into a small English Group Room or 1-on-1 talk tonight, ${name}. Consistent practice works best! 🚀`,
+    `🎙 <b>Time for a quick speaking session?</b>\n\n` +
+    `Boost your English fluency tonight with a 5-minute conversation, ${name}. Consistent practice works best! 🚀`,
 
   ({ name }: { name: string; levelName: string }) =>
     `🇬🇧 <b>5-minute English practice</b>\n\n` +
-    `Hey ${name}, drop into a friendly Group Room or 1-on-1 talk before calling it a day! 💬`,
+    `Hey ${name}, jump into a friendly talk before calling it a day! 💬`,
 ];
 
 async function sendEveningPeak() {
