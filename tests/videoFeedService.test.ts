@@ -1,6 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseYouTubeRssXml, userLevelToBand, inferVideoLevelBand } from '../src/services/videoFeedService.js';
+import {
+  parseYouTubeRssXml,
+  userLevelToBand,
+  inferVideoLevelBand,
+  isSuitableLearningVideo,
+  interleaveByChannel,
+  type EnglishVideoItem,
+} from '../src/services/videoFeedService.js';
 
 const SAMPLE_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">
@@ -34,6 +41,9 @@ describe('videoFeedService', () => {
     assert.equal(items[0].isShort, true);
     assert.equal(items[0].levelBand, 'intermediate');
     assert.equal(items[0].cefrLabel, 'B1–B2');
+    assert.match(items[0].embedUrl, /cc_load_policy=1/);
+    assert.match(items[0].embedUrl, /cc_lang_pref=en/);
+    assert.match(items[0].embedUrl, /playsinline=1/);
 
     assert.equal(items[1].id, 'abcDEF12345');
     assert.equal(items[1].isShort, false);
@@ -60,5 +70,33 @@ describe('videoFeedService', () => {
   it('returns empty array for empty or malformed XML', () => {
     assert.deepEqual(parseYouTubeRssXml(''), []);
     assert.deepEqual(parseYouTubeRssXml('<feed></feed>'), []);
+  });
+
+  it('filters out music-only, livestream, and non-English-letter titles', () => {
+    assert.equal(isSuitableLearningVideo('5 Everyday English Idioms'), true);
+    assert.equal(isSuitableLearningVideo('Official Music Video - Pop Song'), false);
+    assert.equal(isSuitableLearningVideo('Relaxing ASMR Rain Sounds'), false);
+    assert.equal(isSuitableLearningVideo('Join my Livestream Q&A'), false);
+    assert.equal(isSuitableLearningVideo('🔥🎵🎶'), false);
+  });
+
+  it('interleaves videos so consecutive items avoid repeating the same channel', () => {
+    const mk = (id: string, channelName: string): EnglishVideoItem => ({
+      id,
+      title: `Title ${id}`,
+      channelName,
+      thumbnailUrl: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+      embedUrl: `https://www.youtube.com/embed/${id}`,
+      watchUrl: `https://www.youtube.com/shorts/${id}`,
+      publishedAt: '2026-11-28T00:00:00Z',
+      isShort: true,
+      levelBand: 'intermediate',
+      cefrLabel: 'B1–B2',
+    });
+    const list = [mk('1', 'BBC'), mk('2', 'BBC'), mk('3', 'BBC'), mk('4', 'Lucy'), mk('5', 'Rachel')];
+    const mixed = interleaveByChannel(list);
+    assert.equal(mixed.length, 5);
+    assert.notEqual(mixed[0].channelName, mixed[1].channelName);
+    assert.notEqual(mixed[1].channelName, mixed[2].channelName);
   });
 });

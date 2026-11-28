@@ -43,6 +43,7 @@ router.get(
     const start = (page - 1) * limit;
     const videos = all.slice(start, start + limit);
 
+    res.setHeader('Cache-Control', 'private, max-age=60');
     return res.json({
       videos,
       total: all.length,

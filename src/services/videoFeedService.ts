@@ -59,6 +59,51 @@ const FETCH_TIMEOUT_MS = 6000;
 
 let cachedVideos: EnglishVideoItem[] = [];
 let lastFetchedAt = 0;
+let refreshInFlight: Promise<EnglishVideoItem[]> | null = null;
+
+const NON_LEARNING_PATTERN =
+  /\b(official\s+(?:music\s+)?video|music\s+video|lyric\s+video|lyrics|asmr|white\s+noise|sleep\s+sounds?|instrumental|karaoke|remix|nightcore|full\s+album|livestream|live\s+stream|join\s+my\s+live|trailer|teaser)\b/i;
+
+function normalizeTitleKey(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/#\w+/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/**
+ * Filters out music-only clips, livestreams, trailers, and non-English-character titles
+ * so the feed stays focused on spoken English learning content.
+ */
+export function isSuitableLearningVideo(title: string, description = ''): boolean {
+  const cleanTitle = title.trim();
+  if (!/[a-zA-Z]{3,}/.test(cleanTitle)) return false;
+  if (NON_LEARNING_PATTERN.test(cleanTitle)) return false;
+  if (description && /\b(official\s+music\s+video|lyric\s+video|instrumental\s+track)\b/i.test(description)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Spaces out videos from the same channel so consecutive Shorts feel varied.
+ */
+export function interleaveByChannel(items: EnglishVideoItem[]): EnglishVideoItem[] {
+  if (items.length <= 2) return items;
+  const remaining = [...items];
+  const result: EnglishVideoItem[] = [];
+  let lastChannel = '';
+
+  while (remaining.length > 0) {
+    let pickIdx = remaining.findIndex((item) => item.channelName !== lastChannel);
+    if (pickIdx === -1) pickIdx = 0;
+    const [picked] = remaining.splice(pickIdx, 1);
+    result.push(picked);
+    lastChannel = picked.channelName;
+  }
+  return result;
+}
 
 export function userLevelToBand(level?: number | string | null): LevelBand {
   if (typeof level === 'string') {
@@ -126,15 +171,18 @@ export function parseYouTubeRssXml(
 
     const channelName = extractTag(entry, 'name') || feedAuthor;
     const publishedAt = extractTag(entry, 'published') || new Date().toISOString();
+    const description = extractTag(entry, 'media:description');
     const cleanTitle = rawTitle.replace(/\s*#shorts\b/gi, '').trim() || rawTitle;
-    const levelBand = inferVideoLevelBand(cleanTitle, defaultBand);
+    if (!isSuitableLearningVideo(cleanTitle, description)) continue;
+
+    const levelBand = inferVideoLevelBand(`${cleanTitle} ${description.slice(0, 240)}`, defaultBand);
 
     items.push({
       id,
       title: cleanTitle,
       channelName,
       thumbnailUrl,
-      embedUrl: `https://www.youtube.com/embed/${id}?rel=0&modestbranding=1&playsinline=1`,
+      embedUrl: `https://www.youtube.com/embed/${id}?rel=0&playsinline=1&cc_load_policy=1&cc_lang_pref=en`,
       watchUrl,
       publishedAt,
       isShort,
@@ -196,24 +244,36 @@ export async function getEnglishVideos(options?: {
   const isFresh = cachedVideos.length > 0 && now - lastFetchedAt < CACHE_TTL_MS;
 
   if (!isFresh || options?.forceRefresh) {
-    const settled = await Promise.allSettled(ENGLISH_CHANNELS.map(fetchChannelFeed));
-    const collected: EnglishVideoItem[] = [];
-    const seenIds = new Set<string>();
+    if (!refreshInFlight) {
+      refreshInFlight = (async () => {
+        const settled = await Promise.allSettled(ENGLISH_CHANNELS.map(fetchChannelFeed));
+        const collected: EnglishVideoItem[] = [];
+        const seenIds = new Set<string>();
+        const seenTitles = new Set<string>();
 
-    for (const result of settled) {
-      if (result.status !== 'fulfilled') continue;
-      for (const item of result.value) {
-        if (seenIds.has(item.id)) continue;
-        seenIds.add(item.id);
-        collected.push(item);
-      }
-    }
+        for (const result of settled) {
+          if (result.status !== 'fulfilled') continue;
+          for (const item of result.value) {
+            if (seenIds.has(item.id)) continue;
+            const titleKey = normalizeTitleKey(item.title);
+            if (titleKey && seenTitles.has(titleKey)) continue;
+            seenIds.add(item.id);
+            if (titleKey) seenTitles.add(titleKey);
+            collected.push(item);
+          }
+        }
 
-    if (collected.length > 0) {
-      collected.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
-      cachedVideos = collected;
-      lastFetchedAt = now;
+        if (collected.length > 0) {
+          collected.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
+          cachedVideos = collected;
+          lastFetchedAt = Date.now();
+        }
+        return cachedVideos;
+      })().finally(() => {
+        refreshInFlight = null;
+      });
     }
+    await refreshInFlight;
   }
 
   let pool = cachedVideos;
@@ -226,7 +286,7 @@ export async function getEnglishVideos(options?: {
   const seed = options?.seed;
 
   if (band === 'beginner' || band === 'intermediate' || band === 'advanced') {
-    return shuffleWithSeed(pool.filter((v) => v.levelBand === band), seed);
+    return interleaveByChannel(shuffleWithSeed(pool.filter((v) => v.levelBand === band), seed));
   }
 
   if (band === 'for_you' && options?.userBand) {
@@ -239,8 +299,10 @@ export async function getEnglishVideos(options?: {
       tiers.set(dist, bucket);
     }
     const sortedDists = [...tiers.keys()].sort((a, b) => a - b);
-    return sortedDists.flatMap((d) => shuffleWithSeed(tiers.get(d) || [], seed ? `${seed}:${d}` : undefined));
+    return sortedDists.flatMap((d) =>
+      interleaveByChannel(shuffleWithSeed(tiers.get(d) || [], seed ? `${seed}:${d}` : undefined))
+    );
   }
 
-  return shuffleWithSeed(pool, seed);
+  return interleaveByChannel(shuffleWithSeed(pool, seed));
 }
