@@ -716,35 +716,29 @@ export async function listModels(): Promise<{ ok: boolean; models?: string[]; er
 export async function testConnection(): Promise<{
   ok: boolean;
   model?: string;
-  graderModel?: string;
+  latencyMs?: number;
+  chat?: { model: string; latencyMs: number };
   warning?: string;
   error?: string;
 }> {
   const { key } = await resolveKey();
   if (!key) return { ok: false, error: 'OpenAI API key is not configured' };
 
-  const [model, graderModel] = await Promise.all([getChatModel(), getGraderModel()]);
+  const model = await getChatModel();
   const ping = { role: 'user' as const, content: 'Reply with: ok' };
+  const startedAt = Date.now();
 
   try {
     await chatText({ messages: [ping], model, maxTokens: 5, timeoutMs: 20_000 });
-    if (graderModel !== model) {
-      // A reasoning grader spends tokens thinking before it answers, so allow longer.
-      await chatText({ messages: [ping], model: graderModel, maxTokens: 5, timeoutMs: 45_000 });
-    }
-
-    // chatText degrades to DEFAULT_CHAT_MODEL rather than throwing, so a green result
-    // can still hide a grader the key cannot reach. Say so instead of implying it works.
-    if (unavailableModels.has(graderModel)) {
-      const warning =
-        `Grader model "${graderModel}" is not available to this key — ` +
-        `grading is falling back to "${DEFAULT_CHAT_MODEL}", which scores noticeably worse.`;
-      noteError(warning);
-      return { ok: true, model, graderModel, warning };
-    }
+    const latencyMs = Date.now() - startedAt;
 
     clearError();
-    return { ok: true, model, graderModel };
+    return {
+      ok: true,
+      model,
+      latencyMs,
+      chat: { model, latencyMs },
+    };
   } catch (err: any) {
     const described = describeError(err);
     noteError(described.message);

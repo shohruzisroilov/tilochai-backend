@@ -561,11 +561,23 @@ router.post(
       let sessionStats: { turnCount: number; wordsSpoken: number; avgWpm: number | null } | null = null;
 
       if (userId && minutesToAdd > 0) {
+        const dailyLimit = Math.max(getSettingIntSync('daily_free_minutes'), 0);
         await prisma.$executeRaw`
           UPDATE users SET
              daily_minutes = CASE
                WHEN daily_reset_at IS NULL OR daily_reset_at < (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tashkent')::date THEN ${minutesToAdd}
                ELSE COALESCE(daily_minutes, 0) + ${minutesToAdd}
+             END,
+             bonus_minutes = CASE
+               WHEN ${dailyLimit} <= 0 THEN COALESCE(bonus_minutes, 0)
+               ELSE GREATEST(
+                 0,
+                 COALESCE(bonus_minutes, 0) - GREATEST(
+                   0,
+                   (CASE WHEN daily_reset_at IS NULL OR daily_reset_at < (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tashkent')::date THEN 0 ELSE COALESCE(daily_minutes, 0) END + ${minutesToAdd})
+                   - GREATEST(${dailyLimit}, CASE WHEN daily_reset_at IS NULL OR daily_reset_at < (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tashkent')::date THEN 0 ELSE COALESCE(daily_minutes, 0) END)
+                 )
+               )
              END,
              daily_reset_at = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tashkent')::date
            WHERE id = ${userId}::uuid
