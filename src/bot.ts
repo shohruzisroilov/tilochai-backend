@@ -19,14 +19,17 @@ const LEVEL_CODE: Record<number, string> = { 1: 'A1', 2: 'A2', 3: 'B1', 4: 'B2',
 const MEDALS = ['1.', '2.', '3.'];
 
 const WELCOME_TEXT =
-  `<b>Tiloch AI</b>\n\n` +
-  `Ingliz tilida erkin gapirish uchun jonli suhbatlar va qisqa videolar.\n\n` +
-  `<i>Live English speaking practice and short videos.</i>`;
+  `<b>Tiloch - English Speaking Practice</b>\n\n` +
+  `Darajangizga mos haqiqiy suhbatdoshlar bilan 1-ga-1 jonli inglizcha muloqot, sheriklar taxtasi va subtitrli qisqa inglizcha videolar.\n\n` +
+  `Har kuni <b>15 daqiqa bepul</b> - alohida ilova yuklash shart emas.\n` +
+  `<i>Live 1-on-1 speaking practice, partner board &amp; English Shorts inside Telegram.</i>`;
 
 const HOW_IT_WORKS_TEXT =
   `<b>Qanday ishlaydi</b>\n\n` +
-  `Ilovani ochib darajangizni tanlang — tizim sizga mos suhbatdosh topib beradi. Shuningdek darajangizga mos qisqa inglizcha videolarni ham ko‘rishingiz mumkin.\n\n` +
-  `Do‘stlaringizni taklif qilib qo‘shimcha bonus daqiqalar olishingiz mumkin.`;
+  `1. Ilovani ochib ingliz tili darajangizni (A1-C2) tanlang.\n` +
+  `2. <b>Find a partner</b> orqali mos suhbatdosh bilan jonli ovozli gaplashing (ayollar uchun faqat ayollar filtri bor).\n` +
+  `3. Yoki <b>Shorts</b> bo‘limida subtitrlari yoqilgan qisqa inglizcha videolarni tomosha qiling.\n\n` +
+  `Do‘st chaqirib har bir qo‘shilgan do‘st uchun <b>+15 bonus daqiqa</b> olishingiz mumkin.`;
 
 function buildStartKeyboard(openUrl: string) {
   const rows: any[] = [];
@@ -75,7 +78,7 @@ function buildLeaderboardMessage({ mostActive, topRated }: { mostActive: any[]; 
   if (mostActive.length) {
     mostActive.forEach((u, i) => {
       lines.push(
-        `${rankLabel(i)} ${userName(u)}${levelTag(u.level)} — ` +
+        `${rankLabel(i)} ${userName(u)}${levelTag(u.level)} - ` +
         `${formatTime(u.total_minutes || u.totalMinutes || 0)} · ${u.session_count || u.sessionCount} ${(u.session_count || u.sessionCount) === 1 ? 'talk' : 'talks'}`
       );
     });
@@ -87,7 +90,7 @@ function buildLeaderboardMessage({ mostActive, topRated }: { mostActive: any[]; 
   if (topRated.length) {
     topRated.forEach((u, i) => {
       lines.push(
-        `${rankLabel(i)} ${userName(u)}${levelTag(u.level)} — ` +
+        `${rankLabel(i)} ${userName(u)}${levelTag(u.level)} - ` +
         `${Number(u.avg_rating || u.avgRating || 0).toFixed(1)}★ · from ${u.rating_count || u.ratingCount} ${(u.rating_count || u.ratingCount) === 1 ? 'person' : 'people'}`
       );
     });
@@ -112,7 +115,7 @@ function buildInviteMessage({ link, top, me }: { link: string | null; top: any[]
   if (top.length) {
     top.forEach((u, i) => {
       lines.push(
-        `${rankLabel(i)} ${userName(u)} — <b>${u.weekly_count || u.weeklyCount}</b> ${(u.weekly_count || u.weeklyCount) === 1 ? 'friend' : 'friends'}`
+        `${rankLabel(i)} ${userName(u)} - <b>${u.weekly_count || u.weeklyCount}</b> ${(u.weekly_count || u.weeklyCount) === 1 ? 'friend' : 'friends'}`
       );
     });
   } else {
@@ -128,7 +131,7 @@ function buildInviteMessage({ link, top, me }: { link: string | null; top: any[]
         : 'One more friend and you go up'
     );
   } else {
-    lines.push('<i>Zero friends this week.</i>', 'Send your link to 1 friend — it takes 10 seconds.');
+    lines.push('<i>Zero friends this week.</i>', 'Send your link to 1 friend - it takes 10 seconds.');
   }
 
   if (link) {
@@ -169,14 +172,14 @@ export function createBot(): Telegraf | null {
     { command: 'help', description: 'Help & commands' },
   ]).catch(console.warn);
 
-  bot.telegram.setMyName('Tiloch AI — Speaking Practice').catch(console.warn);
+  bot.telegram.setMyName('Tiloch - English Speaking Practice').catch(console.warn);
 
   bot.telegram.setMyDescription(
-    'Practice English daily with real speaking partners. Boost your fluency in just 5 minutes a day! 🎙🇬🇧'
+    'Practice spoken English 1-on-1 with partners matched to your level (A1-C2), find partners on the board, and watch English Shorts with captions. 15 free minutes every day inside Telegram.'
   ).catch(console.warn);
 
   bot.telegram.setMyShortDescription(
-    'Practice English daily with real partners. Boost your speaking fluency! 🎙🇬🇧'
+    'Practice English 1-on-1 with real partners & captioned Shorts. 15 free mins daily inside Telegram.'
   ).catch(console.warn);
 
   if (MINI_APP_URL) {
@@ -408,11 +411,11 @@ export function createBot(): Telegraf | null {
     ctx.replyWithHTML(
       `${HOW_IT_WORKS_TEXT}\n\n` +
       `<b>Buyruqlar / Commands:</b>\n` +
-      `/start — Ilovani ochish / Open app\n` +
-      `/top — Eng faollar / Leaderboard\n` +
-      `/invite — Do‘st chaqirish / Invite friends (+15 min)\n` +
-      `/mute — Eslatmalarni o‘chirish / Mute\n` +
-      `/unmute — Eslatmalarni yoqish / Unmute`,
+      `/start - Ilovani ochish / Open app\n` +
+      `/top - Eng faollar / Leaderboard\n` +
+      `/invite - Do‘st chaqirish / Invite friends (+15 min)\n` +
+      `/mute - Eslatmalarni o‘chirish / Mute\n` +
+      `/unmute - Eslatmalarni yoqish / Unmute`,
       buildStartKeyboard(MINI_APP_URL || '')
     );
   });

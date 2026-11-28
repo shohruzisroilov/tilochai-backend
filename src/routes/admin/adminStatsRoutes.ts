@@ -27,15 +27,36 @@ router.get('/stats', async (_req: Request, res: Response) => {
        FROM payments
     `;
 
-    const ieltsRes = await prisma.$queryRaw<Array<{ finished: number; finished_30d: number }>>`
-      SELECT count(*) FILTER (WHERE status = 'finished')::int AS finished,
-              count(*) FILTER (WHERE status = 'finished'
-                               AND finished_at > now() - interval '30 days')::int AS finished_30d
-       FROM ielts_tests
+    const funnelRes = await prisma.$queryRaw<
+      Array<{
+        onboarded_users: number;
+        referred_users: number;
+        activated_users: number;
+        weekly_active_users: number;
+      }>
+    >`
+      SELECT
+        (SELECT count(*) FROM users WHERE has_onboarded = true)::int AS onboarded_users,
+        (SELECT count(*) FROM users WHERE referred_by IS NOT NULL)::int AS referred_users,
+        (SELECT count(DISTINCT uid) FROM (
+          SELECT user_a_id AS uid FROM sessions WHERE status = 'ended' AND user_a_id IS NOT NULL
+          UNION
+          SELECT user_b_id AS uid FROM sessions WHERE status = 'ended' AND user_b_id IS NOT NULL
+        ) activated)::int AS activated_users,
+        (SELECT count(DISTINCT uid) FROM (
+          SELECT user_a_id AS uid FROM sessions WHERE status = 'ended' AND ended_at > now() - interval '7 days' AND user_a_id IS NOT NULL
+          UNION
+          SELECT user_b_id AS uid FROM sessions WHERE status = 'ended' AND ended_at > now() - interval '7 days' AND user_b_id IS NOT NULL
+        ) wau)::int AS weekly_active_users
     `;
 
     const p = paymentsRes[0] || { total: 0, stars_total: 0, stars_30d: 0 };
-    const i = ieltsRes[0] || { finished: 0, finished_30d: 0 };
+    const f = funnelRes[0] || {
+      onboarded_users: 0,
+      referred_users: 0,
+      activated_users: 0,
+      weekly_active_users: 0,
+    };
 
     return res.json({
       stats: {
@@ -49,10 +70,13 @@ router.get('/stats', async (_req: Request, res: Response) => {
         paymentsTotal: p.total,
         starsTotal: p.stars_total,
         stars30d: p.stars_30d,
-        primeTimeLastSent: null,
-        primeTimeSentToday: 0,
-        ieltsFinished: i.finished,
-        ieltsFinished30d: i.finished_30d,
+        funnel: {
+          registered: totalUsers,
+          onboarded: f.onboarded_users,
+          activated: f.activated_users,
+          weeklyActive: f.weekly_active_users,
+          referred: f.referred_users,
+        },
       },
     });
   } catch (err: any) {
