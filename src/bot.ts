@@ -19,16 +19,16 @@ const LEVEL_CODE: Record<number, string> = { 1: 'A1', 2: 'A2', 3: 'B1', 4: 'B2',
 const MEDALS = ['1.', '2.', '3.'];
 
 const WELCOME_TEXT =
-  `<b>Your English deserves a real voice.</b>\n\n` +
-  `Memorizing words alone will not make you fluent - real conversations will.\n\n` +
-  `Match 1-on-1 with someone at your level (A1-C2) in seconds, find steady practice buddies on the board, or sharpen your ear with real-world English Shorts. <b>15 free minutes every day.</b>`;
+  `<b>You know English. But can you speak it?</b>\n\n` +
+  `Tiloch connects you with a real person to practice speaking. No teacher, no script - just a live conversation.\n\n` +
+  `<b>15 free minutes every day.</b> Tap the button below to start.`;
 
 const HOW_IT_WORKS_TEXT =
-  `<b>How Tiloch works</b>\n\n` +
-  `1. Pick your current English level (A1-C2).\n` +
-  `2. Match in seconds for a live 1-on-1 voice call with guided topics (Women-only mode included).\n` +
-  `3. Browse the Partner Board for long-term buddies or watch Shorts to catch natural phrasing.\n\n` +
-  `Invite a friend to get <b>+15 bonus speaking minutes</b> whenever they join.`;
+  `<b>How it works</b>\n\n` +
+  `1. Choose your level (A1 to C2).\n` +
+  `2. We find you a partner in seconds.\n` +
+  `3. Talk. That's it.\n\n` +
+  `The more you speak, the easier it gets. Invite a friend and both of you get <b>+15 bonus minutes</b>.`;
 
 function buildStartKeyboard(openUrl: string) {
   const rows: any[] = [];
@@ -71,7 +71,7 @@ function formatTime(minutes: number): string {
 }
 
 function buildLeaderboardMessage({ mostActive, topRated }: { mostActive: any[]; topRated: any[] }): string {
-  const lines = ['<b>Top Users</b>'];
+  const lines = ['<b>Top Speakers</b>'];
 
   lines.push('', '<b>Most practice time</b>');
   if (mostActive.length) {
@@ -85,19 +85,19 @@ function buildLeaderboardMessage({ mostActive, topRated }: { mostActive: any[]; 
     lines.push('<i>No talks yet. Be the first!</i>');
   }
 
-  lines.push('', '<b>Best partners</b>');
+  lines.push('', '<b>Best rated</b>');
   if (topRated.length) {
     topRated.forEach((u, i) => {
       lines.push(
         `${rankLabel(i)} ${userName(u)}${levelTag(u.level)} - ` +
-        `${Number(u.avg_rating || u.avgRating || 0).toFixed(1)}★ · from ${u.rating_count || u.ratingCount} ${(u.rating_count || u.ratingCount) === 1 ? 'person' : 'people'}`
+        `${Number(u.avg_rating || u.avgRating || 0).toFixed(1)}★ · ${u.rating_count || u.ratingCount} ${(u.rating_count || u.ratingCount) === 1 ? 'review' : 'reviews'}`
       );
     });
   } else {
-    lines.push('<i>Nobody has stars yet.</i>');
+    lines.push('<i>No reviews yet.</i>');
   }
 
-  lines.push('', 'Your name is not here?', 'Talk today and come up');
+  lines.push('', 'Not on the list? Start speaking today.');
 
   return lines.join('\n');
 }
@@ -106,9 +106,9 @@ function buildInviteMessage({ link, top, me }: { link: string | null; top: any[]
   const lines = [
     '<b>Invite Friends</b>',
     '',
-    'Invite friends this week. The best one gets a gift!',
+    'Share your link. When a friend joins, you both get <b>+15 bonus minutes</b>.',
     '',
-    '<b>Best this week</b>',
+    '<b>This week</b>',
   ];
 
   if (top.length) {
@@ -118,19 +118,16 @@ function buildInviteMessage({ link, top, me }: { link: string | null; top: any[]
       );
     });
   } else {
-    lines.push('<i>Nobody yet. Be the first!</i>');
+    lines.push('<i>No invites yet. Be the first!</i>');
   }
 
-  lines.push('', '<b>You this week</b>');
+  lines.push('', '<b>You</b>');
   if (me.count > 0) {
     lines.push(
-      `<b>${me.count}</b> ${me.count === 1 ? 'friend' : 'friends'} · you are <b>#${me.rank}</b>`,
-      me.rank === 1
-        ? 'You are first! Do not stop'
-        : 'One more friend and you go up'
+      `<b>${me.count}</b> ${me.count === 1 ? 'friend' : 'friends'} · #${me.rank}`,
     );
   } else {
-    lines.push('<i>Zero friends this week.</i>', 'Send your link to 1 friend - it takes 10 seconds.');
+    lines.push('<i>0 friends this week.</i>', 'Send your link - it takes 10 seconds.');
   }
 
   if (link) {
@@ -138,8 +135,6 @@ function buildInviteMessage({ link, top, me }: { link: string | null; top: any[]
       '',
       '<b>Your link:</b>',
       link,
-      '',
-      'Send it to your friends and practice English together for free!'
     );
   }
 
@@ -163,22 +158,22 @@ export function createBot(): Telegraf | null {
   const bot = new Telegraf(token);
 
   bot.telegram.setMyCommands([
-    { command: 'start', description: 'Open app & start speaking' },
-    { command: 'top', description: 'Top learners leaderboard' },
-    { command: 'invite', description: 'Invite friends, earn bonus minutes' },
-    { command: 'mute', description: 'Turn off notifications' },
-    { command: 'unmute', description: 'Turn on notifications' },
-    { command: 'help', description: 'Help & commands' },
+    { command: 'start', description: 'Open and start speaking' },
+    { command: 'top', description: 'See top speakers' },
+    { command: 'invite', description: 'Invite a friend (+15 min)' },
+    { command: 'mute', description: 'Stop notifications' },
+    { command: 'unmute', description: 'Get notifications' },
+    { command: 'help', description: 'Help' },
   ]).catch(console.warn);
 
-  bot.telegram.setMyName('Tiloch - Speak English Live').catch(console.warn);
+  bot.telegram.setMyName('Tiloch - Speak English with Real People').catch(console.warn);
 
   bot.telegram.setMyDescription(
-    "Know English grammar, but freeze when it's time to speak?\n\nTiloch pairs you 1-on-1 with real learners matched to your level (A1-C2) in seconds. No classrooms, no scripts - just live voice practice that turns quiet knowledge into real fluency.\n\nIncludes guided conversation topics, Women-only mode, Partner Board, and real-world English Shorts."
+    "You understand English but struggle to speak it?\n\nTiloch finds you a real speaking partner at your level in seconds. Just open, tap, and talk.\n\n15 free minutes every day. No app download needed."
   ).catch(console.warn);
 
   bot.telegram.setMyShortDescription(
-    "Know the words, freeze when speaking? Practice English live 1-on-1 with partners at your level (A1-C2)."
+    "Practice speaking English with real people. Free, live, inside Telegram."
   ).catch(console.warn);
 
   if (MINI_APP_URL) {
@@ -285,12 +280,12 @@ export function createBot(): Telegraf | null {
       ctx.replyWithHTML(
         text,
         MINI_APP_URL
-          ? Markup.inlineKeyboard([[Markup.button.webApp('Boshlash / Open App', MINI_APP_URL)]])
+          ? Markup.inlineKeyboard([[Markup.button.webApp('Speak Now', MINI_APP_URL)]])
           : {}
       );
     } catch (err) {
       console.error('Error building invite contest:', err);
-      ctx.reply('Sorry, this does not work now. Please try again later.');
+      ctx.reply('Something went wrong. Please try again.');
     }
   }
 
@@ -306,7 +301,7 @@ export function createBot(): Telegraf | null {
     return ctx.replyWithHTML(
       HOW_IT_WORKS_TEXT,
       MINI_APP_URL
-        ? Markup.inlineKeyboard([[Markup.button.webApp('Boshlash / Open App', MINI_APP_URL)]])
+        ? Markup.inlineKeyboard([[Markup.button.webApp('Speak Now', MINI_APP_URL)]])
         : {}
     );
   });
@@ -351,7 +346,7 @@ export function createBot(): Telegraf | null {
       }).catch(console.error);
     }
     await ctx.reply(
-      "🔕 Notifications turned off.\n\nWe won't disturb you with reminders. Send /unmute anytime to turn them back on."
+      "🔕 Notifications off. Send /unmute to turn them back on."
     );
   });
 
@@ -383,7 +378,7 @@ export function createBot(): Telegraf | null {
       });
     } catch {}
     await ctx.reply(
-      "🔕 Notifications turned off.\nYou will not receive automated reminders. Send /unmute anytime to turn them back on."
+      "🔕 Notifications off. Send /unmute to turn them back on."
     );
   });
 
@@ -409,12 +404,12 @@ export function createBot(): Telegraf | null {
   bot.help((ctx) => {
     ctx.replyWithHTML(
       `${HOW_IT_WORKS_TEXT}\n\n` +
-      `<b>Commands:</b>\n` +
-      `/start - Open Tiloch & start speaking\n` +
-      `/top - Active speakers leaderboard\n` +
-      `/invite - Invite friends (+15 bonus min)\n` +
-      `/mute - Turn off reminders\n` +
-      `/unmute - Turn on reminders`,
+      `<b>Commands</b>\n` +
+      `/start - Open Tiloch\n` +
+      `/top - Top speakers\n` +
+      `/invite - Invite a friend\n` +
+      `/mute - Stop notifications\n` +
+      `/unmute - Get notifications`,
       buildStartKeyboard(MINI_APP_URL || '')
     );
   });
@@ -424,7 +419,7 @@ export function createBot(): Telegraf | null {
     const text = ctx.message.text?.trim() || '';
     if (text.startsWith('/')) return;
     await ctx.replyWithHTML(
-      `Ready for a real English conversation?\n\nTap <b>Start Speaking</b> below to jump in.`,
+      `Ready for a real English conversation?\n\nTap <b>Speak Now</b> below.`,
       buildStartKeyboard(MINI_APP_URL || '')
     );
   });
