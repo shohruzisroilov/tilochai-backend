@@ -222,6 +222,31 @@ export async function ensureDbSchema(): Promise<void> {
       CREATE INDEX IF NOT EXISTS idx_partner_listings_pending ON partner_listings(created_at DESC) WHERE status = 'pending';
       DROP INDEX IF EXISTS idx_partner_listings_status_active;
       DROP INDEX IF EXISTS idx_partner_listings_user;
+
+      CREATE TABLE IF NOT EXISTS friendships (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        requester_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        addressee_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        session_id UUID,
+        status VARCHAR(16) NOT NULL DEFAULT 'pending',
+        last_call_ping_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        CONSTRAINT friendships_requester_id_addressee_id_key UNIQUE (requester_id, addressee_id)
+      );
+      CREATE INDEX IF NOT EXISTS friendships_addressee_id_status_idx ON friendships(addressee_id, status);
+      CREATE INDEX IF NOT EXISTS friendships_requester_id_status_idx ON friendships(requester_id, status);
+
+      CREATE TABLE IF NOT EXISTS friend_messages (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        sender_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        receiver_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        body TEXT NOT NULL,
+        is_read BOOLEAN NOT NULL DEFAULT FALSE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS friend_messages_sender_id_receiver_id_created_at_idx ON friend_messages(sender_id, receiver_id, created_at);
+      CREATE INDEX IF NOT EXISTS friend_messages_receiver_id_is_read_idx ON friend_messages(receiver_id, is_read);
     `);
     try {
       await prisma.$executeRawUnsafe(

@@ -66,6 +66,10 @@ model User {
   cefrTests         CefrTest[]
   partnerListings   PartnerListing[]
   aiConversations   AiConversation[]
+  friendshipsSent     Friendship[]    @relation("FriendshipsSent")
+  friendshipsReceived Friendship[]    @relation("FriendshipsReceived")
+  friendMessagesSent  FriendMessage[] @relation("FriendMessagesSent")
+  friendMessagesRecv  FriendMessage[] @relation("FriendMessagesRecv")
   referrerUser      User?                @relation("ReferralTree", fields: [referredBy], references: [id])
   referredUsers     User[]               @relation("ReferralTree")
 
@@ -418,4 +422,39 @@ model PartnerListing {
   @@index([status, isActive, createdAt])
   @@index([userId])
   @@map("partner_listings")
+}
+
+model Friendship {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  requesterId    String    @map("requester_id") @db.Uuid
+  addresseeId    String    @map("addressee_id") @db.Uuid
+  sessionId      String?   @map("session_id") @db.Uuid
+  status         String    @default("pending") @db.VarChar(16)
+  lastCallPingAt DateTime? @map("last_call_ping_at") @db.Timestamptz()
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  requester User @relation("FriendshipsSent", fields: [requesterId], references: [id], onDelete: Cascade)
+  addressee User @relation("FriendshipsReceived", fields: [addresseeId], references: [id], onDelete: Cascade)
+
+  @@unique([requesterId, addresseeId])
+  @@index([addresseeId, status])
+  @@index([requesterId, status])
+  @@map("friendships")
+}
+
+model FriendMessage {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  senderId   String   @map("sender_id") @db.Uuid
+  receiverId String   @map("receiver_id") @db.Uuid
+  body       String   @db.Text
+  isRead     Boolean  @default(false) @map("is_read")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  sender   User @relation("FriendMessagesSent", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver User @relation("FriendMessagesRecv", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@index([senderId, receiverId, createdAt])
+  @@index([receiverId, isRead])
+  @@map("friend_messages")
 }

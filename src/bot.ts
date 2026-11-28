@@ -19,25 +19,25 @@ const LEVEL_CODE: Record<number, string> = { 1: 'A1', 2: 'A2', 3: 'B1', 4: 'B2',
 const MEDALS = ['1.', '2.', '3.'];
 
 const WELCOME_TEXT =
-  `<b>Tiloch - Inglizcha Speaking</b>\n\n` +
-  `So‘z yodlash yetarli emas - erkin gapirish uchun jonli amaliyot kerak.\n\n` +
-  `O‘z darajangizga mos suhbatdosh topib har kuni <b>15 daqiqa bepul</b> inglizcha gaplashing, doimiy sherik toping va qisqa videolar bilan eshitish ko‘nikmangizni kuchaytiring.`;
+  `<b>Your English deserves a real voice.</b>\n\n` +
+  `Memorizing words alone will not make you fluent - real conversations will.\n\n` +
+  `Match 1-on-1 with someone at your level (A1-C2) in seconds, find steady practice buddies on the board, or sharpen your ear with real-world English Shorts. <b>15 free minutes every day.</b>`;
 
 const HOW_IT_WORKS_TEXT =
-  `<b>Qanday ishlaydi?</b>\n\n` +
-  `1. Ilovani ochib ingliz tili darajangizni (A1-C2) tanlang.\n` +
-  `2. Darajangizga mos suhbatdosh bilan bir necha soniyada jonli ovozli bog‘laning (ayollar uchun faqat ayollar filtri ham bor).\n` +
-  `3. Shuningdek e'lonlar taxtasidan doimiy sherik toping yoki qisqa inglizcha videolarni tomosha qiling.\n\n` +
-  `Do‘st chaqirib har bir qo‘shilgan do‘st uchun <b>+15 bonus daqiqa</b> olishingiz mumkin.`;
+  `<b>How Tiloch works</b>\n\n` +
+  `1. Pick your current English level (A1-C2).\n` +
+  `2. Match in seconds for a live 1-on-1 voice call with guided topics (Women-only mode included).\n` +
+  `3. Browse the Partner Board for long-term buddies or watch Shorts to catch natural phrasing.\n\n` +
+  `Invite a friend to get <b>+15 bonus speaking minutes</b> whenever they join.`;
 
 function buildStartKeyboard(openUrl: string) {
   const rows: any[] = [];
   if (openUrl) {
-    rows.push([Markup.button.webApp('Boshlash / Open App', openUrl)]);
+    rows.push([Markup.button.webApp('Start Speaking', openUrl)]);
   }
   rows.push([
-    Markup.button.callback('Qanday ishlaydi', 'how_it_works'),
-    Markup.button.callback('Do‘st chaqirish', 'open_invite'),
+    Markup.button.callback('How it works', 'how_it_works'),
+    Markup.button.callback('Invite friends', 'open_invite'),
   ]);
   return Markup.inlineKeyboard(rows);
 }
@@ -171,21 +171,21 @@ export function createBot(): Telegraf | null {
     { command: 'help', description: 'Help & commands' },
   ]).catch(console.warn);
 
-  bot.telegram.setMyName('Tiloch - Inglizcha Speaking').catch(console.warn);
+  bot.telegram.setMyName('Tiloch - Speak English Live').catch(console.warn);
 
   bot.telegram.setMyDescription(
-    "Ingliz tili qoidalarini bilasiz, lekin gapirishga qiynalasizmi?\n\nTiloch orqali o'z darajangizdagi (A1-C2) haqiqiy suhbatdoshlarni bir necha soniyada toping va har kuni jonli ovozli muloqot bilan speaking qo'rquvini yenging.\n\nAyollar uchun faqat ayollar bilan gaplashish filtri ham mavjud."
+    "Know English grammar, but freeze when it's time to speak?\n\nTiloch pairs you 1-on-1 with real learners matched to your level (A1-C2) in seconds. No classrooms, no scripts - just live voice practice that turns quiet knowledge into real fluency.\n\nIncludes guided conversation topics, Women-only mode, Partner Board, and real-world English Shorts."
   ).catch(console.warn);
 
   bot.telegram.setMyShortDescription(
-    "Darajangizga mos suhbatdosh bilan har kuni jonli inglizcha gaplashing. Speaking qo'rquvini yengish uchun eng qulay joy."
+    "Know the words, freeze when speaking? Practice English live 1-on-1 with partners at your level (A1-C2)."
   ).catch(console.warn);
 
   if (MINI_APP_URL) {
     bot.telegram.setChatMenuButton({
       menuButton: {
         type: 'web_app',
-        text: 'Boshlash',
+        text: 'Speak Now',
         web_app: { url: MINI_APP_URL },
       },
     }).catch(console.warn);
@@ -229,7 +229,7 @@ export function createBot(): Telegraf | null {
     if (MINI_APP_URL) {
       ctx.setChatMenuButton({
         type: 'web_app',
-        text: 'Boshlash',
+        text: 'Speak Now',
         web_app: { url: openUrl }
       }).catch(console.warn);
     }
@@ -409,12 +409,12 @@ export function createBot(): Telegraf | null {
   bot.help((ctx) => {
     ctx.replyWithHTML(
       `${HOW_IT_WORKS_TEXT}\n\n` +
-      `<b>Buyruqlar / Commands:</b>\n` +
-      `/start - Ilovani ochish / Open app\n` +
-      `/top - Eng faollar / Leaderboard\n` +
-      `/invite - Do‘st chaqirish / Invite friends (+15 min)\n` +
-      `/mute - Eslatmalarni o‘chirish / Mute\n` +
-      `/unmute - Eslatmalarni yoqish / Unmute`,
+      `<b>Commands:</b>\n` +
+      `/start - Open Tiloch & start speaking\n` +
+      `/top - Active speakers leaderboard\n` +
+      `/invite - Invite friends (+15 bonus min)\n` +
+      `/mute - Turn off reminders\n` +
+      `/unmute - Turn on reminders`,
       buildStartKeyboard(MINI_APP_URL || '')
     );
   });
@@ -424,8 +424,7 @@ export function createBot(): Telegraf | null {
     const text = ctx.message.text?.trim() || '';
     if (text.startsWith('/')) return;
     await ctx.replyWithHTML(
-      `Ilovani ochish uchun pastdagi tugmani bosing.\n\n` +
-      `<i>Tap Open App below to get started.</i>`,
+      `Ready for a real English conversation?\n\nTap <b>Start Speaking</b> below to jump in.`,
       buildStartKeyboard(MINI_APP_URL || '')
     );
   });
