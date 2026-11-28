@@ -29,17 +29,17 @@ function displayName(row: { display_name?: string | null; username?: string | nu
  * Only targets users active within the last 7 days who haven't practiced today.
  * ───────────────────────────────────────────────────────── */
 const EVENING_PEAK_TEMPLATES = [
-  ({ name, levelName }: { name: string; levelName: string }) =>
-    `👥 <b>English partners are online now</b>\n\n` +
-    `Hey ${name}, find a partner at your level (<b>${levelName}</b>) for a quick 5-minute chat! 🎙`,
+  ({ name }: { name: string; levelName: string }) =>
+    `🎙 <b>People are speaking English right now</b>\n\n` +
+    `${name}, a 5-minute talk can change your day. Jump in?`,
 
   ({ name }: { name: string; levelName: string }) =>
-    `🎙 <b>Time for a quick speaking session?</b>\n\n` +
-    `Boost your English fluency tonight with a 5-minute conversation, ${name}. Consistent practice works best! 🚀`,
+    `💬 <b>Quick English chat tonight?</b>\n\n` +
+    `${name}, one short conversation beats hours of studying. Try it now.`,
 
   ({ name }: { name: string; levelName: string }) =>
-    `🇬🇧 <b>5-minute English practice</b>\n\n` +
-    `Hey ${name}, jump into a friendly talk before calling it a day! 💬`,
+    `👋 <b>5 minutes of real English</b>\n\n` +
+    `Hey ${name}, speak a little every day and watch it get easier.`,
 ];
 
 async function sendEveningPeak() {
@@ -94,16 +94,16 @@ async function sendEveningPeak() {
  * ───────────────────────────────────────────────────────── */
 const STREAK_TEMPLATES = [
   ({ name, streak, hoursLeft }: { name: string; streak: number; hoursLeft: number }) =>
-    `🔥 <b>Keep your ${streak}-day streak alive!</b>\n\n` +
-    `Hey ${name}, only <b>${hoursLeft}h left</b> today! Practice for just 3 minutes to keep your streak going 🎙`,
+    `🔥 <b>${streak} days in a row!</b>\n\n` +
+    `${name}, only ${hoursLeft}h left today. A 3-minute talk keeps your streak alive.`,
 
   ({ name, streak }: { name: string; streak: number; hoursLeft: number }) =>
-    `⚡️ <b>Don't lose your ${streak}-day streak!</b>\n\n` +
-    `${streak} days in a row is great dedication, ${name}. Have a quick chat before midnight to protect it! 👇`,
+    `⚡️ <b>Don't break your ${streak}-day streak</b>\n\n` +
+    `${name}, one quick chat before midnight and you keep going.`,
 
   ({ name, streak, hoursLeft }: { name: string; streak: number; hoursLeft: number }) =>
-    `⏳ <b>${hoursLeft}h left: save your ${streak}-day streak!</b>\n\n` +
-    `One short 3-minute talk protects your progress, ${name}. Don't break the chain! 🚀`,
+    `⏳ <b>${hoursLeft}h left - save your streak</b>\n\n` +
+    `${streak} days of speaking, ${name}. One more talk and you're safe.`,
 ];
 
 async function sendStreakReminders(hour: number) {
@@ -178,12 +178,12 @@ async function sendStreakReminders(hour: number) {
  * ───────────────────────────────────────────────────────── */
 const INACTIVE_TEMPLATES = [
   ({ name }: { name: string; days: number }) =>
-    `👋 <b>Ready to practice again, ${name}?</b>\n\n` +
-    `Even 3 minutes of speaking keeps your English fresh. Your free daily minutes are waiting! 🎙`,
+    `👋 <b>Miss speaking English, ${name}?</b>\n\n` +
+    `Even 3 minutes keeps your skills sharp. Your free minutes are waiting.`,
 
   ({ name }: { name: string; days: number }) =>
     `☕️ <b>Quick English break?</b>\n\n` +
-    `Hey ${name}, jump into a friendly 5-minute conversation whenever you're free today. Happy learning!`,
+    `${name}, one short conversation today is better than zero. Jump in whenever you're free.`,
 ];
 
 async function sendInactiveNudges() {
@@ -262,12 +262,12 @@ async function sendWeeklySummary() {
 
   for (const row of rankedRows) {
     const text =
-      `📊 <b>Your Weekly Speaking Recap</b>\n\n` +
-      `Great progress this week, <b>${displayName(row)}</b>:\n\n` +
-      `🎙 Sessions: <b>${row.sessions}</b>\n` +
-      `⏱ Practice time: <b>${formatTime(row.minutes)}</b>\n` +
+      `📊 <b>Your week in English</b>\n\n` +
+      `Nice work, <b>${displayName(row)}</b>!\n\n` +
+      `🎙 Talks: <b>${row.sessions}</b>\n` +
+      `⏱ Time: <b>${formatTime(row.minutes)}</b>\n` +
       (row.rank <= 10 ? `🏆 Rank: <b>#${row.rank}</b>\n\n` : `\n`) +
-      `Keep up the great momentum! 🚀`;
+      `Keep going - every conversation counts.`;
 
     if (await deliver({ id: row.id, telegramId: row.telegram_id }, text, {
       buttonText: '📊 Open App',
