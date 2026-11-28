@@ -24,6 +24,7 @@ import { leaderboardRoutes } from './routes/leaderboardRoutes.js';
 import { partnerListingRoutes } from './routes/partnerListingRoutes.js';
 import { videoRoutes } from './routes/videoRoutes.js';
 import aiPartnerRoutes from './routes/aiPartnerRoutes.js';
+import { groupRoomRoutes } from './routes/groupRoomRoutes.js';
 import { swaggerDocument, getSwaggerHtml } from './docs/swagger.js';
 
 const PORT = appConfig.port;
@@ -128,6 +129,7 @@ app.use(sessionRoutes);
 app.use(reviewRoutes);
 app.use(leaderboardRoutes);
 app.use('/listings', partnerListingRoutes);
+app.use('/group-rooms', groupRoomRoutes);
 app.use(videoRoutes);
 
 // IELTS and CEFR mock tests remain disabled

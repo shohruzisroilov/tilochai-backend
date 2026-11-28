@@ -66,8 +66,11 @@ model User {
   cefrTests         CefrTest[]
   partnerListings   PartnerListing[]
   aiConversations   AiConversation[]
-  referrerUser      User?                @relation("ReferralTree", fields: [referredBy], references: [id])
-  referredUsers     User[]               @relation("ReferralTree")
+  hostedGroupRooms  GroupRoom[]            @relation("GroupRoomHost")
+  groupParticipants GroupRoomParticipant[]
+  groupMessages     GroupRoomMessage[]
+  referrerUser      User?                  @relation("ReferralTree", fields: [referredBy], references: [id])
+  referredUsers     User[]                 @relation("ReferralTree")
 
   @@map("users")
 }
@@ -203,17 +206,19 @@ model Block {
 }
 
 model Report {
-  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  reporterId String?   @map("reporter_id") @db.Uuid
-  reportedId String?   @map("reported_id") @db.Uuid
-  sessionId  String?   @map("session_id") @db.Uuid
-  reason     String?   @db.VarChar(40)
-  status     String    @default("open") @db.VarChar(20)
-  createdAt  DateTime? @default(now()) @map("created_at")
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reporterId  String?   @map("reporter_id") @db.Uuid
+  reportedId  String?   @map("reported_id") @db.Uuid
+  sessionId   String?   @map("session_id") @db.Uuid
+  groupRoomId String?   @map("group_room_id") @db.Uuid
+  reason      String?   @db.VarChar(40)
+  status      String    @default("open") @db.VarChar(20)
+  createdAt   DateTime? @default(now()) @map("created_at")
 
-  reporter User?    @relation("Reporter", fields: [reporterId], references: [id], onDelete: SetNull)
-  reported User?    @relation("Reported", fields: [reportedId], references: [id], onDelete: SetNull)
-  session  Session? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  reporter  User?      @relation("Reporter", fields: [reporterId], references: [id], onDelete: SetNull)
+  reported  User?      @relation("Reported", fields: [reportedId], references: [id], onDelete: SetNull)
+  session   Session?   @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  groupRoom GroupRoom? @relation(fields: [groupRoomId], references: [id], onDelete: SetNull)
 
   // A PARTIAL unique index `reports_reporter_reported_session_key` on
   // (reporter_id, reported_id, session_id) WHERE all three are NOT NULL is created in
@@ -418,4 +423,68 @@ model PartnerListing {
   @@index([status, isActive, createdAt])
   @@index([userId])
   @@map("partner_listings")
+}
+
+model GroupRoom {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code                 String    @unique @db.VarChar(12)
+  title                String    @db.VarChar(80)
+  topicId              String    @default("free_talk") @map("topic_id") @db.VarChar(50)
+  levelBand            String    @default("all") @map("level_band") @db.VarChar(16)
+  maxParticipants      Int       @default(5) @map("max_participants") @db.SmallInt
+  womenOnly            Boolean   @default(false) @map("women_only")
+  hostId               String?   @map("host_id") @db.Uuid
+  livekitRoomName      String    @map("livekit_room_name") @db.VarChar(80)
+  currentPart          Int       @default(1) @map("current_part") @db.SmallInt
+  currentTopicId       String?   @map("current_topic_id") @db.VarChar(64)
+  currentQuestionIndex Int       @default(0) @map("current_question_index")
+  status               String    @default("active") @db.VarChar(16)
+  activeStartedAt      DateTime? @map("active_started_at")
+  startedAt            DateTime  @default(now()) @map("started_at")
+  endedAt              DateTime? @map("ended_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+
+  host         User?                  @relation("GroupRoomHost", fields: [hostId], references: [id], onDelete: SetNull)
+  participants GroupRoomParticipant[]
+  messages     GroupRoomMessage[]
+  reports      Report[]
+
+  @@index([status, createdAt])
+  @@index([hostId, status])
+  @@map("group_rooms")
+}
+
+model GroupRoomParticipant {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  roomId           String    @map("room_id") @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  role             String    @default("speaker") @db.VarChar(12)
+  status           String    @default("active") @db.VarChar(16)
+  isMutedByHost    Boolean   @default(false) @map("is_muted_by_host")
+  joinedAt         DateTime  @default(now()) @map("joined_at")
+  billingStartedAt DateTime? @map("billing_started_at")
+  leftAt           DateTime? @map("left_at")
+  minutesCounted   Boolean   @default(false) @map("minutes_counted")
+
+  room GroupRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([roomId, status])
+  @@index([userId, status])
+  @@index([userId, leftAt])
+  @@map("group_room_participants")
+}
+
+model GroupRoomMessage {
+  id       String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  roomId   String   @map("room_id") @db.Uuid
+  senderId String?  @map("sender_id") @db.Uuid
+  content  String
+  sentAt   DateTime @default(now()) @map("sent_at")
+
+  room   GroupRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  sender User?     @relation(fields: [senderId], references: [id], onDelete: SetNull)
+
+  @@index([roomId, sentAt])
+  @@map("group_room_messages")
 }

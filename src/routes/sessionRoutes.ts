@@ -7,29 +7,7 @@ import { prisma } from '../db/prisma.js';
 import { validateBody, validateParams, asyncHandler } from '../middleware/validate.js';
 import { writeLimiter } from '../middleware/rateLimit.js';
 import { bankSessionMinutes } from '../services/sessionAccounting.js';
-import { invalidateBanCache } from '../services/banCache.js';
-
-const REPORT_REASONS = ['inappropriate', 'harassment', 'spam', 'fake', 'other'];
-
-/** How many *different credible* people must report a user within 24h to auto-ban. */
-const AUTO_BAN_DISTINCT_REPORTERS = 3;
-
-/**
- * A reporter only counts towards the automatic ban if their account is not brand new
- * and has actually been used.
- *
- * The threshold used to count any three distinct reporter ids. Telegram accounts cost
- * nothing, so three throwaways that each got matched with a target once could remove
- * anyone from the product permanently, with no review and no appeal — and the people
- * most worth targeting that way are exactly the ones the women-only filter exists to
- * protect.
- *
- * Neither condition is hard for a real user to satisfy: anybody who has been here for
- * two days and held one conversation passes. Both are awkward for a farm of accounts
- * created to bury one person, because each account has to be aged and used first.
- */
-const CREDIBLE_REPORTER_MIN_AGE_HOURS = 48;
-const CREDIBLE_REPORTER_MIN_SESSIONS = 1;
+import { submitCredibleReport } from '../services/reportService.js';
 
 async function getPartnerId(sessionId: string, userId: string): Promise<string | null> {
   const session = await prisma.session.findFirst({
@@ -165,85 +143,30 @@ router.post('/session/:id/report', writeLimiter, validateParams(idParamSchema), 
   const userId = req.user!.userId;
   const { id } = req.params as { id: string };
   const body = (req.body as any) || {};
-  const reason = REPORT_REASONS.includes(body.reason) ? body.reason : 'other';
+  const reason = typeof body.reason === 'string' ? body.reason : 'other';
 
   const partnerId = await getPartnerId(id, userId);
   if (!partnerId) {
     return res.status(404).json({ error: 'Session not found' });
   }
 
-  // One report per (reporter, reported, session) — enforced by a partial unique index.
-  // A repeat call is a no-op rather than an error, so the client flow stays the same.
-  await prisma.report
-    .create({
-      data: {
-        reporterId: userId,
-        reportedId: partnerId,
-        sessionId: id,
-        reason,
-      },
-    })
-    .catch((err: any) => {
-      if (err?.code === 'P2002') return null;
-      throw err;
-    });
-
-  await prisma.block.upsert({
-    where: {
-      blockerId_blockedId: { blockerId: userId, blockedId: partnerId },
-    },
-    create: { blockerId: userId, blockedId: partnerId },
-    update: {},
-  });
-
-  // Count DISTINCT credible reporters, not rows: the threshold means "several
-  // different established people flagged this user", not "one person clicked N times"
-  // and not "three accounts made this morning agreed".
-  const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const rows = await prisma.$queryRaw<Array<{ reporters: number }>>`
-    SELECT COUNT(DISTINCT r.reporter_id)::int AS reporters
-      FROM reports r
-      JOIN users ru ON ru.id = r.reporter_id
-     WHERE r.reported_id = ${partnerId}::uuid
-       AND r.reporter_id IS NOT NULL
-       AND r.created_at >= ${dayAgo}
-       -- Someone already removed for abuse does not get to remove others.
-       AND ru.is_banned = false
-       AND ru.created_at <= now() - (${CREDIBLE_REPORTER_MIN_AGE_HOURS}::int * interval '1 hour')
-       AND (
-         SELECT COUNT(*) FROM sessions s
-          WHERE (s.user_a_id = ru.id OR s.user_b_id = ru.id)
-            AND s.status = 'ended'
-       ) >= ${CREDIBLE_REPORTER_MIN_SESSIONS}
-  `;
-  const distinctReporters = rows[0]?.reporters ?? 0;
-
-  if (distinctReporters >= AUTO_BAN_DISTINCT_REPORTERS) {
-    await prisma.user.update({
-      where: { id: partnerId },
-      data: { isBanned: true, isOnline: false },
-    });
-    // authMiddleware caches ban state for 30s; clear it so the suspension is immediate.
-    invalidateBanCache(partnerId);
-
-    // Cut the call short too. Without this the person being reported stayed in the
-    // room they were reported for until they chose to leave.
-    const io = getIO();
-    if (io) {
-      for (const s of io.sockets.sockets.values()) {
-        if ((s as any).userId === partnerId) {
-          s.emit('banned', {});
-          s.disconnect(true);
+  await submitCredibleReport({
+    reporterId: userId,
+    reportedId: partnerId,
+    reason,
+    sessionId: id,
+    onAutoBan: (bannedId) => {
+      const io = getIO();
+      if (io) {
+        for (const s of io.sockets.sockets.values()) {
+          if ((s as any).userId === bannedId) {
+            s.emit('banned', {});
+            s.disconnect(true);
+          }
         }
       }
-    }
-
-    // The reports stay `open` on purpose: an automatic suspension is a holding action,
-    // and a moderator still has to look at it in the admin panel.
-    console.warn(
-      `[Auto-Ban] User ${partnerId} suspended after ${distinctReporters} credible reporters in 24h — pending review`
-    );
-  }
+    },
+  });
 
   return res.json({ success: true, blocked: true });
 }));

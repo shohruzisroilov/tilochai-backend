@@ -2,7 +2,8 @@ import { Server, Socket } from 'socket.io';
 import { randomUUID } from 'crypto';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../db/prisma.js';
-import { createLiveKitTokens, deleteRoom } from './livekitService.js';
+import { createLiveKitTokens, deleteRoom, removeRoomParticipant } from './livekitService.js';
+import { cleanupStaleGroupRooms, leaveGroupRoom, updateGroupRoomTopic } from './groupRoomService.js';
 import { resetPingFatigue } from './notificationService.js';
 import { getSettingInt, getSettingIntSync } from './settingsService.js';
 import appConfig from '../config/env.js';
@@ -16,7 +17,9 @@ import { tashkentToday, dateToString } from '../utils/timezone.js';
 const MAX_MESSAGE_LENGTH = 4000;
 export const userSockets = new Map<string, string>();
 const disconnectTimers = new Map<string, NodeJS.Timeout>();
+const groupDisconnectTimers = new Map<string, NodeJS.Timeout>();
 const DISCONNECT_GRACE_MS = 5_000;
+const GROUP_DISCONNECT_GRACE_MS = 10_000;
 const privateRoomWaiters = new Map<string, { socket: CustomSocket; userId: string; createdAt: number }>();
 
 let matchingLock = false;
@@ -34,6 +37,7 @@ export interface CustomSocket extends Socket {
   blockedSet?: Set<string>;
   fallbackTimer?: NodeJS.Timeout;
   currentSessionId?: string;
+  currentGroupRoomId?: string;
 }
 
 // Imported from shared timezone utility — Tashkent-aware
@@ -136,6 +140,10 @@ export function initSocketIO(httpServer: HttpServer): Server {
       disconnectTimers.delete(userId);
       console.log(`User reconnected within grace period: userId=${userId}`);
     }
+    if (groupDisconnectTimers.has(userId)) {
+      clearTimeout(groupDisconnectTimers.get(userId)!);
+      groupDisconnectTimers.delete(userId);
+    }
 
     const existingSocketId = userSockets.get(userId);
     if (existingSocketId && existingSocketId !== socket.id) {
@@ -236,6 +244,81 @@ export function initSocketIO(httpServer: HttpServer): Server {
       socket.to(`session:${session_id}`).emit('speaking_topic_changed', { topic_id, part, question_index });
     });
 
+    // ─── Group Speaking Room Socket Events ──────────────────────────────────
+    socket.on('join_group_room', async ({ room_id }: { room_id: string }) => {
+      if (!room_id) return;
+      const membership = await prisma.groupRoomParticipant
+        .findFirst({
+          where: { roomId: room_id, userId, status: 'active' },
+          select: { id: true },
+        })
+        .catch(() => null);
+      if (!membership) return;
+
+      socket.join(`group:${room_id}`);
+      socket.currentGroupRoomId = room_id;
+    });
+
+    socket.on('leave_group_room', ({ room_id }: { room_id?: string }) => {
+      const target = room_id || socket.currentGroupRoomId;
+      if (target) {
+        socket.leave(`group:${target}`);
+        if (socket.currentGroupRoomId === target) {
+          socket.currentGroupRoomId = undefined;
+        }
+      }
+    });
+
+    socket.on('group_send_message', async ({ room_id, content }: { room_id: string; content: string }) => {
+      if (!room_id || !content?.trim()) return;
+      if (socket.currentGroupRoomId !== room_id || !socket.rooms.has(`group:${room_id}`)) return;
+
+      const trimmed = content.trim().slice(0, MAX_MESSAGE_LENGTH);
+      try {
+        const msg = await prisma.groupRoomMessage.create({
+          data: { roomId: room_id, senderId: userId, content: trimmed },
+          include: {
+            sender: { select: { id: true, displayName: true, username: true, avatarUrl: true } },
+          },
+        });
+
+        const roomSockets = await io.in(`group:${room_id}`).fetchSockets();
+        roomSockets.forEach((s) => {
+          const cs = s as unknown as CustomSocket;
+          cs.emit('group_message', {
+            id: msg.id,
+            sender_id: msg.senderId,
+            senderId: msg.senderId,
+            senderName: msg.sender?.displayName || msg.sender?.username || 'Speaker',
+            senderAvatarUrl: msg.sender?.avatarUrl || null,
+            content: msg.content,
+            sent_at: msg.sentAt,
+            sentAt: msg.sentAt,
+            is_own: cs.userId === userId,
+          });
+        });
+      } catch (err) {
+        console.error('Group message insert error:', err);
+      }
+    });
+
+    socket.on('group_change_topic', async ({ room_id, topic_id, part, question_index }: any) => {
+      if (!room_id || socket.currentGroupRoomId !== room_id || !socket.rooms.has(`group:${room_id}`)) return;
+      await updateGroupRoomTopic({
+        roomId: room_id,
+        userId,
+        part: Number(part) || 1,
+        topicId: topic_id || null,
+        questionIndex: Number(question_index) || 0,
+      }).catch(() => null);
+      socket.to(`group:${room_id}`).emit('group_topic_changed', {
+        room_id,
+        topic_id,
+        part,
+        question_index,
+      });
+    });
+
     socket.on('start_call', async ({ session_id }: { session_id: string }) => {
       if (!session_id) return;
 
@@ -298,6 +381,15 @@ export function initSocketIO(httpServer: HttpServer): Server {
       if (activeSession) {
         socket.emit('already_in_call', { sessionId: activeSession.id });
         return;
+      }
+
+      // Ensure any lingering group room membership is closed before 1-on-1 matching.
+      const lingeringGroup = await prisma.groupRoomParticipant.findMany({
+        where: { userId, status: 'active' },
+        select: { roomId: true },
+      }).catch(() => []);
+      for (const gp of lingeringGroup) {
+        await leaveGroupRoom({ roomId: gp.roomId, userId }).catch(() => {});
       }
 
       // Check daily limit (base free minutes + referral bonus minutes; 0 = unlimited):
@@ -403,6 +495,15 @@ export function initSocketIO(httpServer: HttpServer): Server {
         return;
       }
 
+      // Ensure any lingering group room membership is closed before 1-on-1 matching.
+      const lingeringGroup = await prisma.groupRoomParticipant.findMany({
+        where: { userId, status: 'active' },
+        select: { roomId: true },
+      }).catch(() => []);
+      for (const gp of lingeringGroup) {
+        await leaveGroupRoom({ roomId: gp.roomId, userId }).catch(() => {});
+      }
+
       const dailyLimit = getSettingIntSync('daily_free_minutes');
       if (!user.isPremium && dailyLimit > 0) {
         const todayStr = tashkentToday();
@@ -493,6 +594,30 @@ export function initSocketIO(httpServer: HttpServer): Server {
       }).catch(console.error);
 
       broadcastWaiting(io);
+
+      if (socket.currentGroupRoomId) {
+        const groupRoomId = socket.currentGroupRoomId;
+        const gTimer = setTimeout(async () => {
+          groupDisconnectTimers.delete(userId);
+          if (userSockets.has(userId)) return;
+          try {
+            const res = await leaveGroupRoom({ roomId: groupRoomId, userId });
+            if (res.closed) {
+              io.to(`group:${groupRoomId}`).emit('group_room_closed', {});
+            } else if (res.snapshot) {
+              io.to(`group:${groupRoomId}`).emit('group_room_updated', {
+                room: res.snapshot.room,
+                participants: res.snapshot.participants,
+                newHostId: res.newHostId,
+              });
+            }
+            io.emit('group_rooms_changed', {});
+          } catch (err) {
+            console.error('Group room disconnect cleanup error:', err);
+          }
+        }, GROUP_DISCONNECT_GRACE_MS);
+        groupDisconnectTimers.set(userId, gTimer);
+      }
 
       if (!socket.currentSessionId) {
         return;
@@ -651,6 +776,53 @@ function startDailyLimitSweeper(io: Server) {
         // 3. Batch bank minutes
         await bankSessionMinutes(endIds).catch(console.error);
       }
+
+      // Also enforce daily limit for active Group Speaking Room participants
+      if (dailyLimit > 0) {
+        const activeGroupParts = await prisma.groupRoomParticipant.findMany({
+          where: { status: 'active', billingStartedAt: { not: null } },
+          select: {
+            id: true,
+            roomId: true,
+            userId: true,
+            billingStartedAt: true,
+            room: { select: { livekitRoomName: true } },
+            user: { select: { id: true, dailyMinutes: true, dailyResetAt: true, bonusMinutes: true, isPremium: true } },
+          },
+        });
+
+        for (const gp of activeGroupParts) {
+          if (!gp.billingStartedAt || !gp.user) continue;
+          if (gp.user.isPremium) continue;
+          const resetStr = dateToString(gp.user.dailyResetAt) || '';
+          const usedToday = resetStr === todayStr ? (gp.user.dailyMinutes || 0) : 0;
+          const bonus = gp.user.bonusMinutes || 0;
+          const available = Math.max(0, dailyLimit - usedToday) + bonus;
+          const elapsedMins = (Date.now() - gp.billingStartedAt.getTime()) / 60000;
+
+          if (elapsedMins >= available) {
+            const leaveRes = await leaveGroupRoom({ roomId: gp.roomId, userId: gp.userId }).catch(() => null);
+            if (gp.room?.livekitRoomName) {
+              removeRoomParticipant(gp.room.livekitRoomName, gp.userId).catch(() => {});
+            }
+            const sockId = userSockets.get(gp.userId);
+            if (sockId) {
+              io.to(sockId).emit('group_kicked', { roomId: gp.roomId, reason: 'daily_limit' });
+              io.sockets.sockets.get(sockId)?.leave(`group:${gp.roomId}`);
+            }
+            if (leaveRes?.closed) {
+              io.to(`group:${gp.roomId}`).emit('group_room_closed', {});
+            } else if (leaveRes?.snapshot) {
+              io.to(`group:${gp.roomId}`).emit('group_room_updated', {
+                room: leaveRes.snapshot.room,
+                participants: leaveRes.snapshot.participants,
+                newHostId: leaveRes.newHostId,
+              });
+            }
+            io.emit('group_rooms_changed', {});
+          }
+        }
+      }
     } catch (err: any) {
       console.warn('[dailyLimitSweeper]', err?.message);
     }
@@ -700,6 +872,14 @@ function startStaleSessionSweeper(io: Server) {
           where: { id: { in: [sess.user_a_id, sess.user_b_id].filter(Boolean) } },
           data: { isOnline: false },
         }).catch(() => {});
+      }
+
+      const cleanedRooms = await cleanupStaleGroupRooms().catch(() => []);
+      if (cleanedRooms.length > 0) {
+        for (const rId of cleanedRooms) {
+          io.to(`group:${rId}`).emit('group_room_closed', {});
+        }
+        io.emit('group_rooms_changed', {});
       }
     } catch (err) {
       console.error('Stale session sweeper error:', err);

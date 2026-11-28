@@ -30,16 +30,27 @@ function shiftDayString(day: string, days: number): string {
 async function getUserStreak(userId: string) {
   try {
     const rows = await prisma.$queryRaw<Array<{ day: string; today: string }>>`
-      SELECT DISTINCT
-             to_char((s.ended_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent', 'YYYY-MM-DD') AS day,
-             to_char((now() AT TIME ZONE 'Asia/Tashkent'), 'YYYY-MM-DD') AS today
-       FROM sessions s
-       WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
-         AND s.status = 'ended'
-         AND s.ended_at IS NOT NULL
-         AND (s.minutes_counted = true OR EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) >= 30)
-       ORDER BY day DESC
-       LIMIT 180
+      SELECT day, to_char((now() AT TIME ZONE 'Asia/Tashkent'), 'YYYY-MM-DD') AS today
+      FROM (
+        SELECT DISTINCT
+               to_char((s.ended_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent', 'YYYY-MM-DD') AS day
+         FROM sessions s
+         WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
+           AND s.status = 'ended'
+           AND s.ended_at IS NOT NULL
+           AND (s.minutes_counted = true OR EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) >= 30)
+        UNION
+        SELECT DISTINCT
+               to_char((gp.left_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent', 'YYYY-MM-DD') AS day
+         FROM group_room_participants gp
+         WHERE gp.user_id = ${userId}::uuid
+           AND gp.status IN ('left', 'kicked')
+           AND gp.left_at IS NOT NULL
+           AND gp.billing_started_at IS NOT NULL
+           AND (gp.minutes_counted = true OR EXTRACT(EPOCH FROM (gp.left_at - gp.billing_started_at)) >= 30)
+      ) combined
+      ORDER BY day DESC
+      LIMIT 180
     `;
 
     const daysSet = new Set(rows.map((r) => r.day));
@@ -108,18 +119,44 @@ router.get('/me', async (req: Request, res: Response) => {
       }>>`
         SELECT
            (
-             SELECT COUNT(DISTINCT s.id)::int
-             FROM sessions s
-             WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
-               AND s.status = 'ended'
+             (
+               SELECT COUNT(DISTINCT s.id)::int
+               FROM sessions s
+               WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
+                 AND s.status = 'ended'
+             )
+             +
+             (
+               SELECT COUNT(DISTINCT gp.id)::int
+               FROM group_room_participants gp
+               WHERE gp.user_id = ${userId}::uuid
+                 AND gp.status IN ('left', 'kicked')
+                 AND gp.billing_started_at IS NOT NULL
+                 AND gp.left_at IS NOT NULL
+                 AND EXTRACT(EPOCH FROM (gp.left_at - gp.billing_started_at)) >= 30
+             )
            ) AS total_sessions,
            (
-             SELECT COALESCE(SUM(
-               LEAST(EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) / 60, 60)
-             ), 0)::int
-             FROM sessions s
-             WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
-               AND s.status = 'ended'
+             (
+               SELECT COALESCE(SUM(
+                 LEAST(EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) / 60, 60)
+               ), 0)::int
+               FROM sessions s
+               WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
+                 AND s.status = 'ended'
+             )
+             +
+             (
+               SELECT COALESCE(SUM(
+                 LEAST(EXTRACT(EPOCH FROM (gp.left_at - gp.billing_started_at)) / 60, 60)
+               ), 0)::int
+               FROM group_room_participants gp
+               WHERE gp.user_id = ${userId}::uuid
+                 AND gp.status IN ('left', 'kicked')
+                 AND gp.billing_started_at IS NOT NULL
+                 AND gp.left_at IS NOT NULL
+                 AND EXTRACT(EPOCH FROM (gp.left_at - gp.billing_started_at)) >= 30
+             )
            ) AS total_minutes,
            (
              SELECT COUNT(DISTINCT CASE WHEN s.user_a_id = ${userId}::uuid THEN s.user_b_id ELSE s.user_a_id END)::int
@@ -146,21 +183,38 @@ router.get('/me', async (req: Request, res: Response) => {
     let recentSessionsRows: Array<any> = [];
     try {
       recentSessionsRows = await prisma.$queryRaw<Array<any>>`
-        SELECT
-           s.id, s.status, s.started_at, s.ended_at, s.kind,
-           CASE WHEN s.user_a_id = ${userId}::uuid THEN COALESCE(NULLIF(ub.display_name, ''), NULLIF(ub.username, ''), 'Speaking Partner') ELSE COALESCE(NULLIF(ua.display_name, ''), NULLIF(ua.username, ''), 'Speaking Partner') END AS partner_name,
-           CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.avatar_url   ELSE ua.avatar_url   END AS partner_avatar_url,
-           CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.native_lang  ELSE ua.native_lang  END AS partner_native_lang,
-           CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.learning_lang ELSE ua.learning_lang END AS partner_learning_lang,
-           CASE WHEN s.user_a_id = ${userId}::uuid THEN COALESCE(ub.is_premium, false) ELSE COALESCE(ua.is_premium, false) END AS partner_is_premium
-         FROM sessions s
-         LEFT JOIN users ua ON ua.id = s.user_a_id
-         LEFT JOIN users ub ON ub.id = s.user_b_id
-         WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
-           AND s.status = 'ended'
-           AND s.kind <> 'ai'
-         ORDER BY s.ended_at DESC
-         LIMIT 10
+        SELECT * FROM (
+          SELECT
+             s.id, s.status, s.started_at, s.ended_at, s.kind,
+             CASE WHEN s.user_a_id = ${userId}::uuid THEN COALESCE(NULLIF(ub.display_name, ''), NULLIF(ub.username, ''), 'Speaking Partner') ELSE COALESCE(NULLIF(ua.display_name, ''), NULLIF(ua.username, ''), 'Speaking Partner') END AS partner_name,
+             CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.avatar_url   ELSE ua.avatar_url   END AS partner_avatar_url,
+             CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.native_lang  ELSE ua.native_lang  END AS partner_native_lang,
+             CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.learning_lang ELSE ua.learning_lang END AS partner_learning_lang,
+             CASE WHEN s.user_a_id = ${userId}::uuid THEN COALESCE(ub.is_premium, false) ELSE COALESCE(ua.is_premium, false) END AS partner_is_premium
+           FROM sessions s
+           LEFT JOIN users ua ON ua.id = s.user_a_id
+           LEFT JOIN users ub ON ub.id = s.user_b_id
+           WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
+             AND s.status = 'ended'
+             AND s.kind <> 'ai'
+          UNION ALL
+          SELECT
+             gp.id, gp.status, gp.billing_started_at AS started_at, gp.left_at AS ended_at, 'group'::varchar AS kind,
+             gr.title AS partner_name,
+             NULL::text AS partner_avatar_url,
+             'en'::varchar AS partner_native_lang,
+             'en'::varchar AS partner_learning_lang,
+             false AS partner_is_premium
+           FROM group_room_participants gp
+           JOIN group_rooms gr ON gr.id = gp.room_id
+           WHERE gp.user_id = ${userId}::uuid
+             AND gp.status IN ('left', 'kicked')
+             AND gp.billing_started_at IS NOT NULL
+             AND gp.left_at IS NOT NULL
+             AND EXTRACT(EPOCH FROM (gp.left_at - gp.billing_started_at)) >= 30
+        ) recent
+        ORDER BY ended_at DESC
+        LIMIT 10
       `;
     } catch (e: any) {
       console.warn('[User] /me recentSessions query failed:', e?.message);
@@ -194,34 +248,44 @@ router.get('/stats/activity', validateQuery(activityQuerySchema), async (req: Re
     const query = req.query as { range?: 'week' | 'month' | 'all' };
     const range = query.range || 'week';
 
-    const minutesExpr = Prisma.raw(`LEAST(EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) / 60, 60)`);
+    const minutesExpr = Prisma.raw(`LEAST(EXTRACT(EPOCH FROM (a.ended_at - a.started_at)) / 60, 60)`);
+    const activitySubquery = Prisma.raw(`
+      (
+        SELECT s.id, s.started_at, s.ended_at
+          FROM sessions s
+         WHERE (s.user_a_id = $1::uuid OR s.user_b_id = $1::uuid)
+           AND s.status = 'ended'
+           AND s.ended_at IS NOT NULL
+           AND s.started_at IS NOT NULL
+        UNION ALL
+        SELECT gp.id, gp.billing_started_at AS started_at, gp.left_at AS ended_at
+          FROM group_room_participants gp
+         WHERE gp.user_id = $1::uuid
+           AND gp.status IN ('left', 'kicked')
+           AND gp.billing_started_at IS NOT NULL
+           AND gp.left_at IS NOT NULL
+           AND EXTRACT(EPOCH FROM (gp.left_at - gp.billing_started_at)) >= 30
+      )
+    `);
 
     if (range === 'all') {
       const rows = await prisma.$queryRaw<Array<{ key: string; minutes: number; sessions: number }>>`
         WITH bounds AS (
            SELECT
              date_trunc('month', COALESCE(
-               MIN(((s.ended_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent')),
+               MIN(((a.ended_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent')),
                (now() AT TIME ZONE 'Asia/Tashkent')
              )) AS start_m,
              date_trunc('month', (now() AT TIME ZONE 'Asia/Tashkent')) AS end_m
-           FROM sessions s
-           WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
-             AND s.status = 'ended'
-             AND s.ended_at IS NOT NULL
-             AND s.started_at IS NOT NULL
+           FROM ${activitySubquery} a
          )
          SELECT to_char(d.month, 'YYYY-MM') AS key,
            COALESCE(SUM(${minutesExpr}), 0)::int AS minutes,
-           COUNT(s.id)::int AS sessions
+           COUNT(a.id)::int AS sessions
          FROM bounds b,
            generate_series(b.start_m, b.end_m, interval '1 month') AS d(month)
-         LEFT JOIN sessions s
-           ON (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
-           AND s.status = 'ended'
-           AND s.ended_at IS NOT NULL
-           AND s.started_at IS NOT NULL
-           AND date_trunc('month', ((s.ended_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent')) = d.month
+         LEFT JOIN ${activitySubquery} a
+           ON date_trunc('month', ((a.ended_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent')) = d.month
          GROUP BY d.month
          ORDER BY d.month
       `;
@@ -232,18 +296,14 @@ router.get('/stats/activity', validateQuery(activityQuerySchema), async (req: Re
     const rows = await prisma.$queryRaw<Array<{ key: string; minutes: number; sessions: number }>>`
       SELECT to_char(d.day, 'YYYY-MM-DD') AS key,
          COALESCE(SUM(${minutesExpr}), 0)::int AS minutes,
-         COUNT(s.id)::int AS sessions
+         COUNT(a.id)::int AS sessions
        FROM generate_series(
          (now() AT TIME ZONE 'Asia/Tashkent')::date - (${days}::int - 1) * interval '1 day',
          (now() AT TIME ZONE 'Asia/Tashkent')::date,
          interval '1 day'
        ) AS d(day)
-       LEFT JOIN sessions s
-         ON (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
-         AND s.status = 'ended'
-         AND s.ended_at IS NOT NULL
-         AND s.started_at IS NOT NULL
-         AND ((s.ended_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent')::date = d.day::date
+       LEFT JOIN ${activitySubquery} a
+         ON ((a.ended_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent')::date = d.day::date
        GROUP BY d.day
        ORDER BY d.day
     `;
