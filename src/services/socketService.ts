@@ -300,9 +300,9 @@ export function initSocketIO(httpServer: HttpServer): Server {
         return;
       }
 
-      // Check daily limit (base free minutes + referral bonus minutes):
+      // Check daily limit (base free minutes + referral bonus minutes; 0 = unlimited):
       const dailyLimit = getSettingIntSync('daily_free_minutes');
-      if (!user.isPremium) {
+      if (!user.isPremium && dailyLimit > 0) {
         const todayStr = tashkentToday();
         const resetStr = dateToString(user.dailyResetAt) || '';
         const usedToday = resetStr === todayStr ? (user.dailyMinutes || 0) : 0;
@@ -404,7 +404,7 @@ export function initSocketIO(httpServer: HttpServer): Server {
       }
 
       const dailyLimit = getSettingIntSync('daily_free_minutes');
-      if (!user.isPremium) {
+      if (!user.isPremium && dailyLimit > 0) {
         const todayStr = tashkentToday();
         const resetStr = dateToString(user.dailyResetAt) || '';
         const usedToday = resetStr === todayStr ? (user.dailyMinutes || 0) : 0;
@@ -603,7 +603,7 @@ function startDailyLimitSweeper(io: Server) {
 
         const checkLimit = (u: any) => {
           if (!u) return false;
-          if (u.isPremium) return false;
+          if (u.isPremium || dailyLimit <= 0) return false;
           const resetStr = dateToString(u.dailyResetAt) || '';
           const usedToday = resetStr === todayStr ? (u.dailyMinutes || 0) : 0;
           const bonus = u.bonusMinutes || 0;

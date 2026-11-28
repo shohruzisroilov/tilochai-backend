@@ -344,6 +344,24 @@ export async function ensureDbSchema(): Promise<void> {
       ALTER TABLE users ADD COLUMN IF NOT EXISTS bonus_minutes INT DEFAULT 0;
     `);
 
+    // Ensure daily_free_minutes defaults to 15 and migrate stale '0' (which used to
+    // mean "unlimited" in 023_daily_limit_setting.sql) or '10' (from 030_premium_paywall.sql)
+    // once using a marker key so any intentional admin change later is preserved.
+    await runScript('daily free minutes default 15', `
+      INSERT INTO app_settings (key, value, updated_at)
+      VALUES ('daily_free_minutes', '15', NOW())
+      ON CONFLICT (key) DO NOTHING;
+
+      UPDATE app_settings SET value = '15', updated_at = NOW()
+       WHERE key = 'daily_free_minutes'
+         AND value IN ('0', '10')
+         AND NOT EXISTS (SELECT 1 FROM app_settings WHERE key = 'daily_free_minutes_migrated_15');
+
+      INSERT INTO app_settings (key, value, updated_at)
+      VALUES ('daily_free_minutes_migrated_15', '1', NOW())
+      ON CONFLICT (key) DO NOTHING;
+    `);
+
     clearSettingsCache();
     console.log('[DB] Schema auto-migration checked successfully');
   } catch (err: any) {

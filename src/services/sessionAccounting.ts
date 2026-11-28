@@ -1,5 +1,6 @@
 import { prisma } from '../db/prisma.js';
 import { MAX_COUNTED_MINUTES, MIN_COUNTED_SECONDS } from './sessionDuration.js';
+import { getSettingIntSync } from './settingsService.js';
 
 /**
  * Banks a finished session's minutes against each participant's daily allowance.
@@ -17,6 +18,8 @@ import { MAX_COUNTED_MINUTES, MIN_COUNTED_SECONDS } from './sessionDuration.js';
 export async function bankSessionMinutes(sessionIds: string[]): Promise<number> {
   const ids = sessionIds.filter(Boolean);
   if (!ids.length) return 0;
+
+  const dailyLimit = Math.max(getSettingIntSync('daily_free_minutes'), 0);
 
   // One statement, so the read of minutes_counted and the write cannot interleave.
   //
@@ -60,14 +63,17 @@ export async function bankSessionMinutes(sessionIds: string[]): Promise<number> 
                  THEN t.minutes
                ELSE COALESCE(u.daily_minutes, 0) + t.minutes
              END,
-             bonus_minutes = GREATEST(
-               0,
-               COALESCE(u.bonus_minutes, 0) - GREATEST(
+             bonus_minutes = CASE
+               WHEN ${dailyLimit} <= 0 THEN COALESCE(u.bonus_minutes, 0)
+               ELSE GREATEST(
                  0,
-                 (CASE WHEN u.daily_reset_at IS DISTINCT FROM (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tashkent')::date THEN 0 ELSE COALESCE(u.daily_minutes, 0) END + t.minutes)
-                 - GREATEST(15, CASE WHEN u.daily_reset_at IS DISTINCT FROM (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tashkent')::date THEN 0 ELSE COALESCE(u.daily_minutes, 0) END)
+                 COALESCE(u.bonus_minutes, 0) - GREATEST(
+                   0,
+                   (CASE WHEN u.daily_reset_at IS DISTINCT FROM (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tashkent')::date THEN 0 ELSE COALESCE(u.daily_minutes, 0) END + t.minutes)
+                   - GREATEST(${dailyLimit}, CASE WHEN u.daily_reset_at IS DISTINCT FROM (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tashkent')::date THEN 0 ELSE COALESCE(u.daily_minutes, 0) END)
+                 )
                )
-             ),
+             END,
              daily_reset_at = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tashkent')::date
         FROM totals t
        WHERE u.id = t.user_id

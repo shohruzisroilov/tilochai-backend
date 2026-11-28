@@ -26,6 +26,7 @@ export function sanitizeUser(user: any) {
   }
 
   const DAILY_FREE_MINUTES = getSettingIntSync('daily_free_minutes');
+  const isUnlimited = isPremiumActive || DAILY_FREE_MINUTES <= 0;
   const usedToday = resetStr === todayStr ? (user.dailyMinutes || user.daily_minutes || 0) : 0;
   const bonusMinutes = (user as any).bonusMinutes || (user as any).bonus_minutes || 0;
   const availableMinutes = Math.max(0, DAILY_FREE_MINUTES - usedToday) + bonusMinutes;
@@ -45,7 +46,7 @@ export function sanitizeUser(user: any) {
     dailyMinutes: usedToday,
     dailyLimit: DAILY_FREE_MINUTES,
     bonusMinutes,
-    availableMinutes: isPremiumActive ? Infinity : availableMinutes,
+    availableMinutes: isUnlimited ? Infinity : availableMinutes,
     primeTimeHour: getSettingIntSync('prime_time_hour'),
     premiumUntil: untilDate,
     referralCode: user.referralCode || user.referral_code || null,

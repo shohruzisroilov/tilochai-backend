@@ -10,6 +10,7 @@ import {
   getWeeklyTopReferrers,
   getUserWeeklyReferralStats,
 } from '../services/referralService.js';
+import { getSettingIntSync } from '../services/settingsService.js';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../db/prisma.js';
 import { validateBody, validateQuery } from '../middleware/validate.js';
@@ -284,7 +285,11 @@ router.get('/invite', async (req: Request, res: Response) => {
     const resetStr = dateToString(user.dailyResetAt) || '';
     const usedToday = resetStr === todayStr ? (user.dailyMinutes || 0) : 0;
     const bonusMinutes = user.bonusMinutes || 0;
-    const availableMinutes = Math.max(0, 15 - usedToday) + bonusMinutes;
+    const dailyFreeMinutes = getSettingIntSync('daily_free_minutes');
+    const isUnlimited = Boolean(user.isPremium) || dailyFreeMinutes <= 0;
+    const availableMinutes = isUnlimited
+      ? Infinity
+      : Math.max(0, dailyFreeMinutes - usedToday) + bonusMinutes;
 
     return res.json({
       referralCode: code,
@@ -292,7 +297,7 @@ router.get('/invite', async (req: Request, res: Response) => {
       referralCount: user.referralCount || 0,
       bonusMinutes,
       availableMinutes,
-      dailyFreeMinutes: 15,
+      dailyFreeMinutes,
       minutesPerReferral: MINUTES_PER_REFERRAL,
       daysPerReferral: DAYS_PER_REFERRAL,
       isPremium: user.isPremium || false,

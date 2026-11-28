@@ -135,11 +135,13 @@ function callerId(req: Request): string | null {
  */
 async function limitReached(dbUser: any): Promise<boolean> {
   if (!dbUser || dbUser.isPremium) return false;
+  const dailyLimit = getSettingIntSync('daily_free_minutes');
+  if (dailyLimit <= 0) return false;
   const todayStr = tashkentToday();
   const resetStr = getDailyResetDateString(dbUser.dailyResetAt);
   const usedMinutes = resetStr === todayStr ? (dbUser.dailyMinutes || 0) : 0;
   const bonusMinutes = dbUser.bonusMinutes || 0;
-  const available = Math.max(0, getSettingIntSync('daily_free_minutes') - usedMinutes) + bonusMinutes;
+  const available = Math.max(0, dailyLimit - usedMinutes) + bonusMinutes;
   return available <= 0;
 }
 
