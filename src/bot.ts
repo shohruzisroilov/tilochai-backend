@@ -19,16 +19,15 @@ const LEVEL_CODE: Record<number, string> = { 1: 'A1', 2: 'A2', 3: 'B1', 4: 'B2',
 const MEDALS = ['1.', '2.', '3.'];
 
 const WELCOME_TEXT =
-  `<b>Tiloch - English Speaking Practice</b>\n\n` +
-  `Darajangizga mos haqiqiy suhbatdoshlar bilan 1-ga-1 jonli inglizcha muloqot, sheriklar taxtasi va subtitrli qisqa inglizcha videolar.\n\n` +
-  `Har kuni <b>15 daqiqa bepul</b> - alohida ilova yuklash shart emas.\n` +
-  `<i>Live 1-on-1 speaking practice, partner board &amp; English Shorts inside Telegram.</i>`;
+  `<b>Tiloch - Inglizcha Speaking</b>\n\n` +
+  `So‘z yodlash yetarli emas - erkin gapirish uchun jonli amaliyot kerak.\n\n` +
+  `O‘z darajangizga mos suhbatdosh topib har kuni <b>15 daqiqa bepul</b> inglizcha gaplashing, doimiy sherik toping va qisqa videolar bilan eshitish ko‘nikmangizni kuchaytiring.`;
 
 const HOW_IT_WORKS_TEXT =
-  `<b>Qanday ishlaydi</b>\n\n` +
+  `<b>Qanday ishlaydi?</b>\n\n` +
   `1. Ilovani ochib ingliz tili darajangizni (A1-C2) tanlang.\n` +
-  `2. <b>Find a partner</b> orqali mos suhbatdosh bilan jonli ovozli gaplashing (ayollar uchun faqat ayollar filtri bor).\n` +
-  `3. Yoki <b>Shorts</b> bo‘limida subtitrlari yoqilgan qisqa inglizcha videolarni tomosha qiling.\n\n` +
+  `2. Darajangizga mos suhbatdosh bilan bir necha soniyada jonli ovozli bog‘laning (ayollar uchun faqat ayollar filtri ham bor).\n` +
+  `3. Shuningdek e'lonlar taxtasidan doimiy sherik toping yoki qisqa inglizcha videolarni tomosha qiling.\n\n` +
   `Do‘st chaqirib har bir qo‘shilgan do‘st uchun <b>+15 bonus daqiqa</b> olishingiz mumkin.`;
 
 function buildStartKeyboard(openUrl: string) {
@@ -172,14 +171,14 @@ export function createBot(): Telegraf | null {
     { command: 'help', description: 'Help & commands' },
   ]).catch(console.warn);
 
-  bot.telegram.setMyName('Tiloch - English Speaking Practice').catch(console.warn);
+  bot.telegram.setMyName('Tiloch - Inglizcha Speaking').catch(console.warn);
 
   bot.telegram.setMyDescription(
-    'Practice spoken English 1-on-1 with partners matched to your level (A1-C2), find partners on the board, and watch English Shorts with captions. 15 free minutes every day inside Telegram.'
+    "Ingliz tili qoidalarini bilasiz, lekin gapirishga qiynalasizmi?\n\nTiloch orqali o'z darajangizdagi (A1-C2) haqiqiy suhbatdoshlarni bir necha soniyada toping va har kuni jonli ovozli muloqot bilan speaking qo'rquvini yenging.\n\nAyollar uchun faqat ayollar bilan gaplashish filtri ham mavjud."
   ).catch(console.warn);
 
   bot.telegram.setMyShortDescription(
-    'Practice English 1-on-1 with real partners & captioned Shorts. 15 free mins daily inside Telegram.'
+    "Darajangizga mos suhbatdosh bilan har kuni jonli inglizcha gaplashing. Speaking qo'rquvini yengish uchun eng qulay joy."
   ).catch(console.warn);
 
   if (MINI_APP_URL) {
