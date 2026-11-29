@@ -39,6 +39,52 @@ export function emitToUser(userId: string, event: string, payload: unknown): boo
   return true;
 }
 
+export function getLobbySocketState(excludeUserId: string): {
+  waitingIds: string[];
+  onlineIds: string[];
+} {
+  const waitingIds: string[] = [];
+  const onlineIds: string[] = [];
+  if (!_io) return { waitingIds, onlineIds };
+
+  const seen = new Set<string>();
+  for (const s of _io.sockets.sockets.values()) {
+    const cs = s as CustomSocket;
+    const uid = cs.userId;
+    if (!uid || uid === excludeUserId || seen.has(uid) || cs.currentSessionId) continue;
+    seen.add(uid);
+    if (cs.isWaiting) waitingIds.push(uid);
+    else onlineIds.push(uid);
+  }
+  return { waitingIds, onlineIds };
+}
+
+export async function tryPairWaitingPartner(callerId: string, targetId: string): Promise<boolean> {
+  if (!_io || callerId === targetId) return false;
+  const targetSid = userSockets.get(targetId);
+  if (!targetSid) return false;
+  const targetSock = _io.sockets.sockets.get(targetSid) as CustomSocket | undefined;
+  if (!targetSock || !targetSock.isWaiting || targetSock.currentSessionId) return false;
+
+  const callerSid = userSockets.get(callerId);
+  const callerSock = callerSid ? (_io.sockets.sockets.get(callerSid) as CustomSocket | undefined) : undefined;
+  if (callerSock?.currentSessionId) return false;
+
+  if (targetSock.blockedSet?.has(callerId) || callerSock?.blockedSet?.has(targetId)) {
+    return false;
+  }
+
+  targetSock.isWaiting = false;
+  if (targetSock.fallbackTimer) clearTimeout(targetSock.fallbackTimer);
+  if (callerSock) {
+    callerSock.isWaiting = false;
+    if (callerSock.fallbackTimer) clearTimeout(callerSock.fallbackTimer);
+  }
+
+  await pairUsers(_io, callerId, targetId);
+  return true;
+}
+
 async function notifyFriendsPresence(userId: string, online: boolean): Promise<void> {
   if (!_io) return;
   const rows = await prisma.friendship.findMany({
