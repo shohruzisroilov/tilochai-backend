@@ -420,11 +420,17 @@ export function initSocketIO(httpServer: HttpServer): Server {
 
       const rawPref = payload?.partnerPref;
       const partnerPref = (user.gender === 'female' && rawPref === 'female') ? 'female' : 'any';
+      const rawMin = Number(payload?.minLevel);
+      const rawMax = Number(payload?.maxLevel);
+      const minLevel = Number.isInteger(rawMin) && rawMin >= 1 && rawMin <= 6 ? rawMin : 1;
+      const maxLevel = Number.isInteger(rawMax) && rawMax >= minLevel && rawMax <= 6 ? rawMax : 6;
 
       socket.isWaiting = true;
       socket.matchingUser = {
         ...user,
         partnerPref,
+        minLevel,
+        maxLevel,
         recentPartnerIds,
         waitingSince: Date.now(),
       };
