@@ -41,6 +41,7 @@ export function sanitizeUser(user: any) {
     learningLang: user.learningLang || user.learning_lang,
     level: user.level,
     gender: user.gender || null,
+    bio: user.bio || null,
     isOnline: user.isOnline ?? user.is_online ?? false,
     isPremium: isPremiumActive,
     dailyMinutes: usedToday,

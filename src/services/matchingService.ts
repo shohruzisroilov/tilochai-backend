@@ -2,6 +2,8 @@ export interface SocketUserPref {
   gender?: string | null;
   partnerPref?: string | null;
   level?: number;
+  minLevel?: number;
+  maxLevel?: number;
   learningLang?: string | null;
   nativeLang?: string | null;
   /** Premium is sold partly on reaching a partner sooner; see byPremiumFirst. */
@@ -56,8 +58,18 @@ export function isRecentPartner<T extends MatchableSocket>(a: T, b: T): boolean 
   );
 }
 
+export function levelCompatible<T extends MatchableSocket>(a: T, b: T): boolean {
+  const lvlA = a.matchingUser?.level ?? 3;
+  const lvlB = b.matchingUser?.level ?? 3;
+  const minA = a.matchingUser?.minLevel ?? 1;
+  const maxA = a.matchingUser?.maxLevel ?? 6;
+  const minB = b.matchingUser?.minLevel ?? 1;
+  const maxB = b.matchingUser?.maxLevel ?? 6;
+  return lvlB >= minA && lvlB <= maxA && lvlA >= minB && lvlA <= maxB;
+}
+
 export function canPair<T extends MatchableSocket>(a: T, b: T): boolean {
-  return !isBlockedPair(a, b) && genderCompatible(a, b);
+  return !isBlockedPair(a, b) && genderCompatible(a, b) && levelCompatible(a, b);
 }
 
 /**
