@@ -322,6 +322,7 @@ const updateMeSchema = z.object({
   learningLang: z.string().optional(),
   level: z.number().int().min(1).max(6).optional(),
   gender: z.string().nullable().optional(),
+  bio: z.string().max(80).nullable().optional(),
 });
 
 router.put('/me', validateBody(updateMeSchema), async (req: Request, res: Response) => {
@@ -332,6 +333,8 @@ router.put('/me', validateBody(updateMeSchema), async (req: Request, res: Respon
 
     const hasGender = Object.prototype.hasOwnProperty.call(body, 'gender');
     const gender = hasGender && body.gender !== '' ? (body.gender ?? null) : null;
+    const hasBio = Object.prototype.hasOwnProperty.call(body, 'bio');
+    const bio = hasBio ? (typeof body.bio === 'string' && body.bio.trim() ? body.bio.trim().slice(0, 80) : null) : undefined;
 
     const errors: string[] = [];
     if (nativeLang && !VALID_LANGS.includes(nativeLang)) errors.push('Invalid nativeLang');
@@ -353,6 +356,7 @@ router.put('/me', validateBody(updateMeSchema), async (req: Request, res: Respon
     if (learningLang) updateData.learningLang = learningLang;
     if (level) updateData.level = Number(level);
     if (hasGender) updateData.gender = gender;
+    if (hasBio) updateData.bio = bio;
 
     const updatedUser = await prisma.user.update({
       where: { id: userId },
