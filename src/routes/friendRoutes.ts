@@ -482,7 +482,7 @@ friendRoutes.post('/friends/:friendUserId/messages', writeLimiter, validateParam
   return res.status(201).json({ message: msg });
 }));
 
-// POST /friends/:friendUserId/call-invite — create a private room & ring a speaking friend
+// POST /friends/:friendUserId/call-invite — create a private room & ring an ONLINE speaking friend inside the app
 friendRoutes.post('/friends/:friendUserId/call-invite', writeLimiter, validateParams(friendUserParam), asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const { friendUserId } = req.params as { friendUserId: string };
@@ -491,11 +491,18 @@ friendRoutes.post('/friends/:friendUserId/call-invite', writeLimiter, validatePa
     findAcceptedFriendship(userId, friendUserId),
     isBlockedBetween(userId, friendUserId),
     prisma.user.findUnique({ where: { id: userId }, select: { displayName: true, username: true, avatarUrl: true, level: true } }),
-    prisma.user.findUnique({ where: { id: friendUserId }, select: { id: true, telegramId: true, botBlocked: true } }),
+    prisma.user.findUnique({ where: { id: friendUserId }, select: { id: true } }),
   ]);
 
   if (!friendship) return res.status(403).json({ error: 'Not speaking friends yet' });
   if (blocked || !receiver) return res.status(403).json({ error: 'Cannot invite this user' });
+
+  if (!isUserSocketOnline(friendUserId)) {
+    return res.status(409).json({
+      error: 'Friend is offline right now. Send a message instead!',
+      offline: true,
+    });
+  }
 
   const cooldown = canSendCallInvite(friendship.lastCallPingAt);
   if (!cooldown.ok) {
@@ -522,19 +529,22 @@ friendRoutes.post('/friends/:friendUserId/call-invite', writeLimiter, validatePa
     },
   });
 
-  if (receiver.telegramId && !receiver.botBlocked) {
-    deliver(
-      { id: receiver.id, telegramId: receiver.telegramId },
-      `🎙 <b>${escapeHtml(senderName)}</b> is inviting you to an English call right now!`,
-      {
-        url: buildMiniAppLink(`room_${roomCode}`),
-        buttonText: '🎙 Join Call',
-        counts: false,
-      }
-    ).catch(() => {});
-  }
-
   return res.json({ roomCode });
+}));
+
+// POST /friends/:friendUserId/call-decline — notify caller in-app when friend declines
+friendRoutes.post('/friends/:friendUserId/call-decline', writeLimiter, validateParams(friendUserParam), asyncHandler(async (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  const { friendUserId } = req.params as { friendUserId: string };
+
+  const me = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { displayName: true, username: true },
+  });
+  const byName = me?.displayName || me?.username || 'Your friend';
+  emitToUser(friendUserId, 'friend_call_declined', { userId, byName });
+
+  return res.json({ ok: true });
 }));
 
 export default friendRoutes;

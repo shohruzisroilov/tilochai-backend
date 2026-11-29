@@ -39,6 +39,21 @@ export function emitToUser(userId: string, event: string, payload: unknown): boo
   return true;
 }
 
+async function notifyFriendsPresence(userId: string, online: boolean): Promise<void> {
+  if (!_io) return;
+  const rows = await prisma.friendship.findMany({
+    where: {
+      status: 'accepted',
+      OR: [{ requesterId: userId }, { addresseeId: userId }],
+    },
+    select: { requesterId: true, addresseeId: true },
+  });
+  for (const r of rows) {
+    const friendId = r.requesterId === userId ? r.addresseeId : r.requesterId;
+    emitToUser(friendId, 'friend_presence', { userId, online });
+  }
+}
+
 export interface CustomSocket extends Socket {
   userId?: string;
   isWaiting?: boolean;
@@ -148,6 +163,8 @@ export function initSocketIO(httpServer: HttpServer): Server {
       disconnectTimers.delete(userId);
       console.log(`User reconnected within grace period: userId=${userId}`);
     }
+
+    notifyFriendsPresence(userId, true).catch(() => {});
 
     const existingSocketId = userSockets.get(userId);
     if (existingSocketId && existingSocketId !== socket.id) {
@@ -498,6 +515,7 @@ export function initSocketIO(httpServer: HttpServer): Server {
       }
 
       userSockets.delete(userId);
+      notifyFriendsPresence(userId, false).catch(() => {});
 
       prisma.user.update({
         where: { id: userId },
