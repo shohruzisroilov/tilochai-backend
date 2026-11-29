@@ -166,7 +166,7 @@ export function createBot(): Telegraf | null {
     { command: 'help', description: 'Help' },
   ]).catch(console.warn);
 
-  bot.telegram.setMyName('Tiloch - Speaking Practice').catch(console.warn);
+  bot.telegram.setMyName('Tiloch - Speaking practice').catch((err) => console.warn('[bot] setMyName:', err?.message || err));
 
   bot.telegram.setMyDescription(
     "You know English words, but freeze when it's time to talk?\n\nTiloch pairs you with a real speaking partner at your level in seconds. No teacher, no textbook - just real conversation.\n\nOpen, tap, and start speaking."
