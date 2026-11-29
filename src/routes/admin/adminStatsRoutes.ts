@@ -3,6 +3,7 @@ import z from 'zod';
 import { prisma } from '../../db/prisma.js';
 import { getIO } from '../../services/socketService.js';
 import { deleteRoom } from '../../services/livekitService.js';
+import { getFunnelEventsToday } from '../lobbyRoutes.js';
 import { parsePagination } from './adminAuth.js';
 import { validateQuery, validateParams } from '../../middleware/validate.js';
 
@@ -76,6 +77,7 @@ router.get('/stats', async (_req: Request, res: Response) => {
           activated: f.activated_users,
           weeklyActive: f.weekly_active_users,
           referred: f.referred_users,
+          eventsToday: getFunnelEventsToday(),
         },
       },
     });

@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import z from 'zod';
 import { authenticate } from '../middleware/auth.js';
-import { asyncHandler, validateParams } from '../middleware/validate.js';
+import { asyncHandler, validateBody, validateParams } from '../middleware/validate.js';
 import { writeLimiter } from '../middleware/rateLimit.js';
 import { prisma } from '../db/prisma.js';
 import {
@@ -175,6 +175,47 @@ lobbyRoutes.delete('/blocks/:blockedUserId', validateParams(blockedParam), async
   await prisma.block.deleteMany({
     where: { blockerId: userId, blockedId: blockedUserId },
   });
+  return res.json({ ok: true });
+}));
+
+const eventBody = z.object({
+  event: z.enum([
+    'onboarding_complete',
+    'lobby_call_tap',
+    'match_start',
+    'match_found',
+    'call_connected',
+    'call_ended',
+    'ai_talk_start',
+    'limit_hit',
+    'premium_view',
+  ]),
+  meta: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+});
+
+let eventBucketDate = new Date().toISOString().slice(0, 10);
+const funnelCounts = new Map<string, number>();
+
+export function getFunnelEventsToday(): Record<string, number> {
+  const today = new Date().toISOString().slice(0, 10);
+  if (today !== eventBucketDate) {
+    eventBucketDate = today;
+    funnelCounts.clear();
+  }
+  return Object.fromEntries(funnelCounts.entries());
+}
+
+// POST /events — lightweight non-blocking product funnel analytics
+lobbyRoutes.post('/events', writeLimiter, validateBody(eventBody), asyncHandler(async (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  const { event, meta } = req.body as z.infer<typeof eventBody>;
+  const today = new Date().toISOString().slice(0, 10);
+  if (today !== eventBucketDate) {
+    eventBucketDate = today;
+    funnelCounts.clear();
+  }
+  funnelCounts.set(event, (funnelCounts.get(event) || 0) + 1);
+  console.info(`[analytics] user=${userId} event=${event}${meta ? ` meta=${JSON.stringify(meta)}` : ''}`);
   return res.json({ ok: true });
 }));
 
