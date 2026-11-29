@@ -27,6 +27,18 @@ export function getIO(): Server | null {
   return _io;
 }
 
+export function isUserSocketOnline(userId: string): boolean {
+  return userSockets.has(userId);
+}
+
+export function emitToUser(userId: string, event: string, payload: unknown): boolean {
+  if (!_io) return false;
+  const sid = userSockets.get(userId);
+  if (!sid) return false;
+  _io.to(sid).emit(event, payload);
+  return true;
+}
+
 export interface CustomSocket extends Socket {
   userId?: string;
   isWaiting?: boolean;

@@ -57,6 +57,7 @@ router.get('/session/:id', validateParams(idParamSchema), asyncHandler(async (re
   const rows = await prisma.$queryRaw<Array<any>>`
     SELECT
        s.*,
+       CASE WHEN s.user_a_id = ${userId}::uuid THEN s.user_b_id ELSE s.user_a_id END AS partner_id,
        CASE WHEN s.user_a_id = ${userId}::uuid THEN COALESCE(NULLIF(ub.display_name, ''), NULLIF(ub.username, ''), 'Speaking Partner') ELSE COALESCE(NULLIF(ua.display_name, ''), NULLIF(ua.username, ''), 'Speaking Partner') END AS partner_name,
        CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.avatar_url    ELSE ua.avatar_url    END AS partner_avatar_url,
        CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.native_lang   ELSE ua.native_lang   END AS partner_native_lang,
@@ -98,6 +99,7 @@ router.get('/session/:id', validateParams(idParamSchema), asyncHandler(async (re
       endedAt: session.ended_at,
       roomUrl: session.daily_room_url,
       partnerName: session.partner_name,
+      partnerId: session.partner_id || null,
       partnerAvatarUrl: session.partner_avatar_url,
       partnerNativeLang: session.partner_native_lang,
       partnerLearningLang: session.partner_learning_lang,
@@ -195,6 +197,14 @@ router.post('/session/:id/report', writeLimiter, validateParams(idParamSchema), 
     create: { blockerId: userId, blockedId: partnerId },
     update: {},
   });
+  await prisma.friendship.deleteMany({
+    where: {
+      OR: [
+        { requesterId: userId, addresseeId: partnerId },
+        { requesterId: partnerId, addresseeId: userId },
+      ],
+    },
+  });
 
   // Count DISTINCT credible reporters, not rows: the threshold means "several
   // different established people flagged this user", not "one person clicked N times"
@@ -263,6 +273,14 @@ router.post('/session/:id/block', writeLimiter, validateParams(idParamSchema), a
     },
     create: { blockerId: userId, blockedId: partnerId },
     update: {},
+  });
+  await prisma.friendship.deleteMany({
+    where: {
+      OR: [
+        { requesterId: userId, addresseeId: partnerId },
+        { requesterId: partnerId, addresseeId: userId },
+      ],
+    },
   });
 
   return res.json({ success: true, blocked: true });

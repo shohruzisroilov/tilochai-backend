@@ -401,6 +401,55 @@ export function createBot(): Telegraf | null {
     await ctx.reply('🔔 Notifications turned on!');
   });
 
+  bot.action(/^friend_(accept|decline):([0-9a-f-]{36})$/i, async (ctx) => {
+    const match = ctx.match as RegExpExecArray;
+    const action = match[1] as 'accept' | 'decline';
+    const friendshipId = match[2];
+    const telegramId = ctx.from?.id;
+
+    if (!telegramId) {
+      await ctx.answerCbQuery('Please open the app.');
+      return;
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { telegramId: BigInt(telegramId) },
+      select: { id: true, displayName: true, username: true },
+    });
+    const friendship = await prisma.friendship.findUnique({ where: { id: friendshipId } });
+
+    if (!user || !friendship || friendship.addresseeId !== user.id) {
+      await ctx.answerCbQuery('Request not found.');
+      return;
+    }
+    if (friendship.status !== 'pending') {
+      await ctx.answerCbQuery(friendship.status === 'accepted' ? 'Already accepted!' : 'Already handled.');
+      try { await ctx.editMessageReplyMarkup({ inline_keyboard: [] }); } catch {}
+      return;
+    }
+
+    const nextStatus = action === 'accept' ? 'accepted' : 'declined';
+    await prisma.friendship.update({
+      where: { id: friendshipId },
+      data: { status: nextStatus },
+    });
+
+    await ctx.answerCbQuery(action === 'accept' ? 'Added to Speaking Friends!' : 'Declined');
+    try {
+      await ctx.editMessageText(
+        action === 'accept'
+          ? '🤝 <b>Speaking Friend added!</b>\n\nYou can now message or call each other inside Tiloch.'
+          : 'Request declined.',
+        {
+          parse_mode: 'HTML',
+          reply_markup: action === 'accept' && MINI_APP_URL
+            ? { inline_keyboard: [[{ text: '💬 Open Friends', web_app: { url: `${MINI_APP_URL}${MINI_APP_URL.includes('?') ? '&' : '?'}startapp=friend_${friendship.requesterId}` } }]] }
+            : { inline_keyboard: [] },
+        }
+      );
+    } catch {}
+  });
+
   bot.help((ctx) => {
     ctx.replyWithHTML(
       `${HOW_IT_WORKS_TEXT}\n\n` +
