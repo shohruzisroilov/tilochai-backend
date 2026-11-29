@@ -11,6 +11,25 @@ import {
   tryPairWaitingPartner,
 } from '../services/socketService.js';
 import { createFriendRoomCode } from './friendRoutes.js';
+import { getSettingIntSync } from '../services/settingsService.js';
+import { tashkentToday, dateToString } from '../utils/timezone.js';
+
+export function hasAvailableDailyQuota(
+  user: {
+    isPremium?: boolean | null;
+    dailyMinutes?: number | null;
+    dailyResetAt?: Date | string | null;
+    bonusMinutes?: number | null;
+  },
+  dailyLimit: number,
+  todayStr: string
+): boolean {
+  if (user.isPremium || dailyLimit <= 0) return true;
+  const resetStr = dateToString(user.dailyResetAt) || '';
+  const usedToday = resetStr === todayStr ? (user.dailyMinutes || 0) : 0;
+  const bonus = user.bonusMinutes || 0;
+  return Math.max(0, dailyLimit - usedToday) + bonus > 0;
+}
 
 const lobbyRoutes = Router();
 lobbyRoutes.use(authenticate);
@@ -117,6 +136,34 @@ lobbyRoutes.post('/lobby/connect/:targetUserId', writeLimiter, validateParams(ta
   });
   if (blocked) return res.status(403).json({ error: 'Cannot connect with this user' });
 
+  const target = await prisma.user.findUnique({
+    where: { id: targetUserId },
+    select: { id: true, isBanned: true },
+  });
+  if (!target || target.isBanned) {
+    return res.status(404).json({ error: 'Partner not available' });
+  }
+
+  const caller = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      displayName: true,
+      username: true,
+      avatarUrl: true,
+      level: true,
+      isPremium: true,
+      dailyMinutes: true,
+      dailyResetAt: true,
+      bonusMinutes: true,
+    },
+  });
+  if (!caller) return res.status(401).json({ error: 'Unauthorized' });
+
+  const dailyLimit = getSettingIntSync('daily_free_minutes');
+  if (!hasAvailableDailyQuota(caller, dailyLimit, tashkentToday())) {
+    return res.status(403).json({ error: 'Daily free limit reached', dailyLimitReached: true });
+  }
+
   const paired = await tryPairWaitingPartner(userId, targetUserId);
   if (paired) {
     return res.json({ mode: 'paired' });
@@ -126,18 +173,14 @@ lobbyRoutes.post('/lobby/connect/:targetUserId', writeLimiter, validateParams(ta
     return res.status(409).json({ error: 'Partner is offline right now', offline: true });
   }
 
-  const caller = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { displayName: true, username: true, avatarUrl: true, level: true },
-  });
   const roomCode = createFriendRoomCode();
   emitToUser(targetUserId, 'friend_call_invite', {
     roomCode,
     from: {
       id: userId,
-      displayName: caller?.displayName || caller?.username || 'Speaking Partner',
-      avatarUrl: caller?.avatarUrl || null,
-      level: caller?.level || 1,
+      displayName: caller.displayName || caller.username || 'Speaking Partner',
+      avatarUrl: caller.avatarUrl || null,
+      level: caller.level || 1,
     },
   });
 
