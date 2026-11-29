@@ -59,6 +59,21 @@ router.get('/stats', async (_req: Request, res: Response) => {
       weekly_active_users: 0,
     };
 
+    let eventsToday: Record<string, number> = getFunnelEventsToday();
+    try {
+      const eventRows = await prisma.$queryRaw<Array<{ event: string; cnt: number }>>`
+        SELECT event, count(*)::int AS cnt
+          FROM analytics_events
+         WHERE created_at >= CURRENT_DATE
+         GROUP BY event
+      `;
+      if (eventRows.length > 0) {
+        eventsToday = Object.fromEntries(eventRows.map((r) => [r.event, r.cnt]));
+      }
+    } catch {
+      // Fall back to in-memory counts if analytics_events table is not ready yet
+    }
+
     return res.json({
       stats: {
         totalUsers,
@@ -77,7 +92,7 @@ router.get('/stats', async (_req: Request, res: Response) => {
           activated: f.activated_users,
           weeklyActive: f.weekly_active_users,
           referred: f.referred_users,
-          eventsToday: getFunnelEventsToday(),
+          eventsToday,
         },
       },
     });

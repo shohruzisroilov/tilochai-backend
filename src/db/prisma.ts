@@ -388,6 +388,17 @@ export async function ensureDbSchema(): Promise<void> {
       ON CONFLICT (key) DO NOTHING;
     `);
 
+    await runScript('analytics events table', `
+      CREATE TABLE IF NOT EXISTS analytics_events (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+        event VARCHAR(64) NOT NULL,
+        meta JSONB,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_analytics_events_created_event ON analytics_events (created_at, event);
+    `);
+
     clearSettingsCache();
     console.log('[DB] Schema auto-migration checked successfully');
   } catch (err: any) {

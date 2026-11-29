@@ -180,6 +180,7 @@ lobbyRoutes.delete('/blocks/:blockedUserId', validateParams(blockedParam), async
 
 const eventBody = z.object({
   event: z.enum([
+    'auth_ok',
     'onboarding_complete',
     'lobby_call_tap',
     'match_start',
@@ -189,6 +190,8 @@ const eventBody = z.object({
     'ai_talk_start',
     'limit_hit',
     'premium_view',
+    'premium_paid',
+    'referral_completed',
   ]),
   meta: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
 });
@@ -205,7 +208,7 @@ export function getFunnelEventsToday(): Record<string, number> {
   return Object.fromEntries(funnelCounts.entries());
 }
 
-// POST /events — lightweight non-blocking product funnel analytics
+// POST /events — lightweight non-blocking product funnel analytics (persisted to DB)
 lobbyRoutes.post('/events', writeLimiter, validateBody(eventBody), asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const { event, meta } = req.body as z.infer<typeof eventBody>;
@@ -215,7 +218,10 @@ lobbyRoutes.post('/events', writeLimiter, validateBody(eventBody), asyncHandler(
     funnelCounts.clear();
   }
   funnelCounts.set(event, (funnelCounts.get(event) || 0) + 1);
-  console.info(`[analytics] user=${userId} event=${event}${meta ? ` meta=${JSON.stringify(meta)}` : ''}`);
+  prisma.$executeRaw`
+    INSERT INTO analytics_events (user_id, event, meta)
+    VALUES (${userId}::uuid, ${event}, ${meta ? JSON.stringify(meta) : null}::jsonb)
+  `.catch(() => {});
   return res.json({ ok: true });
 }));
 
