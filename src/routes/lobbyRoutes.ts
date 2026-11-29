@@ -16,6 +16,7 @@ const lobbyRoutes = Router();
 lobbyRoutes.use(authenticate);
 
 const targetParam = z.object({ targetUserId: z.string().uuid() });
+const blockedParam = z.object({ blockedUserId: z.string().uuid() });
 
 // GET /lobby — live waiting learners ("Ready to talk now") and online partners
 lobbyRoutes.get('/lobby', asyncHandler(async (req: Request, res: Response) => {
@@ -141,6 +142,40 @@ lobbyRoutes.post('/lobby/connect/:targetUserId', writeLimiter, validateParams(ta
   });
 
   return res.json({ mode: 'ringing', roomCode });
+}));
+
+// GET /blocks — list users blocked by current user
+lobbyRoutes.get('/blocks', asyncHandler(async (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  const rows = await prisma.block.findMany({
+    where: { blockerId: userId },
+    include: {
+      blocked: {
+        select: { id: true, displayName: true, username: true, avatarUrl: true, level: true },
+      },
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+
+  return res.json({
+    blocked: rows.map((r) => ({
+      userId: r.blocked.id,
+      displayName: r.blocked.displayName || r.blocked.username || 'User',
+      avatarUrl: r.blocked.avatarUrl,
+      level: r.blocked.level,
+      createdAt: r.createdAt,
+    })),
+  });
+}));
+
+// DELETE /blocks/:blockedUserId — unblock a user
+lobbyRoutes.delete('/blocks/:blockedUserId', validateParams(blockedParam), asyncHandler(async (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  const { blockedUserId } = req.params as { blockedUserId: string };
+  await prisma.block.deleteMany({
+    where: { blockerId: userId, blockedId: blockedUserId },
+  });
+  return res.json({ ok: true });
 }));
 
 export default lobbyRoutes;
