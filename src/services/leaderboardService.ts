@@ -130,10 +130,30 @@ export async function getTopRated({
   return await prisma.$queryRawUnsafe<TopRatedUser[]>(query, ...params);
 }
 
+const LEADERBOARD_CACHE_TTL_MS = 60_000;
+const leaderboardCache = new Map<string, { at: number; data: { mostActive: MostActiveUser[]; topRated: TopRatedUser[] } }>();
+
 export async function getLeaderboard(options: { scope?: 'today' | 'weekly' | 'monthly' | 'all' | 'friends'; userId?: string | null; limit?: number } = {}) {
+  const scope = options.scope ?? 'weekly';
+  const limit = options.limit ?? TOP_LIMIT;
+  const cacheable = scope !== 'friends';
+  const cacheKey = `${scope}:${limit}`;
+
+  if (cacheable) {
+    const hit = leaderboardCache.get(cacheKey);
+    if (hit && Date.now() - hit.at < LEADERBOARD_CACHE_TTL_MS) {
+      return hit.data;
+    }
+  }
+
   const [mostActive, topRated] = await Promise.all([
     getMostActive(options),
     getTopRated(options),
   ]);
-  return { mostActive, topRated };
+  const result = { mostActive, topRated };
+
+  if (cacheable) {
+    leaderboardCache.set(cacheKey, { at: Date.now(), data: result });
+  }
+  return result;
 }

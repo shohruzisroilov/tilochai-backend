@@ -495,7 +495,7 @@ router.post(
   }
 );
 
-// Get user's saved vocabulary bank
+// Get user's saved vocabulary bank (cursor-paginated)
 router.get(
   ['/vocabulary', '/ai-partner/vocabulary'],
   authMiddleware,
@@ -504,11 +504,30 @@ router.get(
       const userId = (req as any).user?.userId || (req as any).user?.id || (req as any).userId;
       if (!userId) return res.status(401).json({ ok: false, error: 'Unauthorized' });
 
-      const items: any = await prisma.$queryRawUnsafe(
-        `SELECT id, word, meaning, example, category, created_at FROM user_vocabulary_bank WHERE user_id = $1::uuid ORDER BY id DESC`,
-        String(userId)
-      );
-      return res.json({ ok: true, items: items || [] });
+      const rawLimit = Number(req.query.limit);
+      const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 100) : 50;
+      const rawCursor = req.query.cursor ? Number(req.query.cursor) : null;
+      const hasCursor = rawCursor !== null && Number.isInteger(rawCursor) && rawCursor > 0;
+
+      const rows: any[] = hasCursor
+        ? await prisma.$queryRawUnsafe(
+            `SELECT id, word, meaning, example, category, created_at FROM user_vocabulary_bank WHERE user_id = $1::uuid AND id < $2 ORDER BY id DESC LIMIT $3`,
+            String(userId),
+            rawCursor,
+            limit + 1
+          )
+        : await prisma.$queryRawUnsafe(
+            `SELECT id, word, meaning, example, category, created_at FROM user_vocabulary_bank WHERE user_id = $1::uuid ORDER BY id DESC LIMIT $2`,
+            String(userId),
+            limit + 1
+          );
+
+      const list = Array.isArray(rows) ? rows : [];
+      const hasMore = list.length > limit;
+      const items = hasMore ? list.slice(0, limit) : list;
+      const nextCursor = hasMore && items.length > 0 ? items[items.length - 1].id : null;
+
+      return res.json({ ok: true, items, pagination: { nextCursor, hasMore, limit } });
     } catch (err: any) {
       console.error('[vocabulary-list] Error:', err);
       return res.status(500).json({ ok: false, error: 'Failed to fetch vocabulary bank' });

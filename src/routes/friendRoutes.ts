@@ -410,28 +410,49 @@ friendRoutes.delete('/friends/:friendUserId', validateParams(friendUserParam), a
 friendRoutes.get('/friends/:friendUserId/messages', validateParams(friendUserParam), asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const { friendUserId } = req.params as { friendUserId: string };
+  const rawLimit = Number(req.query.limit);
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 100) : 50;
+  const beforeRaw = typeof req.query.before === 'string' ? req.query.before.trim() : '';
+  const beforeDate = beforeRaw ? new Date(beforeRaw) : null;
+  if (beforeRaw && (!beforeDate || Number.isNaN(beforeDate.getTime()))) {
+    return res.status(400).json({ error: 'Invalid before cursor' });
+  }
 
   const friendship = await findAcceptedFriendship(userId, friendUserId);
   if (!friendship) return res.status(403).json({ error: 'Not speaking friends yet' });
 
-  const [, messages] = await Promise.all([
-    prisma.friendMessage.updateMany({
-      where: { senderId: friendUserId, receiverId: userId, isRead: false },
-      data: { isRead: true },
-    }),
+  const createdAtFilter = beforeDate ? { lt: beforeDate } : undefined;
+  const [, rows] = await Promise.all([
+    beforeDate
+      ? Promise.resolve(null)
+      : prisma.friendMessage.updateMany({
+          where: { senderId: friendUserId, receiverId: userId, isRead: false },
+          data: { isRead: true },
+        }),
     prisma.friendMessage.findMany({
       where: {
         OR: [
-          { senderId: userId, receiverId: friendUserId },
-          { senderId: friendUserId, receiverId: userId },
+          { senderId: userId, receiverId: friendUserId, ...(createdAtFilter ? { createdAt: createdAtFilter } : {}) },
+          { senderId: friendUserId, receiverId: userId, ...(createdAtFilter ? { createdAt: createdAtFilter } : {}) },
         ],
       },
-      orderBy: { createdAt: 'desc' },
-      take: 80,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
     }),
   ]);
 
-  return res.json({ messages: messages.reverse() });
+  const hasMore = rows.length > limit;
+  const page = hasMore ? rows.slice(0, limit) : rows;
+  const oldest = page[page.length - 1];
+
+  return res.json({
+    messages: page.reverse(),
+    pagination: {
+      nextCursor: hasMore && oldest ? oldest.createdAt.toISOString() : null,
+      hasMore,
+      limit,
+    },
+  });
 }));
 
 // POST /friends/:friendUserId/messages — send message to an accepted speaking friend
@@ -463,9 +484,15 @@ friendRoutes.post('/friends/:friendUserId/messages', writeLimiter, validateParam
 
   if (!deliveredInApp && receiver.telegramId && !receiver.botBlocked && receiver.remindersEnabled !== false) {
     const key = `${userId}:${friendUserId}`;
+    const now = Date.now();
+    if (chatNotifyCooldowns.size > 500) {
+      for (const [k, ts] of chatNotifyCooldowns) {
+        if (now - ts > CHAT_TG_NOTIFY_COOLDOWN_MS) chatNotifyCooldowns.delete(k);
+      }
+    }
     const lastSent = chatNotifyCooldowns.get(key) || 0;
-    if (Date.now() - lastSent > CHAT_TG_NOTIFY_COOLDOWN_MS) {
-      chatNotifyCooldowns.set(key, Date.now());
+    if (now - lastSent > CHAT_TG_NOTIFY_COOLDOWN_MS) {
+      chatNotifyCooldowns.set(key, now);
       const preview = body.length > 90 ? `${body.slice(0, 87)}...` : body;
       deliver(
         { id: receiver.id, telegramId: receiver.telegramId },

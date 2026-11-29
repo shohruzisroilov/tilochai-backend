@@ -31,8 +31,10 @@ export async function deleteRoom(roomName: string): Promise<void> {
 export async function createLiveKitTokens(sessionId: string, userAId: string, userBId: string) {
   const roomName = `tiloch-${sessionId}`;
 
-  const tokenA = await generateToken(roomName, userAId);
-  const tokenB = await generateToken(roomName, userBId);
+  const [tokenA, tokenB] = await Promise.all([
+    generateToken(roomName, userAId),
+    generateToken(roomName, userBId),
+  ]);
 
   return {
     roomName,

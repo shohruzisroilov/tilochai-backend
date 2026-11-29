@@ -279,6 +279,9 @@ export async function autoTitle(conversationId: string, firstUserMessage: string
 
 /** True when nothing has been said in the thread yet — the cue to title it. */
 export async function isEmptyThread(conversationId: string): Promise<boolean> {
-  const count = await prisma.aiMessage.count({ where: { conversationId } });
-  return count === 0;
+  const first = await prisma.aiMessage.findFirst({
+    where: { conversationId },
+    select: { id: true },
+  });
+  return first === null;
 }

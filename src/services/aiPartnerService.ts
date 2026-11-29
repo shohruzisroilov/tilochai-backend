@@ -396,12 +396,14 @@ export async function streamAIPartnerTurn(
 
   const flushSentence = (sentence: string) => {
     const clean = sentence.trim();
-    if (!clean || !handlers.onSentence) return;
+    if (!clean || !handlers.onSentence || options.signal?.aborted) return;
 
     queue = queue.then(async () => {
+      if (options.signal?.aborted) return;
       const audioUrl = options.speakSentences
-        ? await speak(formatPhoneticsForTTS(clean)).catch(() => null)
+        ? await speak(formatPhoneticsForTTS(clean), undefined, options.signal).catch(() => null)
         : null;
+      if (options.signal?.aborted) return;
       handlers.onSentence!(clean, audioUrl);
     });
   };

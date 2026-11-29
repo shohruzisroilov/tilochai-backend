@@ -6,10 +6,11 @@ import pino from 'pino';
 
 import appConfig from './config/env.js';
 import { globalLimiter, authLimiter, adminLimiter } from './middleware/rateLimit.js';
+import { compress } from './middleware/compress.js';
 import { authenticate } from './middleware/auth.js';
 import { isOriginAllowed } from './config/cors.js';
 import { primeSettingsCache } from './services/settingsService.js';
-import { initSocketIO } from './services/socketService.js';
+import { initSocketIO, getIO } from './services/socketService.js';
 import { createBot } from './bot.js';
 import { setBotInstance } from './services/notificationService.js';
 import { startEngagementScheduler } from './services/engagementService.js';
@@ -90,6 +91,7 @@ app.use(express.json({ limit: '256kb' }));
 app.use(express.urlencoded({ extended: true, limit: '256kb' }));
 
 app.use(globalLimiter);
+app.use(compress);
 
 app.get('/health', (_req: Request, res: Response) => {
   return res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '1.0.1' });
@@ -123,7 +125,6 @@ if (docsEnabled) {
 
 app.use('/auth', authLimiter, authRoutes);
 app.use('/admin', adminLimiter, adminRoutes);
-app.use('/ai-partner', aiPartnerRoutes);
 app.use(aiPartnerRoutes);
 app.use(userRoutes);
 app.use(sessionRoutes);
@@ -226,7 +227,14 @@ async function shutdown(signal: string, exitCode = 0) {
       }
     }
 
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await new Promise<void>((resolve) => {
+      const io = getIO();
+      if (io) {
+        io.close(() => resolve());
+      } else {
+        server.close(() => resolve());
+      }
+    });
     await prisma.$disconnect();
 
     logger.info('Server and Prisma disconnected');

@@ -640,7 +640,12 @@ function filenameFor(mime: string): string {
  * `voiceOverride` lets a caller speak in a voice other than the configured default —
  * the mock examiner uses it to match the gender it introduces itself with.
  */
-export async function speak(text: string, voiceOverride?: string): Promise<string | null> {
+export async function speak(
+  text: string,
+  voiceOverride?: string,
+  signal?: AbortSignal
+): Promise<string | null> {
+  if (signal?.aborted) return null;
   const trimmed = String(text || '').trim();
   if (!trimmed) return null;
 
@@ -649,6 +654,7 @@ export async function speak(text: string, voiceOverride?: string): Promise<strin
       getSetting('openai_tts_model'),
       getSetting('openai_tts_voice'),
     ]);
+    if (signal?.aborted) return null;
     const voice = String(voiceOverride || '').trim() || configuredVoice;
 
     const configured = String(model || DEFAULT_TTS_MODEL);
@@ -657,12 +663,14 @@ export async function speak(text: string, voiceOverride?: string): Promise<strin
       : [configured, LEGACY_TTS_MODEL];
 
     for (const ttsModel of [...new Set(candidates)]) {
+      if (signal?.aborted) return null;
       try {
         const res = await request(
           '/audio/speech',
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            signal,
             body: JSON.stringify({
               model: ttsModel,
               input: trimmed.slice(0, 4000),

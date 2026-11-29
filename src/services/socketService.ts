@@ -658,9 +658,12 @@ function broadcastWaiting(io: Server) {
  * middle of a call does not hand anybody an unlimited session.
  */
 const DAILY_LIMIT_SWEEP_MS = 10_000;
+let _dailySweeping = false;
 
 function startDailyLimitSweeper(io: Server) {
   const timer = setInterval(async () => {
+    if (_dailySweeping) return;
+    _dailySweeping = true;
     try {
       const activeSessions = await prisma.session.findMany({
         where: { status: 'active', startedAt: { not: null } },
@@ -735,6 +738,8 @@ function startDailyLimitSweeper(io: Server) {
       }
     } catch (err: any) {
       console.warn('[dailyLimitSweeper]', err?.message);
+    } finally {
+      _dailySweeping = false;
     }
   }, DAILY_LIMIT_SWEEP_MS);
   timer.unref();
@@ -761,9 +766,19 @@ function startAbandonedTestSweeper() {
   return;
 }
 
+let _staleSweeping = false;
+
 function startStaleSessionSweeper(io: Server) {
   const sweep = async () => {
+    if (_staleSweeping) return;
+    _staleSweeping = true;
     try {
+      const now = Date.now();
+      for (const [code, waiter] of privateRoomWaiters) {
+        if (now - waiter.createdAt > 10 * 60 * 1000) {
+          privateRoomWaiters.delete(code);
+        }
+      }
       const staleSessions = await prisma.$queryRaw<Array<{ id: string; user_a_id: string; user_b_id: string; daily_room_name: string | null }>>`
         UPDATE sessions
         SET status = 'ended', ended_at = started_at + interval '30 minutes'
@@ -785,6 +800,8 @@ function startStaleSessionSweeper(io: Server) {
       }
     } catch (err) {
       console.error('Stale session sweeper error:', err);
+    } finally {
+      _staleSweeping = false;
     }
   };
   const interval = setInterval(sweep, 10 * 60 * 1000);

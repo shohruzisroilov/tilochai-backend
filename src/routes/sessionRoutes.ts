@@ -82,23 +82,44 @@ router.get('/session/:id', validateParams(idParamSchema), asyncHandler(async (re
 
   const session = rows[0];
 
-  const messages = await prisma.$queryRaw<Array<any>>`
-    SELECT m.id, m.content, m.sent_at,
-            CASE WHEN m.sender_id = ${userId}::uuid THEN true ELSE false END AS is_own
-     FROM messages m
-     WHERE m.session_id = ${id}::uuid
-     ORDER BY m.sent_at ASC
-  `;
+  const rawMsgLimit = Number(req.query.limit);
+  const msgLimit = Number.isFinite(rawMsgLimit) ? Math.min(Math.max(Math.trunc(rawMsgLimit), 1), 200) : 100;
+
+  const [messagesDesc, partnerStatsRows] = await Promise.all([
+    prisma.$queryRaw<Array<any>>`
+      SELECT m.id, m.content, m.sent_at,
+              CASE WHEN m.sender_id = ${userId}::uuid THEN true ELSE false END AS is_own
+       FROM messages m
+       WHERE m.session_id = ${id}::uuid
+       ORDER BY m.sent_at DESC
+       LIMIT ${msgLimit}
+    `,
+    session.partner_id
+      ? prisma.$queryRaw<Array<{ talks: number; mins: number; avg_r: number; cnt_r: number }>>`
+          WITH sess AS (
+            SELECT
+              COUNT(*) FILTER (WHERE sp.kind <> 'ai')::int AS talks,
+              COALESCE(SUM(CASE WHEN sp.ended_at IS NOT NULL AND sp.started_at IS NOT NULL
+                THEN LEAST(EXTRACT(EPOCH FROM (sp.ended_at - sp.started_at)) / 60, 60) ELSE 0 END), 0)::int AS mins
+            FROM sessions sp
+            WHERE (sp.user_a_id = ${session.partner_id}::uuid OR sp.user_b_id = ${session.partner_id}::uuid)
+              AND sp.status = 'ended'
+          ),
+          rat AS (
+            SELECT COALESCE(AVG(r.score), 0)::float AS avg_r, COUNT(*)::int AS cnt_r
+            FROM ratings r
+            WHERE r.rated_id = ${session.partner_id}::uuid
+          )
+          SELECT sess.talks, sess.mins, rat.avg_r, rat.cnt_r FROM sess, rat
+        `.catch(() => [] as Array<{ talks: number; mins: number; avg_r: number; cnt_r: number }>)
+      : Promise.resolve([] as Array<{ talks: number; mins: number; avg_r: number; cnt_r: number }>),
+  ]);
+
+  const messages = messagesDesc.reverse();
 
   let partnerStats = { talks: 0, hours: 0, avgRating: 0, ratingCount: 0 };
   if (session.partner_id) {
-    const statsRows = await prisma.$queryRaw<Array<{ talks: number; mins: number; avg_r: number; cnt_r: number }>>`
-      SELECT
-        (SELECT COUNT(*)::int FROM sessions sp WHERE (sp.user_a_id = ${session.partner_id}::uuid OR sp.user_b_id = ${session.partner_id}::uuid) AND sp.status = 'ended' AND sp.kind <> 'ai') AS talks,
-        (SELECT COALESCE(SUM(LEAST(EXTRACT(EPOCH FROM (sp.ended_at - sp.started_at)) / 60, 60)), 0)::int FROM sessions sp WHERE (sp.user_a_id = ${session.partner_id}::uuid OR sp.user_b_id = ${session.partner_id}::uuid) AND sp.status = 'ended' AND sp.ended_at IS NOT NULL AND sp.started_at IS NOT NULL) AS mins,
-        (SELECT COALESCE(AVG(r.score), 0)::float FROM ratings r WHERE r.rated_id = ${session.partner_id}::uuid) AS avg_r,
-        (SELECT COUNT(*)::int FROM ratings r WHERE r.rated_id = ${session.partner_id}::uuid) AS cnt_r
-    `.catch(() => []);
+    const statsRows = partnerStatsRows;
     if (statsRows[0]) {
       partnerStats = {
         talks: Number(statsRows[0].talks || 0),

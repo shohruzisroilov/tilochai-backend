@@ -97,55 +97,40 @@ router.get('/me', async (req: Request, res: Response) => {
       return res.status(404).json({ error: 'User not found' });
     }
 
-    let statsRows: any[] = [];
-    try {
-      statsRows = await prisma.$queryRaw<Array<{
+    const [statsRows, recentSessionsRows, streakInfo] = await Promise.all([
+      prisma.$queryRaw<Array<{
         total_sessions: number;
         total_minutes: number;
         unique_partners: number;
         avg_rating: number;
         rating_count: number;
       }>>`
-        SELECT
-           (
-             SELECT COUNT(DISTINCT s.id)::int
-             FROM sessions s
-             WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
-               AND s.status = 'ended'
-           ) AS total_sessions,
-           (
-             SELECT COALESCE(SUM(
-               LEAST(EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) / 60, 60)
-             ), 0)::int
-             FROM sessions s
-             WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
-               AND s.status = 'ended'
-           ) AS total_minutes,
-           (
-             SELECT COUNT(DISTINCT CASE WHEN s.user_a_id = ${userId}::uuid THEN s.user_b_id ELSE s.user_a_id END)::int
-             FROM sessions s
-             WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
-               AND s.status = 'ended'
-               AND s.kind = 'human'
-           ) AS unique_partners,
-           (
-             SELECT COALESCE(AVG(score), 0)::numeric(3,1)
-             FROM ratings
-             WHERE rated_id = ${userId}::uuid
-           ) AS avg_rating,
-           (
-             SELECT COUNT(*)::int
-             FROM ratings
-             WHERE rated_id = ${userId}::uuid
-           ) AS rating_count
-      `;
-    } catch (e: any) {
-      console.warn('[User] /me stats query failed:', e?.message);
-    }
-
-    let recentSessionsRows: Array<any> = [];
-    try {
-      recentSessionsRows = await prisma.$queryRaw<Array<any>>`
+        WITH sess AS (
+          SELECT
+            COUNT(*)::int AS total_sessions,
+            COALESCE(SUM(LEAST(EXTRACT(EPOCH FROM (ended_at - started_at)) / 60, 60)), 0)::int AS total_minutes,
+            COUNT(DISTINCT CASE
+              WHEN kind = 'human' THEN (CASE WHEN user_a_id = ${userId}::uuid THEN user_b_id ELSE user_a_id END)
+              ELSE NULL
+            END)::int AS unique_partners
+          FROM sessions
+          WHERE (user_a_id = ${userId}::uuid OR user_b_id = ${userId}::uuid)
+            AND status = 'ended'
+        ),
+        rat AS (
+          SELECT
+            COALESCE(AVG(score), 0)::numeric(3,1) AS avg_rating,
+            COUNT(*)::int AS rating_count
+          FROM ratings
+          WHERE rated_id = ${userId}::uuid
+        )
+        SELECT sess.total_sessions, sess.total_minutes, sess.unique_partners, rat.avg_rating, rat.rating_count
+        FROM sess, rat
+      `.catch((e: any) => {
+        console.warn('[User] /me stats query failed:', e?.message);
+        return [] as any[];
+      }),
+      prisma.$queryRaw<Array<any>>`
         SELECT
            s.id, s.status, s.started_at, s.ended_at, s.kind,
            CASE WHEN s.user_a_id = ${userId}::uuid THEN s.user_b_id ELSE s.user_a_id END AS partner_id,
@@ -162,12 +147,12 @@ router.get('/me', async (req: Request, res: Response) => {
            AND s.kind <> 'ai'
          ORDER BY s.ended_at DESC
          LIMIT 10
-      `;
-    } catch (e: any) {
-      console.warn('[User] /me recentSessions query failed:', e?.message);
-    }
-
-    const streakInfo = await getUserStreak(userId);
+      `.catch((e: any) => {
+        console.warn('[User] /me recentSessions query failed:', e?.message);
+        return [] as Array<any>;
+      }),
+      getUserStreak(userId),
+    ]);
 
     return res.json({
       user: sanitizeUser(user),
@@ -402,8 +387,12 @@ router.put('/me/notifications', validateBody(updateNotificationsSchema), async (
 router.get('/me/ratings', async (req: Request, res: Response) => {
   try {
     const userId = req.user!.userId;
+    const rawLimit = Number(req.query.limit);
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 50) : 20;
+    const rawOffset = Number(req.query.offset);
+    const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.trunc(rawOffset) : 0;
 
-    const ratings = await prisma.$queryRaw<Array<{
+    const rows = await prisma.$queryRaw<Array<{
       id: string;
       score: number;
       created_at: string;
@@ -419,11 +408,14 @@ router.get('/me/ratings', async (req: Request, res: Response) => {
        FROM ratings r
        LEFT JOIN users u ON u.id = r.rater_id
        WHERE r.rated_id = ${userId}::uuid
-       ORDER BY r.created_at DESC
-       LIMIT 50
+       ORDER BY r.created_at DESC, r.id DESC
+       LIMIT ${limit + 1}
+       OFFSET ${offset}
     `;
 
-    return res.json({ ratings });
+    const hasMore = rows.length > limit;
+    const ratings = hasMore ? rows.slice(0, limit) : rows;
+    return res.json({ ratings, pagination: { limit, offset, hasMore } });
   } catch (err: any) {
     console.error('[User] GET /me/ratings error:', err);
     return res.status(500).json({ error: 'Failed to load ratings', message: err?.message });

@@ -74,6 +74,9 @@ model User {
   referrerUser      User?                @relation("ReferralTree", fields: [referredBy], references: [id])
   referredUsers     User[]               @relation("ReferralTree")
 
+  @@index([referredBy])
+  @@index([isOnline])
+  @@index([botBlocked])
   @@map("users")
 }
 
@@ -116,8 +119,11 @@ model Session {
   /// index created only by a migration script is deleted on the next deploy.
   @@index([userAId, endedAt])
   @@index([userBId, endedAt])
+  @@index([userAId, status])
+  @@index([userBId, status])
   /// Stale-session sweeper and the admin session list.
   @@index([status, startedAt])
+  @@index([startedAt])
   @@map("sessions")
 }
 
@@ -151,6 +157,8 @@ model Rating {
   @@unique([sessionId, raterId])
   /// Average score on /me and the ratings list, both keyed by who was rated.
   @@index([ratedId, createdAt])
+  /// Time-windowed leaderboard queries (today / week / month).
+  @@index([createdAt, ratedId])
   @@map("ratings")
 }
 
@@ -180,6 +188,7 @@ model Referral {
 
   /// Weekly referral leaderboard: count per referrer over a date window.
   @@index([referrerId, createdAt])
+  @@index([createdAt, referrerId])
   @@map("referrals")
 }
 
@@ -225,6 +234,7 @@ model Report {
   // migrations/036_report_dedupe.sql and re-applied by ensureDbSchema(). Prisma cannot
   // express partial indexes, so it lives in SQL — do not drop it with `db push`.
   @@index([reportedId, createdAt])
+  @@index([status, createdAt])
   @@map("reports")
 }
 
@@ -456,6 +466,7 @@ model FriendMessage {
   receiver User @relation("FriendMessagesRecv", fields: [receiverId], references: [id], onDelete: Cascade)
 
   @@index([senderId, receiverId, createdAt])
+  @@index([receiverId, senderId, createdAt])
   @@index([receiverId, isRead])
   @@map("friend_messages")
 }

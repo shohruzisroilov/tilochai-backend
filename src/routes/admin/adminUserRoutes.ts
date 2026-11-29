@@ -236,6 +236,7 @@ router.post('/cleanup-blocked', async (req: Request, res: Response) => {
     const blockedUsers = await prisma.user.findMany({
       where: { botBlocked: true },
       select: { id: true, telegramId: true },
+      take: 500,
     });
 
     if (!blockedUsers.length) {
@@ -243,16 +244,17 @@ router.post('/cleanup-blocked', async (req: Request, res: Response) => {
     }
 
     const ids = blockedUsers.map(u => u.id);
+    const idSet = new Set(ids);
     const tgIds = blockedUsers.map(u => u.telegramId);
 
     const io = getIO();
     if (io) {
-      [...io.sockets.sockets.values()].forEach((s: any) => {
-        if (ids.includes(s.userId)) {
+      for (const s of io.sockets.sockets.values()) {
+        if (idSet.has((s as any).userId)) {
           s.emit('account_deleted', {});
           s.disconnect(true);
         }
-      });
+      }
     }
 
     await prisma.$queryRaw`UPDATE users SET referred_by = NULL WHERE referred_by::text = ANY(${ids})`;

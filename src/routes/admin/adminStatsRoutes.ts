@@ -9,93 +9,115 @@ import { validateQuery, validateParams } from '../../middleware/validate.js';
 
 const router = Router();
 
+const STATS_CACHE_TTL_MS = 30_000;
+let statsCache: { at: number; data: any } | null = null;
+
 router.get('/stats', async (_req: Request, res: Response) => {
   try {
-    const totalUsers = await prisma.user.count();
-    const onlineUsers = await prisma.user.count({ where: { isOnline: true } });
-    const premiumUsers = await prisma.user.count({ where: { isPremium: true } });
-    const totalSessions = await prisma.session.count();
-    const openReports = await prisma.report.count({ where: { status: 'open' } });
-    const blockedUsers = await prisma.user.count({ where: { botBlocked: true } });
-    // Drives the sidebar badge — a listing sits invisible until someone acts on it, so
-    // the count has to be somewhere the moderator sees without opening the page.
-    const pendingListings = await (prisma as any).partnerListing.count({ where: { status: 'pending' } });
+    if (statsCache && Date.now() - statsCache.at < STATS_CACHE_TTL_MS) {
+      res.setHeader('Cache-Control', 'private, max-age=15');
+      return res.json(statsCache.data);
+    }
 
-    const paymentsRes = await prisma.$queryRaw<Array<{ total: number; stars_total: number; stars_30d: number }>>`
-      SELECT count(*)::int AS total,
-              COALESCE(sum(stars), 0)::int AS stars_total,
-              COALESCE(sum(stars) FILTER (WHERE created_at > now() - interval '30 days'), 0)::int AS stars_30d
-       FROM payments
-    `;
-
-    const funnelRes = await prisma.$queryRaw<
-      Array<{
-        onboarded_users: number;
-        referred_users: number;
-        activated_users: number;
-        weekly_active_users: number;
-      }>
-    >`
-      SELECT
-        (SELECT count(*) FROM users WHERE has_onboarded = true)::int AS onboarded_users,
-        (SELECT count(*) FROM users WHERE referred_by IS NOT NULL)::int AS referred_users,
-        (SELECT count(DISTINCT uid) FROM (
-          SELECT user_a_id AS uid FROM sessions WHERE status = 'ended' AND user_a_id IS NOT NULL
-          UNION
-          SELECT user_b_id AS uid FROM sessions WHERE status = 'ended' AND user_b_id IS NOT NULL
-        ) activated)::int AS activated_users,
-        (SELECT count(DISTINCT uid) FROM (
-          SELECT user_a_id AS uid FROM sessions WHERE status = 'ended' AND ended_at > now() - interval '7 days' AND user_a_id IS NOT NULL
-          UNION
-          SELECT user_b_id AS uid FROM sessions WHERE status = 'ended' AND ended_at > now() - interval '7 days' AND user_b_id IS NOT NULL
-        ) wau)::int AS weekly_active_users
-    `;
-
-    const p = paymentsRes[0] || { total: 0, stars_total: 0, stars_30d: 0 };
-    const f = funnelRes[0] || {
-      onboarded_users: 0,
-      referred_users: 0,
-      activated_users: 0,
-      weekly_active_users: 0,
-    };
-
-    let eventsToday: Record<string, number> = getFunnelEventsToday();
-    try {
-      const eventRows = await prisma.$queryRaw<Array<{ event: string; cnt: number }>>`
+    const [
+      userCountsRes,
+      totalSessions,
+      openReports,
+      pendingListings,
+      paymentsRes,
+      funnelSessionsRes,
+      eventRows,
+    ] = await Promise.all([
+      prisma.$queryRaw<
+        Array<{
+          total_users: number;
+          online_users: number;
+          premium_users: number;
+          blocked_users: number;
+          onboarded_users: number;
+          referred_users: number;
+        }>
+      >`
+        SELECT
+          count(*)::int AS total_users,
+          count(*) FILTER (WHERE is_online = true)::int AS online_users,
+          count(*) FILTER (WHERE is_premium = true)::int AS premium_users,
+          count(*) FILTER (WHERE bot_blocked = true)::int AS blocked_users,
+          count(*) FILTER (WHERE has_onboarded = true)::int AS onboarded_users,
+          count(*) FILTER (WHERE referred_by IS NOT NULL)::int AS referred_users
+        FROM users
+      `,
+      prisma.session.count(),
+      prisma.report.count({ where: { status: 'open' } }),
+      (prisma as any).partnerListing.count({ where: { status: 'pending' } }),
+      prisma.$queryRaw<Array<{ total: number; stars_total: number; stars_30d: number }>>`
+        SELECT count(*)::int AS total,
+               COALESCE(sum(stars), 0)::int AS stars_total,
+               COALESCE(sum(stars) FILTER (WHERE created_at > now() - interval '30 days'), 0)::int AS stars_30d
+        FROM payments
+      `,
+      prisma.$queryRaw<Array<{ activated_users: number; weekly_active_users: number }>>`
+        SELECT
+          (SELECT count(DISTINCT uid) FROM (
+            SELECT user_a_id AS uid FROM sessions WHERE status = 'ended' AND user_a_id IS NOT NULL
+            UNION
+            SELECT user_b_id AS uid FROM sessions WHERE status = 'ended' AND user_b_id IS NOT NULL
+          ) activated)::int AS activated_users,
+          (SELECT count(DISTINCT uid) FROM (
+            SELECT user_a_id AS uid FROM sessions WHERE status = 'ended' AND ended_at > now() - interval '7 days' AND user_a_id IS NOT NULL
+            UNION
+            SELECT user_b_id AS uid FROM sessions WHERE status = 'ended' AND ended_at > now() - interval '7 days' AND user_b_id IS NOT NULL
+          ) wau)::int AS weekly_active_users
+      `,
+      prisma.$queryRaw<Array<{ event: string; cnt: number }>>`
         SELECT event, count(*)::int AS cnt
           FROM analytics_events
          WHERE created_at >= CURRENT_DATE
          GROUP BY event
-      `;
-      if (eventRows.length > 0) {
-        eventsToday = Object.fromEntries(eventRows.map((r) => [r.event, r.cnt]));
-      }
-    } catch {
-      // Fall back to in-memory counts if analytics_events table is not ready yet
-    }
+      `.catch(() => [] as Array<{ event: string; cnt: number }>),
+    ]);
 
-    return res.json({
+    const u = userCountsRes[0] || {
+      total_users: 0,
+      online_users: 0,
+      premium_users: 0,
+      blocked_users: 0,
+      onboarded_users: 0,
+      referred_users: 0,
+    };
+    const p = paymentsRes[0] || { total: 0, stars_total: 0, stars_30d: 0 };
+    const fs = funnelSessionsRes[0] || { activated_users: 0, weekly_active_users: 0 };
+    const eventsToday: Record<string, number> =
+      eventRows.length > 0
+        ? Object.fromEntries(eventRows.map((r) => [r.event, r.cnt]))
+        : getFunnelEventsToday();
+
+    const payload = {
       stats: {
-        totalUsers,
-        onlineUsers,
-        premiumUsers,
+        totalUsers: u.total_users,
+        onlineUsers: u.online_users,
+        premiumUsers: u.premium_users,
         totalSessions,
         openReports,
         pendingListings,
-        blockedUsers,
+        blockedUsers: u.blocked_users,
         paymentsTotal: p.total,
         starsTotal: p.stars_total,
         stars30d: p.stars_30d,
         funnel: {
-          registered: totalUsers,
-          onboarded: f.onboarded_users,
-          activated: f.activated_users,
-          weeklyActive: f.weekly_active_users,
-          referred: f.referred_users,
+          registered: u.total_users,
+          onboarded: u.onboarded_users,
+          activated: fs.activated_users,
+          weeklyActive: fs.weekly_active_users,
+          referred: u.referred_users,
           eventsToday,
         },
       },
-    });
+    };
+
+    statsCache = { at: Date.now(), data: payload };
+    res.setHeader('Cache-Control', 'private, max-age=15');
+    return res.json(payload);
   } catch (err: any) {
     console.error('[AdminStats] /stats error:', err);
     return res.status(500).json({ error: 'Failed to load stats', message: err?.message });

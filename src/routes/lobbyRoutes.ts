@@ -187,9 +187,12 @@ lobbyRoutes.post('/lobby/connect/:targetUserId', writeLimiter, validateParams(ta
   return res.json({ mode: 'ringing', roomCode });
 }));
 
-// GET /blocks — list users blocked by current user
+// GET /blocks — list users blocked by current user (bounded)
 lobbyRoutes.get('/blocks', asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user!.userId;
+  const rawLimit = Number(req.query.limit);
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 100) : 50;
+
   const rows = await prisma.block.findMany({
     where: { blockerId: userId },
     include: {
@@ -197,7 +200,8 @@ lobbyRoutes.get('/blocks', asyncHandler(async (req: Request, res: Response) => {
         select: { id: true, displayName: true, username: true, avatarUrl: true, level: true },
       },
     },
-    orderBy: { createdAt: 'desc' },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: limit,
   });
 
   return res.json({

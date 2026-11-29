@@ -55,10 +55,12 @@ const BAND_ORDER: Record<LevelBand, number> = {
 };
 
 const CACHE_TTL_MS = 2 * 60 * 60 * 1000;
+const FAILED_COOLDOWN_MS = 60 * 1000;
 const FETCH_TIMEOUT_MS = 6000;
 
 let cachedVideos: EnglishVideoItem[] = [];
 let lastFetchedAt = 0;
+let lastFailedAt = 0;
 let refreshInFlight: Promise<EnglishVideoItem[]> | null = null;
 
 const NON_LEARNING_PATTERN =
@@ -87,20 +89,43 @@ export function isSuitableLearningVideo(title: string, description = ''): boolea
 }
 
 /**
- * Spaces out videos from the same channel so consecutive Shorts feel varied.
+ * Spaces out videos from the same channel in O(N) so consecutive Shorts feel varied.
  */
 export function interleaveByChannel(items: EnglishVideoItem[]): EnglishVideoItem[] {
   if (items.length <= 2) return items;
-  const remaining = [...items];
+
+  const queues = new Map<string, EnglishVideoItem[]>();
+  const channelOrder: string[] = [];
+  for (const item of items) {
+    let q = queues.get(item.channelName);
+    if (!q) {
+      q = [];
+      queues.set(item.channelName, q);
+      channelOrder.push(item.channelName);
+    }
+    q.push(item);
+  }
+
   const result: EnglishVideoItem[] = [];
   let lastChannel = '';
+  let activeChannels = channelOrder.filter((ch) => (queues.get(ch)?.length ?? 0) > 0);
 
-  while (remaining.length > 0) {
-    let pickIdx = remaining.findIndex((item) => item.channelName !== lastChannel);
-    if (pickIdx === -1) pickIdx = 0;
-    const [picked] = remaining.splice(pickIdx, 1);
-    result.push(picked);
-    lastChannel = picked.channelName;
+  while (result.length < items.length && activeChannels.length > 0) {
+    let pickedChannel = activeChannels.find((ch) => ch !== lastChannel);
+    if (!pickedChannel) {
+      pickedChannel = activeChannels[0];
+    }
+    const q = queues.get(pickedChannel)!;
+    const item = q.shift()!;
+    result.push(item);
+    lastChannel = pickedChannel;
+
+    if (q.length === 0) {
+      activeChannels = activeChannels.filter((ch) => ch !== pickedChannel);
+    } else if (activeChannels.length > 1) {
+      // Rotate picked channel to the back for round-robin fairness
+      activeChannels = [...activeChannels.filter((ch) => ch !== pickedChannel), pickedChannel];
+    }
   }
   return result;
 }
@@ -242,8 +267,9 @@ export async function getEnglishVideos(options?: {
 }): Promise<EnglishVideoItem[]> {
   const now = Date.now();
   const isFresh = cachedVideos.length > 0 && now - lastFetchedAt < CACHE_TTL_MS;
+  const inFailureCooldown = cachedVideos.length === 0 && now - lastFailedAt < FAILED_COOLDOWN_MS;
 
-  if (!isFresh || options?.forceRefresh) {
+  if ((!isFresh && !inFailureCooldown) || options?.forceRefresh) {
     if (!refreshInFlight) {
       refreshInFlight = (async () => {
         const settled = await Promise.allSettled(ENGLISH_CHANNELS.map(fetchChannelFeed));
@@ -267,6 +293,9 @@ export async function getEnglishVideos(options?: {
           collected.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
           cachedVideos = collected;
           lastFetchedAt = Date.now();
+          lastFailedAt = 0;
+        } else {
+          lastFailedAt = Date.now();
         }
         return cachedVideos;
       })().finally(() => {
