@@ -122,7 +122,6 @@ export async function ensureDbSchema(): Promise<void> {
   try {
     await runScript('core schema', `
       ALTER TABLE users ADD COLUMN IF NOT EXISTS ielts_daily_count INT DEFAULT 0;
-      ALTER TABLE users ADD COLUMN IF NOT EXISTS bio VARCHAR(80);
       ALTER TABLE users ADD COLUMN IF NOT EXISTS ielts_daily_date DATE;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS ielts_trial_used INT DEFAULT 0;
 

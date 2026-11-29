@@ -63,8 +63,6 @@ router.get('/session/:id', validateParams(idParamSchema), asyncHandler(async (re
        CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.native_lang   ELSE ua.native_lang   END AS partner_native_lang,
        CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.learning_lang ELSE ua.learning_lang END AS partner_learning_lang,
        CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.level         ELSE ua.level         END AS partner_level,
-       CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.gender        ELSE ua.gender        END AS partner_gender,
-       CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.bio           ELSE ua.bio           END AS partner_bio,
        CASE WHEN s.user_a_id = ${userId}::uuid THEN COALESCE(ub.is_premium, false) ELSE COALESCE(ua.is_premium, false) END AS partner_is_premium
      FROM sessions s
      -- An AI session has no second person, so an inner join dropped the row and the
@@ -90,25 +88,6 @@ router.get('/session/:id', validateParams(idParamSchema), asyncHandler(async (re
      ORDER BY m.sent_at ASC
   `;
 
-  let partnerStats = { talks: 0, hours: 0, avgRating: 0, ratingCount: 0 };
-  if (session.partner_id) {
-    const statsRows = await prisma.$queryRaw<Array<{ talks: number; mins: number; avg_r: number; cnt_r: number }>>`
-      SELECT
-        (SELECT COUNT(*)::int FROM sessions sp WHERE (sp.user_a_id = ${session.partner_id}::uuid OR sp.user_b_id = ${session.partner_id}::uuid) AND sp.status = 'ended' AND sp.kind <> 'ai') AS talks,
-        (SELECT COALESCE(SUM(LEAST(EXTRACT(EPOCH FROM (sp.ended_at - sp.started_at)) / 60, 60)), 0)::int FROM sessions sp WHERE (sp.user_a_id = ${session.partner_id}::uuid OR sp.user_b_id = ${session.partner_id}::uuid) AND sp.status = 'ended' AND sp.ended_at IS NOT NULL AND sp.started_at IS NOT NULL) AS mins,
-        (SELECT COALESCE(AVG(r.score), 0)::float FROM ratings r WHERE r.rated_id = ${session.partner_id}::uuid) AS avg_r,
-        (SELECT COUNT(*)::int FROM ratings r WHERE r.rated_id = ${session.partner_id}::uuid) AS cnt_r
-    `.catch(() => []);
-    if (statsRows[0]) {
-      partnerStats = {
-        talks: Number(statsRows[0].talks || 0),
-        hours: Math.round((Number(statsRows[0].mins || 0) / 60) * 10) / 10,
-        avgRating: Number(statsRows[0].avg_r || 0),
-        ratingCount: Number(statsRows[0].cnt_r || 0),
-      };
-    }
-  }
-
   return res.json({
     session: {
       id: session.id,
@@ -125,9 +104,6 @@ router.get('/session/:id', validateParams(idParamSchema), asyncHandler(async (re
       partnerNativeLang: session.partner_native_lang,
       partnerLearningLang: session.partner_learning_lang,
       partnerLevel: session.partner_level,
-      partnerGender: session.partner_gender || null,
-      partnerBio: session.partner_bio || null,
-      partnerStats,
       partnerIsPremium: Boolean(session.partner_is_premium),
     },
     messages,

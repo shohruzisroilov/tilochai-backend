@@ -17,7 +17,6 @@ model User {
   learningLang           String    @default("en") @map("learning_lang") @db.VarChar(3)
   level                  Int       @default(1) @db.SmallInt
   gender                 String?   @db.VarChar(6)
-  bio                    String?   @db.VarChar(80)
   isOnline               Boolean?  @default(false) @map("is_online")
   lastSeen               DateTime? @map("last_seen")
   isPremium              Boolean?  @default(false) @map("is_premium")
