@@ -180,7 +180,13 @@ router.get('/stats/activity', validateQuery(activityQuerySchema), async (req: Re
     const query = req.query as { range?: 'week' | 'month' | 'all' };
     const range = query.range || 'week';
 
-    const minutesExpr = Prisma.raw(`LEAST(EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) / 60, 60)`);
+    // LEAST() NULL'ni tashlab yuboradi: LEFT JOIN'da sessiyasiz kun uchun LEAST(NULL, 60) = 60
+    // bo'lardi va yangi foydalanuvchi grafigida har bir bo'sh kun 60 daqiqa ko'rinardi.
+    // Vaqti yo'q qator 0 hisoblanadi, bitta suhbat 0..60 daqiqa oralig'ida.
+    const minutesExpr = Prisma.raw(
+      `CASE WHEN s.started_at IS NULL OR s.ended_at IS NULL THEN 0
+            ELSE GREATEST(LEAST(EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) / 60, 60), 0) END`
+    );
 
     if (range === 'all') {
       const rows = await prisma.$queryRaw<Array<{ key: string; minutes: number; sessions: number }>>`
