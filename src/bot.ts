@@ -28,7 +28,7 @@ const HOW_IT_WORKS_TEXT =
   `1. Choose your level (A1 to C2).\n` +
   `2. We find you a partner in seconds.\n` +
   `3. Talk. That's it.\n\n` +
-  `The more you speak, the easier it gets. Invite a friend and you get <b>+15 bonus minutes</b> when they join.`;
+  `The more you speak, the easier it gets. Invite a friend and you both get <b>+15 bonus minutes</b> when they join.`;
 
 function buildStartKeyboard(openUrl: string) {
   const rows: any[] = [];
@@ -106,7 +106,7 @@ function buildInviteMessage({ link, top, me }: { link: string | null; top: any[]
   const lines = [
     '<b>Invite Friends</b>',
     '',
-    'Share your link. Every friend who joins gives you <b>+15 bonus minutes</b>.',
+    'Share your link. When a friend joins, you both get <b>+15 bonus minutes</b>.',
     '',
     '<b>This week</b>',
   ];

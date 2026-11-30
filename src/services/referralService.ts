@@ -79,9 +79,11 @@ export async function attributeReferral(referred: { id: string; telegramId: bigi
         },
       });
 
+      // Taklif bilan kelgan do'st ham +15 daqiqa oladi (egasi qarori, docs/qarorlar.md):
+      // havolani ulashishga ikkala tomonda ham sabab bo'lsin.
       await tx.user.update({
         where: { id: referred.id },
-        data: { referredBy: referrer.id },
+        data: { referredBy: referrer.id, bonusMinutes: { increment: MINUTES_PER_REFERRAL } },
       });
 
       return updated;
