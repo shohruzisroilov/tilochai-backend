@@ -20,7 +20,7 @@ const broadcastBodySchema = z.object({
   buttonUrl: z
     .string()
     .max(512)
-    .refine((v) => !v.trim() || /^(https|tg):///i.test(v.trim()), {
+    .refine((v) => !v.trim() || /^(https|tg):[/][/]/i.test(v.trim()), {
       message: 'buttonUrl must start with https:// or tg://',
     })
     .optional(),
