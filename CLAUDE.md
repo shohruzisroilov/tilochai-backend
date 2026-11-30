@@ -4,7 +4,7 @@
 `../frontend/CLAUDE.md` va `../frontend/docs/`. Bu fayl faqat backend kodi haqida.
 
 ## Stack
-Express + Prisma (Postgres) + Socket.io + Telegraf bot + LiveKit + OpenAI. Node 20, ESM (`.js` bilan import).
+Express + Prisma (Postgres) + Socket.io + Telegraf bot + LiveKit. Node 20, ESM (`.js` bilan import).
 Hetzner VPS'da PM2 (`ecosystem.config.cjs`, ilova nomi `tilochai-backend`).
 
 ## Buyruqlar
@@ -28,8 +28,8 @@ Test qizil bo'lsa deploy bo'lmaydi. Uchala repoda faqat `main` branch bor.
 - `src/services/` — biznes mantiq:
   - `socketService.ts` — juftlashtirish navbati, chat, qo'ng'iroq, sweeper'lar (eng katta fayl, avval izohlarni o'qi).
   - `matchingService.ts` (kim kim bilan juftlashadi), `sessionAccounting.ts` + `sessionDuration.ts` (daqiqa hisobi).
-  - `aiPartnerService.ts`, `aiConversationService.ts`, `aiUsage.ts`, `openaiClient.ts` — AI suhbatdosh va limitlari.
-  - `settingsService.ts` — `app_settings` (admin paneldan o'zgaradigan limitlar), sinxron kesh.
+  - `settingsService.ts` — `app_settings` (admin paneldan o'zgaradigan limitlar), sinxron kesh. Faqat
+    `SETTING_DEFAULTS` dagi kalitlar admin panelga qaytadi.
   - `notificationService.ts`, `engagementService.ts`, `broadcastService.ts` — bot xabarlari (Toshkent vaqti).
   - `referralService.ts`, `acquisition.ts` (`src_<kanal>` reklama manbasi), `premiumExpiry.ts`, `banCache.ts`,
     `livekitService.ts`, `leaderboardService.ts`, `partnerListingService.ts`, `videoFeedService.ts`.
@@ -44,6 +44,9 @@ Test qizil bo'lsa deploy bo'lmaydi. Uchala repoda faqat `main` branch bor.
 - Izohlar "nima uchun"ni tushuntiradi; ko'pincha avvalgi xatoning sababi yozilgan. O'qimasdan tegma.
 - Ma'lumot o'chiradigan migratsiya, narx yoki to'lovga oid o'zgarish — avval egasidan so'ra.
 - Sana va kunlik limitlar Toshkent vaqti bo'yicha (`utils/timezone.ts`), UTC emas.
+- AI suhbatdosh 2026-12-01 da olib tashlangan. `sessions.kind = 'ai'` qatorlari, `ai_conversations`, `ai_messages`,
+  `user_vocabulary_bank` jadvallari va Prisma modellari tarix uchun qoldi: `kind <> 'ai'` filtrlarini olib tashlamang.
+  Sxemadan modelni o'chirish `db push` da jadvalni o'chiradi — avval egasidan so'ra (`db-sxema` skill).
 
 ## Vositalar
 - Skilllar (`.claude/skills/`): `tekshir` (typecheck/test/build, faqat xatolar), `db-sxema`, `api-endpoint`,
