@@ -181,7 +181,7 @@ export function createBot(): Telegraf | null {
     { command: 'help', description: 'Help' },
   ], { language_code: 'en' }).catch(console.warn);
 
-  bot.telegram.setMyName('Tiloch - English Speaking').catch((err) => console.warn('[bot] setMyName:', err?.message || err));
+  bot.telegram.setMyName('Tiloch - Speaking Practice').catch((err) => console.warn('[bot] setMyName:', err?.message || err));
 
   bot.telegram.setMyDescription(
     "Ingliz tilini bilasiz, lekin gapirishga qo'rqasizmi? 🎙\n\n" +
