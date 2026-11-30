@@ -15,7 +15,15 @@ const broadcastBodySchema = z.object({
   message: z.string().min(1).max(4096),
   parseMode: z.enum(['HTML', 'Markdown']).optional().default('HTML'),
   buttonText: z.string().max(64).optional(),
-  buttonUrl: z.string().max(512).optional(),
+  // Telegram inline tugmasi faqat https:// yoki tg:// havolani qabul qiladi. Noto'g'ri havola
+  // bilan har bir xabar rad etilib, butun broadcast jimgina muvaffaqiyatsiz tugardi.
+  buttonUrl: z
+    .string()
+    .max(512)
+    .refine((v) => !v.trim() || /^(https|tg):///i.test(v.trim()), {
+      message: 'buttonUrl must start with https:// or tg://',
+    })
+    .optional(),
   disableNotification: z.boolean().optional(),
 });
 
