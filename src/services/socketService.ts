@@ -12,6 +12,7 @@ import { isOriginAllowed } from '../config/cors.js';
 import { bankSessionMinutes } from './sessionAccounting.js';
 import { isUserBanned } from './banCache.js';
 import { tashkentToday, dateToString } from '../utils/timezone.js';
+import { allowChatMessage } from './chatThrottle.js';
 
 const MAX_MESSAGE_LENGTH = 4000;
 export const userSockets = new Map<string, string>();
@@ -107,6 +108,10 @@ export interface CustomSocket extends Socket {
   blockedSet?: Set<string>;
   fallbackTimer?: NodeJS.Timeout;
   currentSessionId?: string;
+  /** send_message vaqtlari (chatThrottle.ts). */
+  chatTimes?: number[];
+  /** matchingService.ts dagi MatchableSocket.lastMatchingUser izohiga qara. */
+  lastMatchingUser?: any;
 }
 
 export function initSocketIO(httpServer: HttpServer): Server {
@@ -124,6 +129,9 @@ export function initSocketIO(httpServer: HttpServer): Server {
       credentials: true,
     },
     pingTimeout: 60000,
+    // Standart 1 MB. Eng katta qonuniy hodisa — 4000 belgili chat xabari; kattaroq
+    // paketni server xotiraga olib, parse qilishiga hojat yo'q.
+    maxHttpBufferSize: 64 * 1024,
   });
 
   _io = io;
@@ -260,11 +268,16 @@ export function initSocketIO(httpServer: HttpServer): Server {
       }
     });
 
-    socket.on('send_message', async ({ session_id, content }: { session_id: string; content: string }) => {
-      if (!session_id || !content?.trim()) return;
+    socket.on('send_message', async (payload: { session_id?: unknown; content?: unknown } = {}) => {
+      const { session_id, content } = payload || {};
+      // Mijoz istalgan JSON yuborishi mumkin: satr bo'lmagan `content` ilgari .trim() da
+      // tashlab, ishlov berilmagan rad etish (unhandled rejection) qoldirardi.
+      if (typeof session_id !== 'string' || typeof content !== 'string') return;
+      if (!session_id || !content.trim()) return;
 
       const trimmed = content.trim().slice(0, MAX_MESSAGE_LENGTH);
       if (socket.currentSessionId !== session_id) return;
+      if (!allowChatMessage((socket.chatTimes ??= []))) return;
 
       try {
         const msg = await prisma.message.create({
@@ -831,12 +844,7 @@ async function pairUsers(io: Server, userAId: string, userBId: string) {
   if (!preA?.connected || !preB?.connected) {
     const stillHere = preA?.connected ? preA : (preB?.connected ? preB : null);
     if (stillHere && stillHere.userId) {
-      const prevPref = stillHere.matchingUser?.partnerPref || 'any';
-      stillHere.isWaiting = true;
-      const freshUser = await prisma.user.findUnique({ where: { id: stillHere.userId } }).catch(() => null);
-      if (freshUser) (freshUser as any).partnerPref = prevPref;
-      stillHere.matchingUser = freshUser;
-      stillHere.emit('match_waiting', {});
+      await restoreWaitingSocket(stillHere, stillHere.userId);
       runMatching(io);
     }
     return;
@@ -920,10 +928,16 @@ async function pairUsers(io: Server, userAId: string, userBId: string) {
 
 async function restoreWaitingSocket(socket: CustomSocket | undefined, uid: string) {
   if (!socket?.connected) return;
+  // findAllPairs() juftlashda matchingUser'ni null qiladi, shuning uchun filtrlar
+  // lastMatchingUser'dan olinadi. Aks holda "faqat ayollar" va daraja oralig'i jimgina
+  // yo'qolib, keyingi juftlash filtrsiz bo'lardi.
+  const prev = socket.matchingUser ?? socket.lastMatchingUser;
   const prevMeta = {
-    partnerPref: socket.matchingUser?.partnerPref,
-    recentPartnerIds: socket.matchingUser?.recentPartnerIds,
-    waitingSince: socket.matchingUser?.waitingSince,
+    partnerPref: prev?.partnerPref,
+    minLevel: prev?.minLevel,
+    maxLevel: prev?.maxLevel,
+    recentPartnerIds: prev?.recentPartnerIds,
+    waitingSince: prev?.waitingSince,
   };
   socket.isWaiting = true;
   const freshUser = await prisma.user.findUnique({ where: { id: uid } }).catch(() => null);

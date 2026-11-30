@@ -18,6 +18,12 @@ export interface MatchableSocket {
   isWaiting?: boolean;
   blockedSet?: Set<string>;
   matchingUser?: SocketUserPref | null;
+  /**
+   * Juftlanganda matchingUser null qilinadi. Juftlash muvaffaqiyatsiz bo'lsa (sherik shu
+   * orada uzildi, LiveKit xatosi) odam navbatga qaytariladi va uning filtrlari (faqat
+   * ayollar, daraja oralig'i) shu yerdan tiklanadi. Ilgari ular null'dan o'qilib yo'qolardi.
+   */
+  lastMatchingUser?: SocketUserPref | null;
 }
 
 export function isBlockedPair<T extends MatchableSocket>(a: T, b: T): boolean {
@@ -95,6 +101,8 @@ export function findAllPairs<T extends MatchableSocket>(waiting: T[]): Array<[T,
   waiting = [...waiting].sort(byPremiumFirst);
 
   const lock = (a: T, b: T) => {
+    a.lastMatchingUser = a.matchingUser;
+    b.lastMatchingUser = b.matchingUser;
     a.isWaiting = false;
     b.isWaiting = false;
     a.matchingUser = null;
