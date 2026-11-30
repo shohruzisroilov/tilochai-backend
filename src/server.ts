@@ -15,6 +15,7 @@ import { createBot } from './bot.js';
 import { setBotInstance } from './services/notificationService.js';
 import { startEngagementScheduler } from './services/engagementService.js';
 import { startPremiumExpiryScheduler } from './services/premiumExpiry.js';
+import { startAiUsageSweeper } from './services/aiUsage.js';
 import { prisma, ensureDbSchema } from './db/prisma.js';
 
 import { authRoutes } from './routes/authRoutes.js';
@@ -177,6 +178,7 @@ server.listen(PORT, '0.0.0.0', () => {
 
 // Bot'dan mustaqil: bot tokeni bo'lmasa ham Premium muddati tugashi kerak.
 startPremiumExpiryScheduler();
+startAiUsageSweeper();
 
 const bot = createBot();
 if (bot) {

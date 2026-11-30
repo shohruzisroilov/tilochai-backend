@@ -30,6 +30,7 @@ import { countedMinutes, MAX_COUNTED_MINUTES } from '../services/sessionDuration
 import { sanitizeUser, getDailyResetDateString } from './authRoutes.js';
 import { prisma } from '../db/prisma.js';
 import { Prisma } from '@prisma/client';
+import { addAiMinutes, takeAiActivity, touchAiActivity } from '../services/aiUsage.js';
 import { tashkentToday } from '../utils/timezone.js';
 
 const router = Router();
@@ -67,6 +68,8 @@ router.post(
       if (userId) {
         dbUser = await prisma.user.findUnique({ where: { id: userId } });
         const limitMsg = await limitReason(dbUser);
+        // Server o'zi ham AI vaqtini kuzatadi (services/aiUsage.ts): ilova yopilsa ham hisoblanadi.
+        if (!limitMsg) touchAiActivity(dbUser?.id);
         if (limitMsg) {
           return res.status(403).json({
             ok: false,
@@ -290,6 +293,8 @@ router.post(
         ? await prisma.user.findUnique({ where: { id: userId } }).catch(() => null)
         : null;
       const limitMsg = await limitReason(dbUser);
+      // Server o'zi ham AI vaqtini kuzatadi (services/aiUsage.ts): ilova yopilsa ham hisoblanadi.
+      if (!limitMsg) touchAiActivity(dbUser?.id);
       if (limitMsg) {
         return res
           .status(403)
@@ -337,6 +342,8 @@ router.post(
     try {
       dbUser = await prisma.user.findUnique({ where: { id: userId } }).catch(() => null);
       const limitMsg = await limitReason(dbUser);
+      // Server o'zi ham AI vaqtini kuzatadi (services/aiUsage.ts): ilova yopilsa ham hisoblanadi.
+      if (!limitMsg) touchAiActivity(dbUser?.id);
       if (limitMsg) {
         return res.status(403).json({ ok: false, limitReached: true, error: limitMsg, message: limitMsg });
       }
@@ -601,6 +608,8 @@ router.post(
       // through the same rule real sessions use (30s floor, 60min ceiling) rather than
       // recomputing the maths a second time and drifting from it.
       const { durationSeconds, history, wpmSamples } = req.body || {};
+      // Ilova o'zi hisobot berdi: server kuzatuvini o'chiramiz, daqiqa ikki marta yozilmasin.
+      takeAiActivity(userId);
       const durSec = Math.min(
         Math.max(parseInt(durationSeconds || '0', 10) || 0, 0),
         MAX_COUNTED_MINUTES * 60
@@ -609,28 +618,7 @@ router.post(
       let sessionStats: { turnCount: number; wordsSpoken: number; avgWpm: number | null } | null = null;
 
       if (userId && minutesToAdd > 0) {
-        const dailyLimit = Math.max(getSettingIntSync('daily_free_minutes'), 0);
-        await prisma.$executeRaw`
-          UPDATE users SET
-             daily_minutes = CASE
-               WHEN daily_reset_at IS NULL OR daily_reset_at < (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tashkent')::date THEN ${minutesToAdd}
-               ELSE COALESCE(daily_minutes, 0) + ${minutesToAdd}
-             END,
-             bonus_minutes = CASE
-               WHEN ${dailyLimit} <= 0 THEN COALESCE(bonus_minutes, 0)
-               ELSE GREATEST(
-                 0,
-                 COALESCE(bonus_minutes, 0) - GREATEST(
-                   0,
-                   (CASE WHEN daily_reset_at IS NULL OR daily_reset_at < (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tashkent')::date THEN 0 ELSE COALESCE(daily_minutes, 0) END + ${minutesToAdd})
-                   - GREATEST(${dailyLimit}, CASE WHEN daily_reset_at IS NULL OR daily_reset_at < (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tashkent')::date THEN 0 ELSE COALESCE(daily_minutes, 0) END)
-                 )
-               )
-             END,
-             daily_reset_at = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tashkent')::date
-           WHERE id = ${userId}::uuid
-        `;
-
+        await addAiMinutes(userId, minutesToAdd);
         // Record the practice as a session so it reaches the streak, the profile
         // stats and the recent-sessions list. Without this, half an hour with the AI
         // partner left no trace anywhere and looked like nothing had happened.
