@@ -19,7 +19,7 @@ const MEDALS = ['1.', '2.', '3.'];
 
 // Bot matnlari o'zbekcha: botni hali ilovani ko'rmagan o'zbek o'quvchi ochadi. Ilova ichi
 // inglizcha (A2) qoladi. Manba: tilochai-frontend/docs/marketing/matnlar.md §3.
-const START_BUTTON = '🎙 Start speaking';
+const START_BUTTON = '🎙 Gapirishni boshlash';
 
 const WELCOME_TEXT =
   `<b>Ingliz tilini bilasiz. Endi gapiring.</b> 🎙\n\n` +
@@ -32,7 +32,7 @@ const WELCOME_TEXT =
 const HOW_IT_WORKS_TEXT =
   `<b>Qanday ishlaydi</b>\n\n` +
   `1. Darajangizni tanlang (A1–C2).\n` +
-  `2. "Find a partner" ni bosing — sizga mos sherik topamiz.\n` +
+  `2. "Sherik topish" (Find a partner) tugmasini bosing — sizga mos sherik topamiz.\n` +
   `3. Gaplashing. Mavzu kerak bo'lsa, tayyor savollar bor.\n\n` +
   `Do'stingiz havolangiz orqali qo'shilsa, <b>ikkalangizga +15 daqiqa</b>.`;
 
@@ -60,7 +60,7 @@ function rankLabel(i: number): string {
 }
 
 function userName(row: any): string {
-  return escapeHtml(row.display_name || row.displayName || row.username || 'Anonymous');
+  return escapeHtml(row.display_name || row.displayName || row.username || 'Anonim');
 }
 
 function levelTag(level: number): string {
@@ -71,75 +71,75 @@ function levelTag(level: number): string {
 function formatTime(minutes: number): string {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
-  if (h === 0) return `${m}m`;
-  if (m === 0) return `${h}h`;
-  return `${h}h ${m}m`;
+  if (h === 0) return `${m} daq`;
+  if (m === 0) return `${h} soat`;
+  return `${h} soat ${m} daq`;
 }
 
 function buildLeaderboardMessage({ mostActive, topRated }: { mostActive: any[]; topRated: any[] }): string {
-  const lines = ['<b>Top Speakers</b>'];
+  const lines = ['<b>Eng faol suhbatdoshlar</b>'];
 
-  lines.push('', '<b>Most practice time</b>');
+  lines.push('', "<b>Eng ko'p mashq qilganlar</b>");
   if (mostActive.length) {
     mostActive.forEach((u, i) => {
       lines.push(
-        `${rankLabel(i)} ${userName(u)}${levelTag(u.level)} - ` +
-        `${formatTime(u.total_minutes || u.totalMinutes || 0)} · ${u.session_count || u.sessionCount} ${(u.session_count || u.sessionCount) === 1 ? 'talk' : 'talks'}`
+        `${rankLabel(i)} ${userName(u)}${levelTag(u.level)} — ` +
+        `${formatTime(u.total_minutes || u.totalMinutes || 0)} · ${u.session_count || u.sessionCount} ta suhbat`
       );
     });
   } else {
-    lines.push('<i>No talks yet. Be the first!</i>');
+    lines.push("<i>Hali suhbat yo'q. Birinchi bo'ling!</i>");
   }
 
-  lines.push('', '<b>Best rated</b>');
+  lines.push('', '<b>Eng yuqori baholanganlar</b>');
   if (topRated.length) {
     topRated.forEach((u, i) => {
       lines.push(
-        `${rankLabel(i)} ${userName(u)}${levelTag(u.level)} - ` +
-        `${Number(u.avg_rating || u.avgRating || 0).toFixed(1)}★ · ${u.rating_count || u.ratingCount} ${(u.rating_count || u.ratingCount) === 1 ? 'review' : 'reviews'}`
+        `${rankLabel(i)} ${userName(u)}${levelTag(u.level)} — ` +
+        `${Number(u.avg_rating || u.avgRating || 0).toFixed(1)}★ · ${u.rating_count || u.ratingCount} ta baho`
       );
     });
   } else {
-    lines.push('<i>No reviews yet.</i>');
+    lines.push("<i>Hali baho yo'q.</i>");
   }
 
-  lines.push('', 'Not on the list? Start speaking today.');
+  lines.push('', "Ro'yxatda yo'qmisiz? Bugun gaplashishni boshlang.");
 
   return lines.join('\n');
 }
 
 function buildInviteMessage({ link, top, me }: { link: string | null; top: any[]; me: { count: number; rank: number | null } }): string {
   const lines = [
-    '<b>Invite Friends</b>',
+    "<b>Do'st taklif qilish</b>",
     '',
     "Havolangizni yuboring. Do'stingiz qo'shilsa, <b>ikkalangizga +15 daqiqa</b>.",
     '',
-    '<b>This week</b>',
+    '<b>Shu hafta</b>',
   ];
 
   if (top.length) {
     top.forEach((u, i) => {
       lines.push(
-        `${rankLabel(i)} ${userName(u)} - <b>${u.weekly_count || u.weeklyCount}</b> ${(u.weekly_count || u.weeklyCount) === 1 ? 'friend' : 'friends'}`
+        `${rankLabel(i)} ${userName(u)} — <b>${u.weekly_count || u.weeklyCount}</b> ta do'st`
       );
     });
   } else {
-    lines.push('<i>No invites yet. Be the first!</i>');
+    lines.push("<i>Hali taklif yo'q. Birinchi bo'ling!</i>");
   }
 
-  lines.push('', '<b>You</b>');
+  lines.push('', '<b>Siz</b>');
   if (me.count > 0) {
     lines.push(
-      `<b>${me.count}</b> ${me.count === 1 ? 'friend' : 'friends'} · #${me.rank}`,
+      `<b>${me.count}</b> ta do'st · ${me.rank}-o'rin`,
     );
   } else {
-    lines.push('<i>0 friends this week.</i>', 'Send your link - it takes 10 seconds.');
+    lines.push("<i>Bu hafta hali do'st taklif qilmadingiz.</i>", 'Havolani yuboring — 10 soniya oladi.');
   }
 
   if (link) {
     lines.push(
       '',
-      '<b>Your link:</b>',
+      '<b>Havolangiz:</b>',
       link,
     );
   }
@@ -208,7 +208,7 @@ export function createBot(): Telegraf | null {
     bot.telegram.setChatMenuButton({
       menuButton: {
         type: 'web_app',
-        text: 'Start speaking',
+        text: 'Gapirish',
         web_app: { url: MINI_APP_URL },
       },
     }).catch(console.warn);
@@ -252,7 +252,7 @@ export function createBot(): Telegraf | null {
     if (MINI_APP_URL) {
       ctx.setChatMenuButton({
         type: 'web_app',
-        text: 'Start speaking',
+        text: 'Gapirish',
         web_app: { url: openUrl }
       }).catch(console.warn);
     }
@@ -275,7 +275,7 @@ export function createBot(): Telegraf | null {
       );
     } catch (err) {
       console.error('Error building leaderboard:', err);
-      ctx.reply('Sorry, this does not work now. Please try again later.');
+      ctx.reply("Kechirasiz, hozir ishlamayapti. Birozdan so'ng qayta urinib ko'ring.");
     }
   });
 
@@ -313,7 +313,7 @@ export function createBot(): Telegraf | null {
       );
     } catch (err) {
       console.error('Error building invite contest:', err);
-      ctx.reply('Something went wrong. Please try again.');
+      ctx.reply("Nimadir xato ketdi. Qayta urinib ko'ring.");
     }
   }
 
@@ -352,13 +352,13 @@ export function createBot(): Telegraf | null {
     if (openUrl) {
       ctx.setChatMenuButton({
         type: 'web_app',
-        text: 'Start speaking',
+        text: 'Gapirish',
         web_app: { url: openUrl }
       }).catch(console.warn);
     }
 
     return ctx.replyWithHTML(
-      `<b>Thank you!</b>\n\n${WELCOME_TEXT}`,
+      `<b>Rahmat!</b>\n\n${WELCOME_TEXT}`,
       buttons.length
         ? Markup.inlineKeyboard(buttons)
         : {}
@@ -374,7 +374,7 @@ export function createBot(): Telegraf | null {
       }).catch(console.error);
     }
     await ctx.reply(
-      "🔕 Notifications off. Send /unmute to turn them back on."
+      "🔕 Eslatmalar o'chirildi. Qayta yoqish uchun /unmute yuboring."
     );
   });
 
@@ -386,11 +386,11 @@ export function createBot(): Telegraf | null {
         data: { remindersEnabled: true, matchPingsEnabled: true },
       }).catch(console.error);
     }
-    await ctx.reply("🔔 Notifications turned on!");
+    await ctx.reply("🔔 Eslatmalar yoqildi!");
   });
 
   bot.action('mute_notifications', async (ctx) => {
-    await ctx.answerCbQuery("Notifications muted");
+    await ctx.answerCbQuery("Eslatmalar o'chirildi");
     const telegramId = ctx.from?.id;
     if (telegramId) {
       await prisma.user.updateMany({
@@ -401,17 +401,17 @@ export function createBot(): Telegraf | null {
     try {
       await ctx.editMessageReplyMarkup({
         inline_keyboard: [
-          [{ text: '🔔 Turn back on', callback_data: 'unmute_notifications' }],
+          [{ text: '🔔 Qayta yoqish', callback_data: 'unmute_notifications' }],
         ],
       });
     } catch {}
     await ctx.reply(
-      "🔕 Notifications off. Send /unmute to turn them back on."
+      "🔕 Eslatmalar o'chirildi. Qayta yoqish uchun /unmute yuboring."
     );
   });
 
   bot.action('unmute_notifications', async (ctx) => {
-    await ctx.answerCbQuery('Notifications enabled');
+    await ctx.answerCbQuery('Eslatmalar yoqildi');
     const telegramId = ctx.from?.id;
     if (telegramId) {
       await prisma.user.updateMany({
@@ -422,11 +422,11 @@ export function createBot(): Telegraf | null {
     try {
       await ctx.editMessageReplyMarkup({
         inline_keyboard: [
-          [{ text: "🔕 Mute notifications", callback_data: 'mute_notifications' }],
+          [{ text: "🔕 Eslatmalarni o'chirish", callback_data: 'mute_notifications' }],
         ],
       });
     } catch {}
-    await ctx.reply('🔔 Notifications turned on!');
+    await ctx.reply('🔔 Eslatmalar yoqildi!');
   });
 
   bot.action(/^friend_(accept|decline):([0-9a-f-]{36})$/i, async (ctx) => {
@@ -436,7 +436,7 @@ export function createBot(): Telegraf | null {
     const telegramId = ctx.from?.id;
 
     if (!telegramId) {
-      await ctx.answerCbQuery('Please open the app.');
+      await ctx.answerCbQuery('Ilovani oching.');
       return;
     }
 
@@ -447,11 +447,11 @@ export function createBot(): Telegraf | null {
     const friendship = await prisma.friendship.findUnique({ where: { id: friendshipId } });
 
     if (!user || !friendship || friendship.addresseeId !== user.id) {
-      await ctx.answerCbQuery('Request not found.');
+      await ctx.answerCbQuery("So'rov topilmadi.");
       return;
     }
     if (friendship.status !== 'pending') {
-      await ctx.answerCbQuery(friendship.status === 'accepted' ? 'Already accepted!' : 'Already handled.');
+      await ctx.answerCbQuery(friendship.status === 'accepted' ? 'Allaqachon qabul qilingan!' : "Bu so'rov allaqachon ko'rib chiqilgan.");
       try { await ctx.editMessageReplyMarkup({ inline_keyboard: [] }); } catch {}
       return;
     }
@@ -462,16 +462,16 @@ export function createBot(): Telegraf | null {
       data: { status: nextStatus },
     });
 
-    await ctx.answerCbQuery(action === 'accept' ? 'Added to Speaking Friends!' : 'Declined');
+    await ctx.answerCbQuery(action === 'accept' ? "Do'stlarga qo'shildi!" : 'Rad etildi');
     try {
       await ctx.editMessageText(
         action === 'accept'
-          ? '🤝 <b>Speaking Friend added!</b>\n\nYou can now message or call each other inside Tiloch.'
-          : 'Request declined.',
+          ? "🤝 <b>Do'st qo'shildi!</b>\n\nEndi Tiloch ichida bir-biringizga yozishingiz va qo'ng'iroq qilishingiz mumkin."
+          : "So'rov rad etildi.",
         {
           parse_mode: 'HTML',
           reply_markup: action === 'accept' && MINI_APP_URL
-            ? { inline_keyboard: [[{ text: '💬 Open Friends', web_app: { url: `${MINI_APP_URL}${MINI_APP_URL.includes('?') ? '&' : '?'}startapp=friend_${friendship.requesterId}` } }]] }
+            ? { inline_keyboard: [[{ text: "💬 Do'stlarni ochish", web_app: { url: `${MINI_APP_URL}${MINI_APP_URL.includes('?') ? '&' : '?'}startapp=friend_${friendship.requesterId}` } }]] }
             : { inline_keyboard: [] },
         }
       );
@@ -481,12 +481,12 @@ export function createBot(): Telegraf | null {
   bot.help((ctx) => {
     ctx.replyWithHTML(
       `${HOW_IT_WORKS_TEXT}\n\n` +
-      `<b>Commands</b>\n` +
-      `/start - Open Tiloch\n` +
-      `/top - Top speakers\n` +
-      `/invite - Invite a friend\n` +
-      `/mute - Stop notifications\n` +
-      `/unmute - Get notifications`,
+      `<b>Buyruqlar</b>\n` +
+      `/start — Tiloch'ni ochish\n` +
+      `/top — Eng faol suhbatdoshlar\n` +
+      `/invite — Do'st taklif qilish\n` +
+      `/mute — Eslatmalarni o'chirish\n` +
+      `/unmute — Eslatmalarni yoqish`,
       buildStartKeyboard(MINI_APP_URL || '')
     );
   });
@@ -496,7 +496,7 @@ export function createBot(): Telegraf | null {
     const text = ctx.message.text?.trim() || '';
     if (text.startsWith('/')) return;
     await ctx.replyWithHTML(
-      `Ready for a real English conversation?\n\nTap <b>Speak Now</b> below.`,
+      `Ingliz tilida jonli suhbatga tayyormisiz?\n\nPastdagi <b>${START_BUTTON}</b> tugmasini bosing.`,
       buildStartKeyboard(MINI_APP_URL || '')
     );
   });

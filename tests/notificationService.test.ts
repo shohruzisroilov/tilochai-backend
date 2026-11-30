@@ -13,11 +13,11 @@ describe('Notification Service Utilities', () => {
 
   describe('formatTime', () => {
     test('formats minutes into human readable string', () => {
-      assert.equal(formatTime(15), '15m');
-      assert.equal(formatTime(60), '1h');
-      assert.equal(formatTime(75), '1h 15m');
-      assert.equal(formatTime(120), '2h');
-      assert.equal(formatTime(135), '2h 15m');
+      assert.equal(formatTime(15), '15 daq');
+      assert.equal(formatTime(60), '1 soat');
+      assert.equal(formatTime(75), '1 soat 15 daq');
+      assert.equal(formatTime(120), '2 soat');
+      assert.equal(formatTime(135), '2 soat 15 daq');
     });
   });
 
