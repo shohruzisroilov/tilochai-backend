@@ -22,6 +22,7 @@ import { userRoutes } from './routes/userRoutes.js';
 import { sessionRoutes } from './routes/sessionRoutes.js';
 import { adminRoutes } from './routes/adminRoutes.js';
 import { reviewRoutes } from './routes/reviewRoutes.js';
+import { publicRoutes } from './routes/publicRoutes.js';
 import { leaderboardRoutes } from './routes/leaderboardRoutes.js';
 import { partnerListingRoutes } from './routes/partnerListingRoutes.js';
 import { videoRoutes } from './routes/videoRoutes.js';
@@ -127,6 +128,8 @@ if (docsEnabled) {
 app.use('/auth', authIpLimiter, authLimiter, authRoutes);
 app.use('/admin', adminLimiter, adminRoutes);
 app.use(aiPartnerRoutes);
+// Ochiq (tokensiz) marshrutlar userRoutes'dan oldin: u keyingi hamma narsadan token talab qiladi.
+app.use(publicRoutes);
 app.use(userRoutes);
 app.use(sessionRoutes);
 app.use(reviewRoutes);
