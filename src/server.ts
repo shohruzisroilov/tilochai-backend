@@ -1,3 +1,5 @@
+// Birinchi import bo'lishi shart (instrument.ts izohiga qara).
+import { Sentry, sentryEnabled } from './instrument.js';
 import express, { Request, Response, NextFunction } from 'express';
 import http from 'http';
 import cors from 'cors';
@@ -147,6 +149,9 @@ app.use((req: Request, res: Response) => {
   });
 });
 
+// Sentry'ga yuborib, so'ng o'zimizning javob beruvchimizga uzatadi.
+if (sentryEnabled) Sentry.setupExpressErrorHandler(app);
+
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   if (err.statusCode === 413 || err.type === 'entity.too.large') {
     return res.status(413).json({ error: 'Payload too large' });
@@ -257,10 +262,17 @@ process.once('SIGTERM', () => shutdown('SIGTERM'));
 // Without these a single unhandled rejection takes the whole process down with no
 // diagnostic, and on Node 18+ an unhandled rejection is fatal by default.
 process.on('unhandledRejection', (reason: any) => {
+  if (sentryEnabled) Sentry.captureException(reason);
   logger.error({ err: reason }, 'Unhandled promise rejection — continuing');
 });
 
 process.on('uncaughtException', (err: Error) => {
+  if (sentryEnabled) Sentry.captureException(err);
   logger.error({ err }, 'Uncaught exception — shutting down');
+  // Server yopilishidan oldin xato Sentry'ga yetib borsin (ko'pi bilan 2 soniya kutiladi).
+  if (sentryEnabled) {
+    Sentry.flush(2000).finally(() => shutdown('uncaughtException', 1));
+    return;
+  }
   shutdown('uncaughtException', 1);
 });
