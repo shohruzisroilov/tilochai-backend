@@ -361,19 +361,11 @@ export function initSocketIO(httpServer: HttpServer): Server {
         return;
       }
 
-      // Check if user already has an active session
-      const activeSession = await prisma.session.findFirst({
-        where: {
-          OR: [{ userAId: userId }, { userBId: userId }],
-          status: 'active',
-        },
-        select: { id: true },
-      }).catch(() => null);
-
-      if (activeSession) {
-        socket.emit('already_in_call', { sessionId: activeSession.id });
-        return;
-      }
+      // Yangi sherik qidirayotgan odam eski qo'ng'iroqdan chiqib ketgan. Server qayta ishga
+      // tushganda (har deploy) uzilish taymerlari xotiradan yo'qoladi va sessiya 'active'
+      // qolib ketardi; frontend 'already_in_call' ni tinglamagani uchun qidiruv jimgina
+      // to'xtab qolardi. Endi bunday sessiya shu yerda yopiladi va qidiruv davom etadi.
+      await endAbandonedSessions(io, userId);
 
       // Check daily limit (base free minutes + referral bonus minutes; 0 = unlimited):
       const dailyLimit = getSettingIntSync('daily_free_minutes');
@@ -471,18 +463,11 @@ export function initSocketIO(httpServer: HttpServer): Server {
         return;
       }
 
-      const activeSession = await prisma.session.findFirst({
-        where: {
-          OR: [{ userAId: userId }, { userBId: userId }],
-          status: 'active',
-        },
-        select: { id: true },
-      }).catch(() => null);
-
-      if (activeSession) {
-        socket.emit('already_in_call', { sessionId: activeSession.id });
-        return;
-      }
+      // Yangi sherik qidirayotgan odam eski qo'ng'iroqdan chiqib ketgan. Server qayta ishga
+      // tushganda (har deploy) uzilish taymerlari xotiradan yo'qoladi va sessiya 'active'
+      // qolib ketardi; frontend 'already_in_call' ni tinglamagani uchun qidiruv jimgina
+      // to'xtab qolardi. Endi bunday sessiya shu yerda yopiladi va qidiruv davom etadi.
+      await endAbandonedSessions(io, userId);
 
       const dailyLimit = getSettingIntSync('daily_free_minutes');
       if (!user.isPremium && dailyLimit > 0) {
@@ -764,6 +749,33 @@ const ABANDONED_TEST_AFTER_HOURS = 6;
 function startAbandonedTestSweeper() {
   // Decommissioned: AI features and mock tests have been disabled
   return;
+}
+
+/**
+ * Foydalanuvchining hali 'active' turgan jonli sessiyalarini yopadi (u yangi qidiruv boshladi).
+ * Davomiylik 30 daqiqa bilan cheklanadi, xuddi stale sweeper'dagidek: tashlab ketilgan
+ * sessiya soatlab hisoblanib ketmasin. Sherigiga 'partner_left' yuboriladi.
+ */
+async function endAbandonedSessions(io: Server, userId: string): Promise<void> {
+  try {
+    const ended = await prisma.$queryRaw<Array<{ id: string; user_a_id: string | null; user_b_id: string | null; daily_room_name: string | null }>>`
+      UPDATE sessions
+         SET status = 'ended',
+             ended_at = LEAST(now(), COALESCE(started_at, now()) + interval '30 minutes')
+       WHERE status = 'active'
+         AND kind <> 'ai'
+         AND (user_a_id = ${userId}::uuid OR user_b_id = ${userId}::uuid)
+       RETURNING id, user_a_id, user_b_id, daily_room_name
+    `;
+    if (!ended.length) return;
+    await bankSessionMinutes(ended.map((x) => x.id)).catch(console.error);
+    for (const sess of ended) {
+      io.to(`session:${sess.id}`).emit('partner_left', {});
+      if (sess.daily_room_name) deleteRoom(sess.daily_room_name).catch(() => {});
+    }
+  } catch (err) {
+    console.error('[socket] endAbandonedSessions:', err);
+  }
 }
 
 let _staleSweeping = false;
