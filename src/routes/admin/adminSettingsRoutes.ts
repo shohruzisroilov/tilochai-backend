@@ -7,10 +7,7 @@ import { asyncHandler } from '../../middleware/validate.js';
 const INT_SETTINGS = {
   prime_time_hour: { min: 0, max: 23 },
   daily_free_minutes: { min: 0, max: 1440 },
-  ielts_free_trial: { min: 0, max: 50 },
-  ielts_premium_daily_limit: { min: 0, max: 50 },
-  cefr_free_trial: { min: 0, max: 50 },
-  cefr_premium_daily_limit: { min: 0, max: 50 },
+  premium_ai_daily_minutes: { min: 0, max: 600 },
 };
 
 const TEXT_SETTINGS: Record<string, (raw: any) => string | { error: string }> = {

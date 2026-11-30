@@ -136,11 +136,6 @@ app.use(videoRoutes);
 app.use(friendRoutes);
 app.use(lobbyRoutes);
 
-// IELTS and CEFR mock tests remain disabled
-app.use(['/ielts', '/cefr'], (_req: Request, res: Response) => {
-  return res.status(410).json({ error: 'Mock test features are currently disabled.' });
-});
-
 app.use((req: Request, res: Response) => {
   return res.status(404).json({
     error: 'Not Found',

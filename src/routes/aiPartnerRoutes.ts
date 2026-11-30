@@ -29,6 +29,7 @@ import { getExaminerVoice } from '../services/openaiClient.js';
 import { countedMinutes, MAX_COUNTED_MINUTES } from '../services/sessionDuration.js';
 import { sanitizeUser, getDailyResetDateString } from './authRoutes.js';
 import { prisma } from '../db/prisma.js';
+import { Prisma } from '@prisma/client';
 import { tashkentToday } from '../utils/timezone.js';
 
 const router = Router();
@@ -65,12 +66,13 @@ router.post(
       let dbUser: any = null;
       if (userId) {
         dbUser = await prisma.user.findUnique({ where: { id: userId } });
-        if (await limitReached(dbUser)) {
+        const limitMsg = await limitReason(dbUser);
+        if (limitMsg) {
           return res.status(403).json({
             ok: false,
             limitReached: true,
-            error: LIMIT_MESSAGE,
-            message: LIMIT_MESSAGE,
+            error: limitMsg,
+            message: limitMsg,
           });
         }
       }
@@ -127,23 +129,48 @@ function callerId(req: Request): string | null {
 }
 
 /**
- * Whether this user has spent today's free practice allowance.
+ * Bugun AI bilan mashq qilish mumkinmi; mumkin bo'lmasa foydalanuvchiga ko'rsatiladigan sabab.
  *
- * Premium accounts are never limited. The check reads the reset date rather than
- * trusting the counter: a stale `daily_minutes` from yesterday must not lock someone
- * out of today.
+ * Bepul foydalanuvchi: umumiy kunlik bepul daqiqalar (jonli + AI) va bonus. Hisoblagich
+ * sanasini tekshiramiz: kechagi `daily_minutes` bugun bloklamasin.
+ *
+ * Premium: jonli suhbat cheksiz, AI esa kuniga `premium_ai_daily_minutes` (standart 30,
+ * 0 = cheksiz). AI daqiqasi taxminan $0.02 turadi, cheksiz AI Premium narxidan qimmatga
+ * tushardi (docs/biznes/audit.md, docs/qarorlar.md). daily_minutes jonli va AI uchun umumiy,
+ * shuning uchun AI vaqti bugungi `kind='ai'` sessiyalardan hisoblanadi.
  */
-async function limitReached(dbUser: any): Promise<boolean> {
-  if (!dbUser || dbUser.isPremium) return false;
+async function limitReason(dbUser: any): Promise<string | null> {
+  if (!dbUser) return null;
+  if (dbUser.isPremium) {
+    const aiCap = getSettingIntSync('premium_ai_daily_minutes');
+    if (aiCap <= 0) return null;
+    const rows = await prisma.$queryRaw<Array<{ minutes: number }>>`
+      SELECT COALESCE(SUM(${COUNTED_AI_MINUTES}), 0)::int AS minutes
+        FROM sessions s
+       WHERE s.user_a_id = ${dbUser.id}::uuid
+         AND s.kind = 'ai'
+         AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL
+         AND ((s.started_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent')::date
+             = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tashkent')::date
+    `.catch(() => [{ minutes: 0 }]);
+    return (rows[0]?.minutes ?? 0) >= aiCap ? PREMIUM_AI_LIMIT_MESSAGE(aiCap) : null;
+  }
   const dailyLimit = getSettingIntSync('daily_free_minutes');
-  if (dailyLimit <= 0) return false;
+  if (dailyLimit <= 0) return null;
   const todayStr = tashkentToday();
   const resetStr = getDailyResetDateString(dbUser.dailyResetAt);
   const usedMinutes = resetStr === todayStr ? (dbUser.dailyMinutes || 0) : 0;
   const bonusMinutes = dbUser.bonusMinutes || 0;
   const available = Math.max(0, dailyLimit - usedMinutes) + bonusMinutes;
-  return available <= 0;
+  return available <= 0 ? LIMIT_MESSAGE : null;
 }
+
+const COUNTED_AI_MINUTES = Prisma.raw(
+  'GREATEST(LEAST(EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) / 60, 60), 0)'
+);
+
+const PREMIUM_AI_LIMIT_MESSAGE = (cap: number) =>
+  `You used your ${cap} AI minutes for today. Talking with real partners is still unlimited.`;
 
 const LIMIT_MESSAGE =
   'Daily free practice limit reached. Upgrade to Premium for unlimited talking.';
@@ -262,10 +289,11 @@ router.post(
       const dbUser = userId
         ? await prisma.user.findUnique({ where: { id: userId } }).catch(() => null)
         : null;
-      if (await limitReached(dbUser)) {
+      const limitMsg = await limitReason(dbUser);
+      if (limitMsg) {
         return res
           .status(403)
-          .json({ ok: false, limitReached: true, error: LIMIT_MESSAGE, message: LIMIT_MESSAGE });
+          .json({ ok: false, limitReached: true, error: limitMsg, message: limitMsg });
       }
 
       const result = await transcribeTurn(String(audioBase64), audioMimeType || 'audio/webm');
@@ -308,8 +336,9 @@ router.post(
     let dbUser: any = null;
     try {
       dbUser = await prisma.user.findUnique({ where: { id: userId } }).catch(() => null);
-      if (await limitReached(dbUser)) {
-        return res.status(403).json({ ok: false, limitReached: true, error: LIMIT_MESSAGE, message: LIMIT_MESSAGE });
+      const limitMsg = await limitReason(dbUser);
+      if (limitMsg) {
+        return res.status(403).json({ ok: false, limitReached: true, error: limitMsg, message: limitMsg });
       }
 
       const regenerating = req.body?.regenerate === true;
