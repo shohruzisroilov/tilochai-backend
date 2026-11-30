@@ -5,7 +5,7 @@ import helmet from 'helmet';
 import pino from 'pino';
 
 import appConfig from './config/env.js';
-import { globalLimiter, authLimiter, adminLimiter } from './middleware/rateLimit.js';
+import { globalLimiter, authLimiter, authIpLimiter, adminLimiter } from './middleware/rateLimit.js';
 import { compress } from './middleware/compress.js';
 import { authenticate } from './middleware/auth.js';
 import { isOriginAllowed } from './config/cors.js';
@@ -124,7 +124,7 @@ if (docsEnabled) {
   }
 }
 
-app.use('/auth', authLimiter, authRoutes);
+app.use('/auth', authIpLimiter, authLimiter, authRoutes);
 app.use('/admin', adminLimiter, adminRoutes);
 app.use(aiPartnerRoutes);
 app.use(userRoutes);
