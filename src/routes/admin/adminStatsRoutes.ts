@@ -129,6 +129,43 @@ const sessionsQuerySchema = z.object({
   limit: z.coerce.number().optional(),
 });
 
+/**
+ * Reklama manbalari bo'yicha voronka: oxirgi N kunda qaysi manbadan nechta odam keldi va ulardan
+ * qanchasi onboardingni tugatdi, kamida bitta suhbat qildi (jonli yoki AI) va Premium oldi.
+ * Manba users.acquisition_source da (services/acquisition.ts), u ustun qo'shilishidan oldin
+ * ro'yxatdan o'tganlarda NULL bo'lib, "noma'lum" guruhiga tushadi.
+ */
+const sourcesQuerySchema = z.object({
+  days: z.coerce.number().int().min(1).max(365).default(30),
+});
+
+router.get('/stats/sources', validateQuery(sourcesQuerySchema), async (req: Request, res: Response) => {
+  const { days } = req.query as unknown as { days: number };
+  try {
+    const rows = await prisma.$queryRaw<Array<{
+      source: string; signups: number; onboarded: number; talked: number; premium: number;
+    }>>`
+      SELECT COALESCE(u.acquisition_source, 'unknown') AS source,
+             count(*)::int AS signups,
+             count(*) FILTER (WHERE u.has_onboarded)::int AS onboarded,
+             count(*) FILTER (WHERE EXISTS (
+               SELECT 1 FROM sessions s
+                WHERE (s.user_a_id = u.id OR s.user_b_id = u.id)
+                  AND s.status = 'ended' AND s.started_at IS NOT NULL
+             ))::int AS talked,
+             count(*) FILTER (WHERE u.premium_until IS NOT NULL OR u.is_premium)::int AS premium
+        FROM users u
+       WHERE u.created_at >= now() - make_interval(days => ${days}::int)
+       GROUP BY 1
+       ORDER BY signups DESC
+    `;
+    res.json({ days, sources: rows });
+  } catch (err: any) {
+    console.error('[admin] stats/sources:', err?.message);
+    res.status(500).json({ error: 'Could not load source stats' });
+  }
+});
+
 router.get('/sessions', validateQuery(sessionsQuerySchema), async (req: Request, res: Response) => {
   try {
     const query = req.query as any;

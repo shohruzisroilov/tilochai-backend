@@ -46,37 +46,42 @@ model User {
   cefrDailyCount         Int       @default(0) @map("cefr_daily_count")
   cefrDailyDate          DateTime? @map("cefr_daily_date") @db.Date
   cefrTrialUsed          Int       @default(0) @map("cefr_trial_used")
+  /// Reklama manbasi: havoladagi `src_<kanal>` parametri, "referral", "organic" yoki "other".
+  /// Faqat birinchi kirishda yoziladi (services/acquisition.ts).
+  acquisitionSource      String?   @map("acquisition_source") @db.VarChar(64)
   createdAt              DateTime? @default(now()) @map("created_at")
 
   // Relations
-  sessionsA         Session[]            @relation("UserA")
-  sessionsB         Session[]            @relation("UserB")
-  messages          Message[]
-  ratingsGiven      Rating[]             @relation("Rater")
-  ratingsReceived   Rating[]             @relation("Rated")
-  appReview         AppReview?
-  referralsGiven    Referral[]           @relation("Referrer")
-  referralsReceived Referral?            @relation("Referred")
-  blocksGiven       Block[]              @relation("Blocker")
-  blocksReceived    Block[]              @relation("Blocked")
-  reportsGiven      Report[]             @relation("Reporter")
-  reportsReceived   Report[]             @relation("Reported")
-  payments          Payment[]
-  vocabulary        UserVocabularyBank[]
-  ieltsTests        IeltsTest[]
-  cefrTests         CefrTest[]
-  partnerListings   PartnerListing[]
-  aiConversations   AiConversation[]
-  friendshipsSent     Friendship[]    @relation("FriendshipsSent")
-  friendshipsReceived Friendship[]    @relation("FriendshipsReceived")
-  friendMessagesSent  FriendMessage[] @relation("FriendMessagesSent")
-  friendMessagesRecv  FriendMessage[] @relation("FriendMessagesRecv")
-  referrerUser      User?                @relation("ReferralTree", fields: [referredBy], references: [id])
-  referredUsers     User[]               @relation("ReferralTree")
+  sessionsA           Session[]            @relation("UserA")
+  sessionsB           Session[]            @relation("UserB")
+  messages            Message[]
+  ratingsGiven        Rating[]             @relation("Rater")
+  ratingsReceived     Rating[]             @relation("Rated")
+  appReview           AppReview?
+  referralsGiven      Referral[]           @relation("Referrer")
+  referralsReceived   Referral?            @relation("Referred")
+  blocksGiven         Block[]              @relation("Blocker")
+  blocksReceived      Block[]              @relation("Blocked")
+  reportsGiven        Report[]             @relation("Reporter")
+  reportsReceived     Report[]             @relation("Reported")
+  payments            Payment[]
+  vocabulary          UserVocabularyBank[]
+  ieltsTests          IeltsTest[]
+  cefrTests           CefrTest[]
+  partnerListings     PartnerListing[]
+  aiConversations     AiConversation[]
+  analyticsEvents     AnalyticsEvent[]
+  friendshipsSent     Friendship[]         @relation("FriendshipsSent")
+  friendshipsReceived Friendship[]         @relation("FriendshipsReceived")
+  friendMessagesSent  FriendMessage[]      @relation("FriendMessagesSent")
+  friendMessagesRecv  FriendMessage[]      @relation("FriendMessagesRecv")
+  referrerUser        User?                @relation("ReferralTree", fields: [referredBy], references: [id])
+  referredUsers       User[]               @relation("ReferralTree")
 
   @@index([referredBy])
   @@index([isOnline])
   @@index([botBlocked])
+  @@index([acquisitionSource, createdAt])
   @@map("users")
 }
 
@@ -194,7 +199,9 @@ model Referral {
 
 model PendingReferral {
   telegramId   BigInt    @id @map("telegram_id")
-  referralCode String    @map("referral_code") @db.VarChar(16)
+  /// Referal kodi yoki reklama manbasi (`src_<kanal>`). 64 = bot /start payload chegarasi;
+  /// 16 belgida uzun manba nomlari jimgina yo'qolardi.
+  referralCode String    @map("referral_code") @db.VarChar(64)
   createdAt    DateTime? @default(now()) @map("created_at")
 
   @@map("pending_referrals")
@@ -469,4 +476,23 @@ model FriendMessage {
   @@index([receiverId, senderId, createdAt])
   @@index([receiverId, isRead])
   @@map("friend_messages")
+}
+
+/// Mahsulot hodisalari (auth_ok, limit_hit, premium_paid ...), POST /analytics/event yozadi.
+///
+/// Jadval ilgari faqat ensureDbSchema() dagi xom SQL'da yaratilardi va bu faylda yo'q edi.
+/// Shuning uchun deploy'dagi `prisma db push` uni o'chirmoqchi bo'lardi: jadvalda yozuv bo'lsa
+/// deploy --accept-data-loss so'rab yiqilardi, bo'sh bo'lsa har deployda o'chirilardi.
+/// Ustunlar va indeks db/prisma.ts dagi DDL bilan bir xil.
+model AnalyticsEvent {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String?  @map("user_id") @db.Uuid
+  event     String   @db.VarChar(64)
+  meta      Json?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([createdAt, event], map: "idx_analytics_events_created_event")
+  @@map("analytics_events")
 }
