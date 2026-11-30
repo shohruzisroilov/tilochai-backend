@@ -16,7 +16,7 @@ Hetzner VPS'da PM2 (`ecosystem.config.cjs`, ilova nomi `tilochai-backend`).
 
 ## Deploy
 `main`ga push → `.github/workflows/deploy.yml`: typecheck + test o'tsa VPS'da `git pull`, `npm ci`,
-`prisma generate`, uchta `DROP` SQL (042, 048, 049), `prisma db push`, `build`, `pm2 reload`, `/health`.
+`prisma generate`, to'rtta `DROP` SQL (042, 048, 049, 050), `prisma db push`, `build`, `pm2 reload`, `/health`.
 Test qizil bo'lsa deploy bo'lmaydi. Uchala repoda faqat `main` branch bor.
 
 ## Kod xaritasi
@@ -44,9 +44,9 @@ Test qizil bo'lsa deploy bo'lmaydi. Uchala repoda faqat `main` branch bor.
 - Izohlar "nima uchun"ni tushuntiradi; ko'pincha avvalgi xatoning sababi yozilgan. O'qimasdan tegma.
 - Ma'lumot o'chiradigan migratsiya, narx yoki to'lovga oid o'zgarish — avval egasidan so'ra.
 - Sana va kunlik limitlar Toshkent vaqti bo'yicha (`utils/timezone.ts`), UTC emas.
-- AI suhbatdosh 2026-12-01 da olib tashlangan. `sessions.kind = 'ai'` qatorlari, `ai_conversations`, `ai_messages`,
-  `user_vocabulary_bank` jadvallari va Prisma modellari tarix uchun qoldi: `kind <> 'ai'` filtrlarini olib tashlamang.
-  Sxemadan modelni o'chirish `db push` da jadvalni o'chiradi — avval egasidan so'ra (`db-sxema` skill).
+- AI suhbatdosh 2026-12-01 da olib tashlangan, uning jadvallari va ustunlari ham o'chirilgan
+  (`migrations/050_drop_ai.sql`). Faqat `sessions.kind = 'ai'` qatorlari tarix sifatida qoldi:
+  `kind <> 'ai'` filtrlarini olib tashlamang.
 
 ## Vositalar
 - Skilllar (`.claude/skills/`): `tekshir` (typecheck/test/build, faqat xatolar), `db-sxema`, `api-endpoint`,

@@ -59,9 +59,7 @@ model User {
   reportsGiven        Report[]             @relation("Reporter")
   reportsReceived     Report[]             @relation("Reported")
   payments            Payment[]
-  vocabulary          UserVocabularyBank[]
   partnerListings     PartnerListing[]
-  aiConversations     AiConversation[]
   analyticsEvents     AnalyticsEvent[]
   friendshipsSent     Friendship[]         @relation("FriendshipsSent")
   friendshipsReceived Friendship[]         @relation("FriendshipsReceived")
@@ -87,15 +85,9 @@ model Session {
   dailyRoomUrl   String?   @map("daily_room_url")
   dailyRoomName  String?   @map("daily_room_name")
   minutesCounted Boolean?  @default(false) @map("minutes_counted")
-  /// 'human' or 'ai'. AI sessions have a null userBId, so any query joining the
-  /// partner must LEFT JOIN. See migrations/039_ai_sessions.sql.
+  /// 'human' yoki 'ai'. AI suhbatdosh 2026-12-01 da olib tashlangan, lekin eski 'ai' qatorlari
+  /// tarix sifatida qoladi: ularda userBId null, sherikni qo'shadigan so'rovlar LEFT JOIN qilsin.
   kind           String    @default("human") @db.VarChar(8)
-  /// AI sessions only: a short recap written at the end and read back into the next
-  /// session's prompt, plus the metrics the end screen reports.
-  summary        String?
-  turnCount      Int?      @map("turn_count")
-  wordsSpoken    Int?      @map("words_spoken")
-  avgWpm         Int?      @map("avg_wpm")
   createdAt      DateTime? @default(now()) @map("created_at")
 
   userA    User?     @relation("UserA", fields: [userAId], references: [id], onDelete: SetNull)
@@ -260,63 +252,6 @@ model AppSetting {
   updatedAt DateTime? @default(now()) @map("updated_at")
 
   @@map("app_settings")
-}
-
-/// Words the AI partner taught, kept by the learner.
-///
-/// The table was created only in raw SQL, which left it invisible to Prisma — and so
-/// `prisma db push --accept-data-loss` deleted it on every deploy, silently, because
-/// ensureDbSchema() recreated it empty at boot. Declaring it here is what stops that.
-/// Mirrors the DDL in db/prisma.ts.
-model UserVocabularyBank {
-  id        Int       @id @default(autoincrement())
-  userId    String    @map("user_id") @db.Uuid
-  word      String    @db.VarChar(255)
-  meaning   String?
-  example   String?
-  category  String?   @default("vocab") @db.VarChar(50)
-  createdAt DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId, createdAt])
-  @@map("user_vocabulary_bank")
-}
-
-/// One saved thread with the AI speaking partner. See migrations/045_ai_conversations.sql.
-model AiConversation {
-  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId        String   @map("user_id") @db.Uuid
-  /// Written from the first user turn, so the history list reads as subjects.
-  title         String?  @db.VarChar(120)
-  /// The topic chosen at the start, carried into the prompt on every turn of the thread.
-  topic         String?  @db.VarChar(120)
-  /// Ordering key for the sidebar: a thread returned to today belongs at the top.
-  lastMessageAt DateTime @default(now()) @map("last_message_at") @db.Timestamptz(6)
-  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-
-  user     User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  messages AiMessage[]
-
-  @@index([userId, lastMessageAt])
-  @@map("ai_conversations")
-}
-
-model AiMessage {
-  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  conversationId String   @map("conversation_id") @db.Uuid
-  /// 'user' or 'assistant'. The system prompt is rebuilt per turn from the user's
-  /// current level and memory, so the one used at the time is deliberately not stored.
-  role           String   @db.VarChar(10)
-  content        String
-  /// Spoken rather than typed. Lets the transcript mark which turns were speaking practice.
-  isVoice        Boolean  @default(false) @map("is_voice")
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-
-  conversation AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-
-  @@index([conversationId, createdAt])
-  @@map("ai_messages")
 }
 
 model PartnerListing {

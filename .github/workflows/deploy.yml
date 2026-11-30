@@ -65,6 +65,9 @@ jobs:
             npx prisma db execute \
               --file ./src/db/migrations/049_drop_mock_tests.sql \
               --schema ./prisma/schema.prisma || true
+            npx prisma db execute \
+              --file ./src/db/migrations/050_drop_ai.sql \
+              --schema ./prisma/schema.prisma || true
             npx prisma db push
             npm run build
             pm2 reload tilochai-backend --update-env

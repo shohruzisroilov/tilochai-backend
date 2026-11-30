@@ -123,16 +123,6 @@ export async function ensureDbSchema(): Promise<void> {
     await runScript('core schema', `
       ALTER TABLE users ADD COLUMN IF NOT EXISTS bio VARCHAR(80);
 
-      CREATE TABLE IF NOT EXISTS user_vocabulary_bank (
-        id SERIAL PRIMARY KEY,
-        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        word VARCHAR(255) NOT NULL,
-        meaning TEXT,
-        example TEXT,
-        category VARCHAR(50) DEFAULT 'vocab',
-        created_at TIMESTAMPTZ DEFAULT NOW()
-      );
-
       -- See migrations/043_partner_listings.sql
       CREATE TABLE IF NOT EXISTS partner_listings (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -183,12 +173,6 @@ export async function ensureDbSchema(): Promise<void> {
       CREATE INDEX IF NOT EXISTS friend_messages_sender_id_receiver_id_created_at_idx ON friend_messages(sender_id, receiver_id, created_at);
       CREATE INDEX IF NOT EXISTS friend_messages_receiver_id_is_read_idx ON friend_messages(receiver_id, is_read);
     `);
-    try {
-      await prisma.$executeRawUnsafe(
-        `ALTER TABLE user_vocabulary_bank ALTER COLUMN user_id TYPE UUID USING user_id::text::uuid;`
-      );
-    } catch {}
-
     // See migrations/036_report_dedupe.sql — one report per (reporter, reported, session)
     try {
       await prisma.$executeRawUnsafe(`
@@ -218,18 +202,6 @@ export async function ensureDbSchema(): Promise<void> {
       console.error('[DB] sessions.kind warning:', err?.message);
     }
 
-    // See migrations/040_ai_session_notes.sql
-    await runScript('ai session notes', `
-      ALTER TABLE sessions ADD COLUMN IF NOT EXISTS summary TEXT;
-      ALTER TABLE sessions ADD COLUMN IF NOT EXISTS turn_count INT;
-      ALTER TABLE sessions ADD COLUMN IF NOT EXISTS words_spoken INT;
-      ALTER TABLE sessions ADD COLUMN IF NOT EXISTS avg_wpm INT;
-
-      CREATE INDEX IF NOT EXISTS idx_sessions_ai_recent
-        ON sessions (user_a_id, ended_at DESC)
-        WHERE kind = 'ai' AND summary IS NOT NULL;
-    `);
-
     // See migrations/042_drop_speaking_club.sql — the feature was never built, but
     // the Prisma models kept `db push` recreating the tables after 030 dropped them.
     await runScript('drop speaking club', `
@@ -246,28 +218,7 @@ export async function ensureDbSchema(): Promise<void> {
       console.error('[DB] Gemini settings cleanup warning:', err?.message);
     }
 
-    // See migrations/045_ai_conversations.sql — the AI partner's threads, so a
-    // conversation survives closing the mini app instead of existing only in the tab
-    // it happened in.
-    await runScript('ai conversations', `
-      CREATE TABLE IF NOT EXISTS ai_conversations (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        title VARCHAR(120),
-        topic VARCHAR(120),
-        last_message_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-
-      CREATE TABLE IF NOT EXISTS ai_messages (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        conversation_id UUID NOT NULL REFERENCES ai_conversations(id) ON DELETE CASCADE,
-        role VARCHAR(10) NOT NULL,
-        content TEXT NOT NULL,
-        is_voice BOOLEAN NOT NULL DEFAULT FALSE,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-    `);
+    // AI suhbatdosh jadvallari va ustunlari olib tashlangan (migrations/050_drop_ai.sql).
 
     // See migrations/044_index_coverage.sql. That file is documentation — nothing
     // executes the migrations directory — so the drops it describes have to happen
