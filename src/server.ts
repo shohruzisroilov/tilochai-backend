@@ -14,6 +14,7 @@ import { initSocketIO, getIO } from './services/socketService.js';
 import { createBot } from './bot.js';
 import { setBotInstance } from './services/notificationService.js';
 import { startEngagementScheduler } from './services/engagementService.js';
+import { startPremiumExpiryScheduler } from './services/premiumExpiry.js';
 import { prisma, ensureDbSchema } from './db/prisma.js';
 
 import { authRoutes } from './routes/authRoutes.js';
@@ -175,6 +176,9 @@ server.listen(PORT, '0.0.0.0', () => {
     .then(() => primeSettingsCache())
     .catch((err: any) => logger.error(`DB schema check failed: ${err.message}`));
 });
+
+// Bot'dan mustaqil: bot tokeni bo'lmasa ham Premium muddati tugashi kerak.
+startPremiumExpiryScheduler();
 
 const bot = createBot();
 if (bot) {

@@ -82,7 +82,7 @@ router.post('/premium', validateBody(premiumBodySchema), asyncHandler(async (req
     updated = await prisma.$queryRaw<Array<any>>`
       UPDATE users
        SET is_premium = true,
-           premium_until = now() + (${validMonths} || ' months')::interval
+           premium_until = GREATEST(COALESCE(premium_until, now()), now()) + (${validMonths} || ' months')::interval
        WHERE id = ${user_id}::uuid
        RETURNING id, telegram_id, display_name, username, is_premium, premium_until
     `;
@@ -91,7 +91,7 @@ router.post('/premium', validateBody(premiumBodySchema), asyncHandler(async (req
     updated = await prisma.$queryRaw<Array<any>>`
       UPDATE users
        SET is_premium = true,
-           premium_until = now() + (${validMonths} || ' months')::interval
+           premium_until = GREATEST(COALESCE(premium_until, now()), now()) + (${validMonths} || ' months')::interval
        WHERE telegram_id = ${tgIdBig}
        RETURNING id, telegram_id, display_name, username, is_premium, premium_until
     `;
