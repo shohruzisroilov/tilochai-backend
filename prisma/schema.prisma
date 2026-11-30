@@ -13,7 +13,7 @@ model User {
   username               String?   @db.VarChar(64)
   displayName            String?   @map("display_name") @db.VarChar(100)
   avatarUrl              String?   @map("avatar_url")
-  nativeLang             String    @default("en") @map("native_lang") @db.VarChar(3)
+  nativeLang             String    @default("uz") @map("native_lang") @db.VarChar(3)
   learningLang           String    @default("en") @map("learning_lang") @db.VarChar(3)
   level                  Int       @default(1) @db.SmallInt
   gender                 String?   @db.VarChar(6)

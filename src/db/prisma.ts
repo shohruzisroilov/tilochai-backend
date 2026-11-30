@@ -306,6 +306,17 @@ export async function ensureDbSchema(): Promise<void> {
       ON CONFLICT (key) DO NOTHING;
     `);
 
+    // Ona tili hech qachon ilovada tanlanmagan: 'en' faqat eski standart qiymat edi va profilda
+    // "Ona tili: en" bo'lib chiqardi. Bir marta 'uz' ga o'tkaziladi (marker qayta ishlamasligi uchun).
+    await runScript('native lang default uz', `
+      UPDATE users SET native_lang = 'uz'
+       WHERE native_lang = 'en'
+         AND NOT EXISTS (SELECT 1 FROM app_settings WHERE key = 'native_lang_uz_migrated');
+      INSERT INTO app_settings (key, value, updated_at)
+      VALUES ('native_lang_uz_migrated', '1', NOW())
+      ON CONFLICT (key) DO NOTHING;
+    `);
+
     await runScript('analytics events table', `
       CREATE TABLE IF NOT EXISTS analytics_events (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
