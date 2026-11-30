@@ -120,7 +120,7 @@ router.get('/stats', async (_req: Request, res: Response) => {
     return res.json(payload);
   } catch (err: any) {
     console.error('[AdminStats] /stats error:', err);
-    return res.status(500).json({ error: 'Failed to load stats', message: err?.message });
+    return res.status(500).json({ error: 'Failed to load stats' }); // ichki xato matni faqat logda;
   }
 });
 
@@ -190,7 +190,7 @@ router.get('/sessions', validateQuery(sessionsQuerySchema), async (req: Request,
     return res.json({ sessions, total });
   } catch (err: any) {
     console.error('[AdminStats] /sessions error:', err);
-    return res.status(500).json({ error: 'Failed to load sessions', message: err?.message });
+    return res.status(500).json({ error: 'Failed to load sessions' }); // ichki xato matni faqat logda;
   }
 });
 
@@ -235,7 +235,7 @@ router.post('/sessions/:id/end', validateParams(idParamSchema), async (req: Requ
     return res.json({ success: true, sessionId: id });
   } catch (err: any) {
     console.error('[AdminStats] /sessions/:id/end error:', err);
-    return res.status(500).json({ error: 'Failed to end session', message: err?.message });
+    return res.status(500).json({ error: 'Failed to end session' }); // ichki xato matni faqat logda;
   }
 });
 

@@ -204,10 +204,8 @@ router.post('/telegram', validateBody(telegramAuthSchema), async (req: Request, 
     });
   } catch (err: any) {
     console.error('[Auth] Unhandled error in /telegram:', err);
-    return res.status(500).json({
-      error: 'Authentication failed',
-      message: err?.message || 'Unknown server error',
-    });
+    // Ichki xato matni (Prisma, SQL) faqat logda qoladi, mijozga chiqmaydi.
+    return res.status(500).json({ error: 'Authentication failed' });
   }
 });
 

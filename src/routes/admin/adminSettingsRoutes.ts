@@ -17,7 +17,7 @@ router.get('/settings', async (_req: Request, res: Response) => {
     return res.json({ settings });
   } catch (err: any) {
     console.error('[AdminSettings] /settings error:', err);
-    return res.status(500).json({ error: 'Failed to load settings', message: err?.message });
+    return res.status(500).json({ error: 'Failed to load settings' }); // ichki xato matni faqat logda;
   }
 });
 

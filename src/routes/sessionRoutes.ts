@@ -171,10 +171,16 @@ router.post('/session/:id/end', validateParams(idParamSchema), asyncHandler(asyn
     return res.status(404).json({ error: 'Active session not found' });
   }
 
-  const session = await prisma.session.update({
-    where: { id },
+  // Faqat hali 'active' bo'lsa yopiladi. Ikki tomon (yoki tugma va uzilish taymeri) bir
+  // vaqtda tugatsa, ikkinchisi ended_at'ni keyinroq vaqtga qayta yozmasin.
+  const closed = await prisma.session.updateMany({
+    where: { id, status: 'active' },
     data: { status: 'ended', endedAt: new Date() },
   });
+  if (closed.count === 0) {
+    return res.json({ status: 'ended', sessionId: id });
+  }
+  const session = { ...activeSession, status: 'ended' };
 
   const partnerIds = [session.userAId, session.userBId].filter((x): x is string => Boolean(x));
   await prisma.user.updateMany({

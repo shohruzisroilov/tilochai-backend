@@ -163,7 +163,7 @@ router.get('/me', async (req: Request, res: Response) => {
     });
   } catch (err: any) {
     console.error('[User] /me error:', err);
-    return res.status(500).json({ error: 'Failed to load user profile', message: err?.message });
+    return res.status(500).json({ error: 'Failed to load user profile' }); // ichki xato matni faqat logda;
   }
 });
 
@@ -214,7 +214,7 @@ router.get('/invite', async (req: Request, res: Response) => {
     });
   } catch (err: any) {
     console.error('[User] /invite error:', err);
-    return res.status(500).json({ error: 'Failed to load invite info', message: err?.message });
+    return res.status(500).json({ error: 'Failed to load invite info' }); // ichki xato matni faqat logda;
   }
 });
 
@@ -267,7 +267,7 @@ router.put('/me', validateBody(updateMeSchema), async (req: Request, res: Respon
     return res.json({ user: sanitizeUser(updatedUser) });
   } catch (err: any) {
     console.error('[User] PUT /me error:', err);
-    return res.status(500).json({ error: 'Failed to update profile', message: err?.message });
+    return res.status(500).json({ error: 'Failed to update profile' }); // ichki xato matni faqat logda;
   }
 });
 
@@ -296,7 +296,7 @@ router.put('/me/notifications', validateBody(updateNotificationsSchema), async (
     return res.json({ user: sanitizeUser(updatedUser) });
   } catch (err: any) {
     console.error('[User] PUT /me/notifications error:', err);
-    return res.status(500).json({ error: 'Failed to update notifications', message: err?.message });
+    return res.status(500).json({ error: 'Failed to update notifications' }); // ichki xato matni faqat logda;
   }
 });
 
@@ -334,7 +334,7 @@ router.get('/me/ratings', async (req: Request, res: Response) => {
     return res.json({ ratings, pagination: { limit, offset, hasMore } });
   } catch (err: any) {
     console.error('[User] GET /me/ratings error:', err);
-    return res.status(500).json({ error: 'Failed to load ratings', message: err?.message });
+    return res.status(500).json({ error: 'Failed to load ratings' }); // ichki xato matni faqat logda;
   }
 });
 
