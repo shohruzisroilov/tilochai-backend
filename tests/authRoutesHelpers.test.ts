@@ -33,7 +33,9 @@ describe('Auth Routes Helpers', () => {
     const daysFromNow = (days: number) => new Date(Date.now() + days * 24 * 60 * 60 * 1000);
 
     test('transforms user model into safe client DTO', () => {
-      const todayStr = new Date().toISOString().slice(0, 10);
+      // Kod 'bugun'ni Toshkent vaqti bo'yicha hisoblaydi. UTC sanasi 00:00-05:00 oralig'ida
+      // bir kun orqada qoladi va test tunda yiqilardi.
+      const todayStr = getDailyResetDateString(new Date())!;
       const rawUser = {
         id: 'usr-123',
         display_name: 'Shohruz',
