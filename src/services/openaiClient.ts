@@ -59,10 +59,6 @@ export function clearError() {
   _lastError = null;
 }
 
-export function lastError() {
-  return _lastError;
-}
-
 export async function resolveKey(): Promise<{ key: string; source: 'panel' | 'env' | null }> {
   const fromPanel = String((await getSetting('openai_api_key')) || '').trim();
   if (fromPanel) return { key: fromPanel, source: 'panel' };

@@ -231,7 +231,7 @@ router.delete('/users/:telegramId', validateParams(deleteUserParamsSchema), asyn
   return res.json({ success: true, message: 'User deleted permanently', user });
 }));
 
-router.post('/cleanup-blocked', async (req: Request, res: Response) => {
+router.post('/cleanup-blocked', async (_req: Request, res: Response) => {
   try {
     const blockedUsers = await prisma.user.findMany({
       where: { botBlocked: true },

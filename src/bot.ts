@@ -1,7 +1,6 @@
 import { Telegraf, Markup } from 'telegraf';
 import { message } from 'telegraf/filters';
 import { prisma } from './db/prisma.js';
-import appConfig from './config/env.js';
 import { getLeaderboard } from './services/leaderboardService.js';
 import {
   savePendingReferral,

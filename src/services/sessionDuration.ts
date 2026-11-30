@@ -14,9 +14,6 @@ export const MIN_COUNTED_SECONDS = 30;
 /** Upper bound per session. Matches the LEAST(..., 60) in the stats queries. */
 export const MAX_COUNTED_MINUTES = 60;
 
-/** SQL fragment for the same rule, for use inside raw queries. */
-export const COUNTED_MINUTES_SQL = `LEAST(EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) / 60, ${MAX_COUNTED_MINUTES})`;
-
 /**
  * Minutes to bill for a session of `durationSeconds`.
  * Returns 0 when the session was too short to count.

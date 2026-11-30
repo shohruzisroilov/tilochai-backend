@@ -80,7 +80,7 @@ router.post(
         }
       }
 
-      const { text, audioBase64, audioMimeType, history, topic, speakingMode } = req.body || {};
+      const { text, audioBase64, audioMimeType, history, topic } = req.body || {};
 
       let parsedHistory: Array<{ role: 'user' | 'assistant'; content: string }> = [];
       if (history) {

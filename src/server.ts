@@ -9,7 +9,6 @@ import pino from 'pino';
 import appConfig from './config/env.js';
 import { globalLimiter, authLimiter, authIpLimiter, adminLimiter } from './middleware/rateLimit.js';
 import { compress } from './middleware/compress.js';
-import { authenticate } from './middleware/auth.js';
 import { isOriginAllowed } from './config/cors.js';
 import { primeSettingsCache } from './services/settingsService.js';
 import { initSocketIO, getIO } from './services/socketService.js';

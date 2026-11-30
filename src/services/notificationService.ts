@@ -156,10 +156,3 @@ export function getLevelLabel(level?: number): string {
   }
 }
 
-/**
- * Disabled match ping spam: sending unrequested Telegram notifications to offline
- * users whenever someone searched for a partner was the #1 cause of users blocking the bot.
- */
-export async function triggerMatchPingNotification(_seekerUserId: string, _seekerUser: any) {
-  return;
-}

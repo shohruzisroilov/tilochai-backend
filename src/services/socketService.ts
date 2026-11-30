@@ -4,7 +4,7 @@ import jwt from 'jsonwebtoken';
 import { prisma } from '../db/prisma.js';
 import { createLiveKitTokens, deleteRoom } from './livekitService.js';
 import { resetPingFatigue } from './notificationService.js';
-import { getSettingInt, getSettingIntSync } from './settingsService.js';
+import { getSettingIntSync } from './settingsService.js';
 import appConfig from '../config/env.js';
 import { Server as HttpServer } from 'http';
 import { findAllPairs } from './matchingService.js';
@@ -108,9 +108,6 @@ export interface CustomSocket extends Socket {
   fallbackTimer?: NodeJS.Timeout;
   currentSessionId?: string;
 }
-
-// Imported from shared timezone utility — Tashkent-aware
-export { dateToString as getDailyResetDateString } from '../utils/timezone.js';
 
 export function initSocketIO(httpServer: HttpServer): Server {
   const io = new Server(httpServer, {
@@ -598,7 +595,6 @@ export function initSocketIO(httpServer: HttpServer): Server {
 
   startStaleSessionSweeper(io);
   startDailyLimitSweeper(io);
-  startAbandonedTestSweeper();
   startMatchingTicker(io);
 
   return io;
@@ -728,27 +724,6 @@ function startDailyLimitSweeper(io: Server) {
     }
   }, DAILY_LIMIT_SWEEP_MS);
   timer.unref();
-}
-
-
-
-/**
- * Releases the audio held by mock tests nobody ever finished or abandoned.
- *
- * `/finish` and `/abandon` both null the clips out, but a candidate who simply closes
- * the app calls neither, and the row keeps its recordings — bytea, in the main
- * database, up to 25MB per test — indefinitely. That is storage the product is not
- * using and voice data it has no reason to still hold.
- *
- * The test itself is marked abandoned at the same time, which also frees the
- * "one active test per user" index so the candidate can start a fresh one.
- */
-const ABANDONED_TEST_SWEEP_MS = 60 * 60 * 1000;
-const ABANDONED_TEST_AFTER_HOURS = 6;
-
-function startAbandonedTestSweeper() {
-  // Decommissioned: AI features and mock tests have been disabled
-  return;
 }
 
 /**

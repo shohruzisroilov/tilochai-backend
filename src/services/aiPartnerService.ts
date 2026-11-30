@@ -1,4 +1,3 @@
-import { getSetting } from './settingsService.js';
 import { prisma } from '../db/prisma.js';
 import {
   chatJSON,
@@ -7,7 +6,6 @@ import {
   transcribeAudio,
   speak,
   isAiEnabled as openAiEnabled,
-  testConnection,
 } from './openaiClient.js';
 
 export interface AIPartnerTurnResult {
@@ -126,10 +124,6 @@ whole reply, no stage directions.
 
 export async function isAIEnabled(): Promise<boolean> {
   return openAiEnabled();
-}
-
-export async function testAiConnection() {
-  return testConnection();
 }
 
 export async function processAIPartnerTurn(options: {
@@ -499,11 +493,6 @@ function formatPhoneticsForTTS(txt: string): string {
     .replace(/Assalomu alaykum/gi, 'Ahssalohmoo ahlaykoom')
     .replace(/Salom/gi, 'Sahlom')
     .replace(/Rahmat/gi, 'Rahmat');
-}
-
-/** Kept for the admin panel, which reports which provider is configured. */
-export async function currentProvider(): Promise<string> {
-  return (await getSetting('ai_provider')) || 'openai';
 }
 
 /**
