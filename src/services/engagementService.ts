@@ -74,7 +74,7 @@ async function sendEveningPeak() {
       levelName: getLevelLabel(row.level),
     });
     if (await deliver({ id: row.id, telegramId: row.telegram_id }, text, {
-      buttonText: '🎙 Practice Now',
+      buttonText: '🎙 Start speaking',
       silent: true,
     })) {
       sent++;
@@ -212,7 +212,7 @@ async function sendInactiveNudges() {
     const text = pick(INACTIVE_TEMPLATES)({ name: displayName(row), days: row.days });
 
     if (await deliver({ id: row.id, telegramId: row.telegram_id }, text, {
-      buttonText: '🎙 Practice Now',
+      buttonText: '🎙 Start speaking',
       silent: true,
     })) {
       sent++;

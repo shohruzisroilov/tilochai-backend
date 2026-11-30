@@ -95,7 +95,7 @@ export async function deliver(
 
   const url = options?.url ?? appConfig.miniAppUrl;
   const counts = options?.counts ?? true;
-  const buttonText = options?.buttonText ?? '🎙 Practice Now';
+  const buttonText = options?.buttonText ?? '🎙 Start speaking';
 
   // Important engagement notifications (streaks, bonuses, active matches) alert with sound.
   // Gentle or late-night updates can specify silent: true.
