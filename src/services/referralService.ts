@@ -110,42 +110,6 @@ export async function attributeReferral(referred: { id: string; telegramId: bigi
   }
 }
 
-export async function getWeeklyTopReferrers(limit = 3): Promise<Array<{ id: string; display_name: string | null; username: string | null; weekly_count: number }>> {
-  const result = await prisma.$queryRaw<Array<{ id: string; display_name: string | null; username: string | null; weekly_count: number }>>`
-    SELECT u.id, u.display_name, u.username,
-           COUNT(r.id)::int AS weekly_count
-    FROM referrals r
-    JOIN users u ON u.id = r.referrer_id
-    WHERE r.created_at >= date_trunc('week', now())
-    GROUP BY u.id, u.display_name, u.username
-    ORDER BY weekly_count DESC, MIN(r.created_at) ASC
-    LIMIT ${limit}
-  `;
-  return result;
-}
-
-export async function getUserWeeklyReferralStats(userId: string): Promise<{ count: number; rank: number | null }> {
-  if (!userId) return { count: 0, rank: null };
-  const rows = await prisma.$queryRaw<Array<{ cnt: number; rank: number }>>`
-    WITH weekly AS (
-       SELECT referrer_id,
-              COUNT(*)::int AS cnt,
-              MIN(created_at) AS first_at
-       FROM referrals
-       WHERE created_at >= date_trunc('week', now())
-       GROUP BY referrer_id
-     )
-     SELECT w.cnt,
-            (SELECT COUNT(*) + 1 FROM weekly w2
-             WHERE w2.cnt > w.cnt
-                OR (w2.cnt = w.cnt AND w2.first_at < w.first_at))::int AS rank
-     FROM weekly w
-     WHERE w.referrer_id = ${userId}::uuid
-  `;
-  if (!rows.length) return { count: 0, rank: null };
-  return { count: rows[0].cnt, rank: rows[0].rank };
-}
-
 async function notifyReferrer(referrer: { id: string; telegramId: bigint }, totalCount: number, bonusMinutes = 0) {
   const text =
     `🎉 <b>Do'stingiz qo'shildi!</b>\n\n` +

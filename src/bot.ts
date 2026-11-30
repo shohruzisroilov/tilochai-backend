@@ -6,8 +6,6 @@ import {
   savePendingReferral,
   buildReferralLink,
   generateReferralCode,
-  getWeeklyTopReferrers,
-  getUserWeeklyReferralStats,
 } from './services/referralService.js';
 
 const MINI_APP_URL = process.env.MINI_APP_URL;
@@ -108,46 +106,17 @@ function buildLeaderboardMessage({ mostActive, topRated }: { mostActive: any[]; 
   return lines.join('\n');
 }
 
-function buildInviteMessage({ link, top, me }: { link: string | null; top: any[]; me: { count: number; rank: number | null } }): string {
+// Haftalik taklif tanlovi olib tashlangan (sovrinsiz reyting motivatsiya bermasdi):
+// xabar faqat nima berilishini va havolani aytadi.
+function buildInviteMessage(link: string | null): string {
   const lines = [
     "<b>Do'st taklif qilish</b>",
     '',
     "Havolangizni yuboring. Do'stingiz qo'shilsa, <b>ikkalangizga +15 daqiqa</b>.",
-    '',
-    '<b>Shu hafta</b>',
   ];
-
-  if (top.length) {
-    top.forEach((u, i) => {
-      lines.push(
-        `${rankLabel(i)} ${userName(u)} — <b>${u.weekly_count || u.weeklyCount}</b> ta do'st`
-      );
-    });
-  } else {
-    lines.push("<i>Hali taklif yo'q. Birinchi bo'ling!</i>");
-  }
-
-  lines.push('', '<b>Siz</b>');
-  if (me.count > 0) {
-    lines.push(
-      `<b>${me.count}</b> ta do'st · ${me.rank}-o'rin`,
-    );
-  } else {
-    lines.push("<i>Bu hafta hali do'st taklif qilmadingiz.</i>", 'Havolani yuboring — 10 soniya oladi.');
-  }
-
-  if (link) {
-    lines.push(
-      '',
-      '<b>Havolangiz:</b>',
-      link,
-    );
-  }
-
+  if (link) lines.push('', '<b>Havolangiz:</b>', link);
   return lines.join('\n');
 }
-
-
 
 export function createBot(): Telegraf | null {
   const token = process.env.TELEGRAM_BOT_TOKEN;
@@ -298,13 +267,8 @@ export function createBot(): Telegraf | null {
         }).catch(() => {});
       }
 
-      const [link, top, me] = await Promise.all([
-        code ? buildReferralLink(code) : Promise.resolve(null),
-        getWeeklyTopReferrers(3),
-        user ? getUserWeeklyReferralStats(user.id) : Promise.resolve({ count: 0, rank: null }),
-      ]);
-
-      const text = buildInviteMessage({ link, top, me });
+      const link = code ? await buildReferralLink(code) : null;
+      const text = buildInviteMessage(link);
       ctx.replyWithHTML(
         text,
         MINI_APP_URL
@@ -330,37 +294,6 @@ export function createBot(): Telegraf | null {
       HOW_IT_WORKS_TEXT,
       MINI_APP_URL
         ? Markup.inlineKeyboard([[Markup.button.webApp(START_BUTTON, MINI_APP_URL)]])
-        : {}
-    );
-  });
-
-  bot.action('check_subscription', async (ctx) => {
-    await ctx.answerCbQuery();
-    const telegramId = ctx.from?.id;
-    if (!telegramId) return;
-
-    prisma.user.updateMany({
-      where: { telegramId: BigInt(telegramId) },
-      data: { botBlocked: false },
-    }).catch((err: any) => console.error('Error unblocking user after subscription check:', err));
-
-    const openUrl = MINI_APP_URL || '';
-    const buttons = openUrl
-      ? [[Markup.button.webApp(START_BUTTON, openUrl)]]
-      : [];
-
-    if (openUrl) {
-      ctx.setChatMenuButton({
-        type: 'web_app',
-        text: 'Gapirish',
-        web_app: { url: openUrl }
-      }).catch(console.warn);
-    }
-
-    return ctx.replyWithHTML(
-      `<b>Rahmat!</b>\n\n${WELCOME_TEXT}`,
-      buttons.length
-        ? Markup.inlineKeyboard(buttons)
         : {}
     );
   });

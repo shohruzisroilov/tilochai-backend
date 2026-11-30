@@ -26,7 +26,6 @@ import { reviewRoutes } from './routes/reviewRoutes.js';
 import { publicRoutes } from './routes/publicRoutes.js';
 import { leaderboardRoutes } from './routes/leaderboardRoutes.js';
 import { partnerListingRoutes } from './routes/partnerListingRoutes.js';
-import { videoRoutes } from './routes/videoRoutes.js';
 import friendRoutes from './routes/friendRoutes.js';
 import lobbyRoutes from './routes/lobbyRoutes.js';
 import { swaggerDocument, getSwaggerHtml } from './docs/swagger.js';
@@ -134,7 +133,6 @@ app.use(sessionRoutes);
 app.use(reviewRoutes);
 app.use(leaderboardRoutes);
 app.use('/listings', partnerListingRoutes);
-app.use(videoRoutes);
 app.use(friendRoutes);
 app.use(lobbyRoutes);
 

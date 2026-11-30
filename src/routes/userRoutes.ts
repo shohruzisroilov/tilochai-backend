@@ -7,13 +7,10 @@ import {
   buildReferralLink,
   DAYS_PER_REFERRAL,
   MINUTES_PER_REFERRAL,
-  getWeeklyTopReferrers,
-  getUserWeeklyReferralStats,
 } from '../services/referralService.js';
 import { getSettingIntSync } from '../services/settingsService.js';
-import { Prisma } from '@prisma/client';
 import { prisma } from '../db/prisma.js';
-import { validateBody, validateQuery } from '../middleware/validate.js';
+import { validateBody } from '../middleware/validate.js';
 import { tashkentToday, dateToString } from '../utils/timezone.js';
 
 const VALID_LANGS = ['uz', 'ru', 'en'];
@@ -170,82 +167,6 @@ router.get('/me', async (req: Request, res: Response) => {
   }
 });
 
-const activityQuerySchema = z.object({
-  range: z.enum(['week', 'month', 'all']).optional(),
-});
-
-router.get('/stats/activity', validateQuery(activityQuerySchema), async (req: Request, res: Response) => {
-  try {
-    const userId = req.user!.userId;
-    const query = req.query as { range?: 'week' | 'month' | 'all' };
-    const range = query.range || 'week';
-
-    // LEAST() NULL'ni tashlab yuboradi: LEFT JOIN'da sessiyasiz kun uchun LEAST(NULL, 60) = 60
-    // bo'lardi va yangi foydalanuvchi grafigida har bir bo'sh kun 60 daqiqa ko'rinardi.
-    // Vaqti yo'q qator 0 hisoblanadi, bitta suhbat 0..60 daqiqa oralig'ida.
-    const minutesExpr = Prisma.raw(
-      `CASE WHEN s.started_at IS NULL OR s.ended_at IS NULL THEN 0
-            ELSE GREATEST(LEAST(EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) / 60, 60), 0) END`
-    );
-
-    if (range === 'all') {
-      const rows = await prisma.$queryRaw<Array<{ key: string; minutes: number; sessions: number }>>`
-        WITH bounds AS (
-           SELECT
-             date_trunc('month', COALESCE(
-               MIN(((s.ended_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent')),
-               (now() AT TIME ZONE 'Asia/Tashkent')
-             )) AS start_m,
-             date_trunc('month', (now() AT TIME ZONE 'Asia/Tashkent')) AS end_m
-           FROM sessions s
-           WHERE (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
-             AND s.status = 'ended'
-             AND s.ended_at IS NOT NULL
-             AND s.started_at IS NOT NULL
-         )
-         SELECT to_char(d.month, 'YYYY-MM') AS key,
-           COALESCE(SUM(${minutesExpr}), 0)::int AS minutes,
-           COUNT(s.id)::int AS sessions
-         FROM bounds b,
-           generate_series(b.start_m, b.end_m, interval '1 month') AS d(month)
-         LEFT JOIN sessions s
-           ON (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
-           AND s.status = 'ended'
-           AND s.ended_at IS NOT NULL
-           AND s.started_at IS NOT NULL
-           AND date_trunc('month', ((s.ended_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent')) = d.month
-         GROUP BY d.month
-         ORDER BY d.month
-      `;
-      return res.json({ range, granularity: 'month', buckets: rows });
-    }
-
-    const days = range === 'month' ? 30 : 7;
-    const rows = await prisma.$queryRaw<Array<{ key: string; minutes: number; sessions: number }>>`
-      SELECT to_char(d.day, 'YYYY-MM-DD') AS key,
-         COALESCE(SUM(${minutesExpr}), 0)::int AS minutes,
-         COUNT(s.id)::int AS sessions
-       FROM generate_series(
-         (now() AT TIME ZONE 'Asia/Tashkent')::date - (${days}::int - 1) * interval '1 day',
-         (now() AT TIME ZONE 'Asia/Tashkent')::date,
-         interval '1 day'
-       ) AS d(day)
-       LEFT JOIN sessions s
-         ON (s.user_a_id = ${userId}::uuid OR s.user_b_id = ${userId}::uuid)
-         AND s.status = 'ended'
-         AND s.ended_at IS NOT NULL
-         AND s.started_at IS NOT NULL
-         AND ((s.ended_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent')::date = d.day::date
-       GROUP BY d.day
-       ORDER BY d.day
-    `;
-    return res.json({ range, granularity: 'day', buckets: rows });
-  } catch (err: any) {
-    console.error('[User] /stats/activity error:', err);
-    return res.status(500).json({ error: 'Failed to load activity', message: err?.message });
-  }
-});
-
 router.get('/invite', async (req: Request, res: Response) => {
   try {
     const userId = req.user!.userId;
@@ -267,11 +188,7 @@ router.get('/invite', async (req: Request, res: Response) => {
       }).catch(() => {});
     }
 
-    const [link, weeklyTop, weeklyMe] = await Promise.all([
-      buildReferralLink(code),
-      getWeeklyTopReferrers(3),
-      getUserWeeklyReferralStats(userId),
-    ]);
+    const link = await buildReferralLink(code);
 
     const todayStr = tashkentToday();
     const resetStr = dateToString(user.dailyResetAt) || '';
@@ -294,13 +211,6 @@ router.get('/invite', async (req: Request, res: Response) => {
       daysPerReferral: DAYS_PER_REFERRAL,
       isPremium: user.isPremium || false,
       premiumUntil: user.premiumUntil || null,
-      weeklyTop: weeklyTop.map((u) => ({
-        id: u.id,
-        name: u.display_name || u.username || 'Anonymous',
-        count: u.weekly_count,
-      })),
-      weeklyCount: weeklyMe.count,
-      weeklyRank: weeklyMe.rank,
     });
   } catch (err: any) {
     console.error('[User] /invite error:', err);

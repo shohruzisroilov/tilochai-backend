@@ -133,16 +133,6 @@ export const swaggerDocument = {
         },
       },
     },
-    '/stats/activity': {
-      get: {
-        summary: 'Get User Activity History',
-        tags: ['User'],
-        security: [{ BearerAuth: [] }],
-        responses: {
-          '200': { description: 'Activity stats retrieved' },
-        },
-      },
-    },
     '/invite': {
       get: {
         summary: 'Get User Referral Link & Stats',
@@ -231,39 +221,6 @@ export const swaggerDocument = {
         },
         responses: {
           '200': { description: 'Report submitted' },
-        },
-      },
-    },
-    '/payments/plans': {
-      get: {
-        summary: 'Get Premium Subscription Plans',
-        tags: ['Payments'],
-        responses: {
-          '200': { description: 'List of plans' },
-        },
-      },
-    },
-    '/payments/stars/invoice': {
-      post: {
-        summary: 'Generate Telegram Stars Invoice Link',
-        tags: ['Payments'],
-        security: [{ BearerAuth: [] }],
-        requestBody: {
-          required: true,
-          content: {
-            'application/json': {
-              schema: {
-                type: 'object',
-                properties: {
-                  planId: { type: 'string' },
-                },
-                required: ['planId'],
-              },
-            },
-          },
-        },
-        responses: {
-          '200': { description: 'Invoice link generated' },
         },
       },
     },

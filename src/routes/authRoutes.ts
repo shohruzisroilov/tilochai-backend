@@ -8,7 +8,6 @@ import { getSettingIntSync } from '../services/settingsService.js';
 import appConfig from '../config/env.js';
 import { prisma } from '../db/prisma.js';
 import { validateBody } from '../middleware/validate.js';
-import { authenticate } from '../middleware/auth.js';
 import { tashkentToday, dateToString } from '../utils/timezone.js';
 
 export { dateToString as getDailyResetDateString } from '../utils/timezone.js';
@@ -197,13 +196,11 @@ router.post('/telegram', validateBody(telegramAuthSchema), async (req: Request, 
     );
 
     const isNewUser = !user.hasOnboarded;
-    const isSubscribed = true;
 
     return res.json({
       token,
       user: sanitizeUser(user),
       isNewUser,
-      isSubscribed,
     });
   } catch (err: any) {
     console.error('[Auth] Unhandled error in /telegram:', err);
@@ -212,10 +209,6 @@ router.post('/telegram', validateBody(telegramAuthSchema), async (req: Request, 
       message: err?.message || 'Unknown server error',
     });
   }
-});
-
-router.post('/check-subscription', authenticate, async (_req: Request, res: Response) => {
-  return res.json({ subscribed: true });
 });
 
 export { router as authRoutes };

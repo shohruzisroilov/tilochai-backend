@@ -24,7 +24,7 @@ Test qizil bo'lsa deploy bo'lmaydi. Uchala repoda faqat `main` branch bor.
 - `src/config/` — `env.ts` (env tekshiruvi, prod'da sirlarsiz ishga tushmaydi), `cors.ts` (ruxsat etilgan originlar).
 - `src/middleware/` — `auth.ts` (JWT), `telegram.ts` (initData HMAC), `rateLimit.ts`, `validate.ts` (zod), `compress.ts`.
 - `src/routes/` — HTTP API. `/auth` (Telegram kirish, `sanitizeUser`), `/admin/*` (`routes/admin/`, `ADMIN_SECRET`
-  token), `/listings`, qolganlari ildizda: user, session, review, leaderboard, video, friend, lobby, public, aiPartner.
+  token), `/listings`, qolganlari ildizda: user, session, review, leaderboard, friend, lobby, public.
 - `src/services/` — biznes mantiq:
   - `socketService.ts` — juftlashtirish navbati, chat, qo'ng'iroq, sweeper'lar (eng katta fayl, avval izohlarni o'qi).
   - `matchingService.ts` (kim kim bilan juftlashadi), `sessionAccounting.ts` + `sessionDuration.ts` (daqiqa hisobi).
@@ -32,7 +32,7 @@ Test qizil bo'lsa deploy bo'lmaydi. Uchala repoda faqat `main` branch bor.
     `SETTING_DEFAULTS` dagi kalitlar admin panelga qaytadi.
   - `notificationService.ts`, `engagementService.ts`, `broadcastService.ts` — bot xabarlari (Toshkent vaqti).
   - `referralService.ts`, `acquisition.ts` (`src_<kanal>` reklama manbasi), `premiumExpiry.ts`, `banCache.ts`,
-    `livekitService.ts`, `leaderboardService.ts`, `partnerListingService.ts`, `videoFeedService.ts`.
+    `livekitService.ts`, `leaderboardService.ts`, `partnerListingService.ts`.
 - `src/bot.ts` — Telegraf bot (`/start`, buyruqlar, referal).
 - `src/db/prisma.ts` — Prisma klient va boot'dagi qo'lda SQL (indekslar, `db push` bilmaydigan narsalar).
 - `src/db/migrations/*.sql` — **hujjat**, avtomatik ishlamaydi. Faqat deploy.yml'dagi DROP fayllari bajariladi.
