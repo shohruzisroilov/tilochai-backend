@@ -233,7 +233,7 @@ async function sendInactiveNudges() {
  *
  * Boshqa hamma eslatma kamida bitta tugagan suhbatni talab qiladi, shuning uchun reklamadan
  * kelib, birinchi suhbatni qilmay ketgan odam hech qachon qaytarilmasdi (docs/dizayn/audit.md).
- * Ro'yxatdan o'tganiga 20 soat – 7 kun bo'lgan, hali birorta suhbati (jonli yoki AI) yo'q
+ * Ro'yxatdan o'tganiga 20 soat – 7 kun bo'lgan, hali birorta suhbati yo'q
  * odamga BIR marta yoziladi. last_inactive_notified_at belgi sifatida ishlatiladi: u
  * to'ldirilgach bu eslatma qaytmaydi, oddiy "qaytib keling" eslatmasi esa 7 kunlik
  * oralig'ini saqlaydi. Matn o'zbekcha: bu odamlar ilovani hali tanimaydi.
@@ -241,7 +241,7 @@ async function sendInactiveNudges() {
 const FIRST_TALK_TEMPLATES: Array<(p: { name: string }) => string> = [
   ({ name }) =>
     `Salom, ${name}! 👋\n\nBirinchi suhbat eng qiyini — keyin oson bo'ladi. ` +
-    `Darajangizdagi sherik bilan 5 daqiqa gaplashib ko'ring. Hech kim bo'lmasa, AI bilan mashq qilasiz.\n\n` +
+    `Darajangizdagi sherik bilan 5 daqiqa gaplashib ko'ring.\n\n` +
     `<i>Your first talk is the hardest. Try 5 minutes today.</i>`,
   ({ name }) =>
     `${name}, bugun 15 daqiqangiz bepul turibdi 🎙\n\n` +

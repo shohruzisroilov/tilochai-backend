@@ -10,32 +10,7 @@ export function clearSettingsCache(): void {
 export const SETTING_DEFAULTS: Record<string, string> = {
   prime_time_hour: '20',
   daily_free_minutes: '15',
-  // OpenAI is the only provider. Chat, transcription and speech all run on one key.
-  openai_api_key: '',
-  openai_model: 'gpt-4o-mini',
-  openai_grader_model: 'gpt-5.5',
-  openai_transcribe_model: 'gpt-4o-mini-transcribe',
-  openai_tts_model: 'gpt-4o-mini-tts',
-  openai_tts_voice: 'alloy',
-  // Mock questions written per test by the model. Turning this off falls back to the
-  // static bank, which is free but finite.
-  ai_generated_questions: 'true',
-  // Premium'da AI suhbat kuniga necha daqiqa (0 = cheksiz). Jonli suhbat Premium'da cheksiz.
-  premium_ai_daily_minutes: '30',
-  examiner_gender: 'female',
-  // Empty means "follow examiner_gender"; set it only to pin a specific voice.
-  examiner_tts_voice: '',
-  examiner_name: 'Sarah',
 };
-
-export const SECRET_SETTINGS = new Set(['openai_api_key']);
-
-export function maskSecret(value: string | null | undefined): string {
-  const v = String(value || '');
-  if (!v) return '';
-  if (v.length <= 12) return '•'.repeat(v.length);
-  return `${v.slice(0, 7)}…${v.slice(-4)}`;
-}
 
 export async function getSetting(key: string): Promise<string | null> {
   const hit = cache.get(key);
@@ -114,11 +89,10 @@ export async function getAllSettings(): Promise<Record<string, string>> {
     orderBy: { key: 'asc' },
   });
   const out: Record<string, string> = { ...SETTING_DEFAULTS };
+  // Faqat hozir ishlatiladigan kalitlar qaytadi. Bazada eski qatorlar qolgan (masalan, AI olib
+  // tashlangandan keyingi openai_api_key): ular admin panelga chiqmasligi kerak.
   for (const s of settings) {
-    out[s.key] = s.value;
-  }
-  for (const key of SECRET_SETTINGS) {
-    if (out[key]) out[key] = maskSecret(out[key]);
+    if (s.key in SETTING_DEFAULTS) out[s.key] = s.value;
   }
   return out;
 }

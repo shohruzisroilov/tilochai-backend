@@ -234,7 +234,6 @@ const eventBody = z.object({
     'match_found',
     'call_connected',
     'call_ended',
-    'ai_talk_start',
     'limit_hit',
     'premium_view',
     'premium_paid',

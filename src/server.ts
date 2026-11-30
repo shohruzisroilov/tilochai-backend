@@ -16,7 +16,6 @@ import { createBot } from './bot.js';
 import { setBotInstance } from './services/notificationService.js';
 import { startEngagementScheduler } from './services/engagementService.js';
 import { startPremiumExpiryScheduler } from './services/premiumExpiry.js';
-import { startAiUsageSweeper } from './services/aiUsage.js';
 import { prisma, ensureDbSchema } from './db/prisma.js';
 
 import { authRoutes } from './routes/authRoutes.js';
@@ -28,7 +27,6 @@ import { publicRoutes } from './routes/publicRoutes.js';
 import { leaderboardRoutes } from './routes/leaderboardRoutes.js';
 import { partnerListingRoutes } from './routes/partnerListingRoutes.js';
 import { videoRoutes } from './routes/videoRoutes.js';
-import aiPartnerRoutes from './routes/aiPartnerRoutes.js';
 import friendRoutes from './routes/friendRoutes.js';
 import lobbyRoutes from './routes/lobbyRoutes.js';
 import { swaggerDocument, getSwaggerHtml } from './docs/swagger.js';
@@ -129,7 +127,6 @@ if (docsEnabled) {
 
 app.use('/auth', authIpLimiter, authLimiter, authRoutes);
 app.use('/admin', adminLimiter, adminRoutes);
-app.use(aiPartnerRoutes);
 // Ochiq (tokensiz) marshrutlar userRoutes'dan oldin: u keyingi hamma narsadan token talab qiladi.
 app.use(publicRoutes);
 app.use(userRoutes);
@@ -182,7 +179,6 @@ server.listen(PORT, '0.0.0.0', () => {
 
 // Bot'dan mustaqil: bot tokeni bo'lmasa ham Premium muddati tugashi kerak.
 startPremiumExpiryScheduler();
-startAiUsageSweeper();
 
 const bot = createBot();
 if (bot) {

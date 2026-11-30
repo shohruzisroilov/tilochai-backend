@@ -131,7 +131,7 @@ const sessionsQuerySchema = z.object({
 
 /**
  * Reklama manbalari bo'yicha voronka: oxirgi N kunda qaysi manbadan nechta odam keldi va ulardan
- * qanchasi onboardingni tugatdi, kamida bitta suhbat qildi (jonli yoki AI) va Premium oldi.
+ * qanchasi onboardingni tugatdi, kamida bitta suhbat qildi va Premium oldi.
  * Manba users.acquisition_source da (services/acquisition.ts), u ustun qo'shilishidan oldin
  * ro'yxatdan o'tganlarda NULL bo'lib, "noma'lum" guruhiga tushadi.
  */

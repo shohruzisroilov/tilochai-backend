@@ -76,20 +76,6 @@ export const adminLoginLimiter = makeLimiter({
 });
 
 /**
- * Paid/expensive upstream calls (OpenAI chat, Whisper, TTS).
- *
- * Raised from 20 when the AI partner became a chat rather than a call. A spoken turn
- * is now two requests (transcribe, then the streamed reply) instead of one, and the
- * history list adds cheap reads on top, so a normal fast conversation was reaching a
- * ceiling meant to stop abuse. The expensive calls themselves are still bounded by the
- * daily free-minutes quota, which is what actually caps spend.
- */
-export const aiLimiter = makeLimiter({
-  windowMs: 60 * 1000,
-  limit: 45,
-});
-
-/**
  * Everything else — a wide backstop, not a real throttle.
  *
  * This one runs before any route knows who is asking, so it can only key on the IP.

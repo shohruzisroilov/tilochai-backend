@@ -1,96 +1,20 @@
 import { Router, Request, Response } from 'express';
-import { getAllSettings, setSetting, SECRET_SETTINGS } from '../../services/settingsService.js';
-import { describeKey, resetModelAvailability, testConnection, listModels } from '../../services/openaiClient.js';
-import { cleanPastedSecret } from './adminAuth.js';
+import { getAllSettings, setSetting } from '../../services/settingsService.js';
 import { asyncHandler } from '../../middleware/validate.js';
 
+// Admin paneldan o'zgaradigan sozlamalar. AI (OpenAI kaliti, modellar, ovozlar, AI limiti)
+// 2026-12-01 da butunlay olib tashlangan, shuning uchun faqat butun sonli limitlar qoldi.
 const INT_SETTINGS = {
   prime_time_hour: { min: 0, max: 23 },
   daily_free_minutes: { min: 0, max: 1440 },
-  premium_ai_daily_minutes: { min: 0, max: 600 },
-};
-
-const TEXT_SETTINGS: Record<string, (raw: any) => string | { error: string }> = {
-  ai_generated_questions: (raw) => {
-    const v = String(raw).trim().toLowerCase();
-    return v === 'false' || v === '0' || v === 'off' ? 'false' : 'true';
-  },
-
-  ai_enabled: (raw) => {
-    const v = String(raw).trim().toLowerCase();
-    return v === 'false' || v === '0' || v === 'off' ? 'false' : 'true';
-  },
-
-
-  openai_api_key: (raw) => {
-    const v = cleanPastedSecret(raw);
-    if (!v) return '';
-    if (/\s/.test(v)) return { error: "OpenAI API key contains whitespace — please copy the exact key" };
-    if (v.length < 15) return { error: `OpenAI API key is too short (${v.length} characters, minimum 15 required)` };
-    return v;
-  },
-
-  openai_transcribe_model: (raw) => {
-    const v = String(raw).trim();
-    if (!v) return 'whisper-1';
-    if (!/^[a-z0-9.\-]{3,60}$/i.test(v)) return { error: `Invalid transcription model: "${v.slice(0, 40)}"` };
-    return v;
-  },
-
-  openai_tts_model: (raw) => {
-    const v = String(raw).trim();
-    if (!v) return 'tts-1';
-    if (!/^[a-z0-9.\-]{3,60}$/i.test(v)) return { error: `Invalid speech model: "${v.slice(0, 40)}"` };
-    return v;
-  },
-
-  openai_tts_voice: (raw) => {
-    const v = String(raw).trim().toLowerCase();
-    const voices = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer'];
-    if (!v) return 'alloy';
-    if (!voices.includes(v)) return { error: `Voice must be one of: ${voices.join(', ')}` };
-    return v;
-  },
-
-  examiner_gender: (raw) => {
-    const v = String(raw).trim().toLowerCase();
-    return v === 'male' ? 'male' : 'female';
-  },
-
-  // Empty is meaningful: it means "follow examiner_gender".
-  examiner_tts_voice: (raw) => {
-    const v = String(raw).trim().toLowerCase();
-    if (!v) return '';
-    const voices = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer'];
-    if (!voices.includes(v)) return { error: `Voice must be one of: ${voices.join(', ')}` };
-    return v;
-  },
-
-  openai_model: (raw) => {
-    const v = String(raw).trim();
-    if (!v) return 'gpt-4o-mini';
-    if (!/^[a-z0-9.-]{3,80}$/i.test(v)) {
-      return { error: `Invalid model name: "${v.slice(0, 40)}"` };
-    }
-    return v;
-  },
-
-  openai_grader_model: (raw) => {
-    const v = String(raw).trim();
-    if (!v) return 'gpt-5.5';
-    if (!/^[a-z0-9.-]{3,80}$/i.test(v)) {
-      return { error: `Invalid grader model name: "${v.slice(0, 40)}"` };
-    }
-    return v;
-  },
 };
 
 const router = Router();
 
 router.get('/settings', async (_req: Request, res: Response) => {
   try {
-    const [settings, ai] = await Promise.all([getAllSettings(), describeKey()]);
-    return res.json({ settings, ai });
+    const settings = await getAllSettings();
+    return res.json({ settings });
   } catch (err: any) {
     console.error('[AdminSettings] /settings error:', err);
     return res.status(500).json({ error: 'Failed to load settings', message: err?.message });
@@ -99,7 +23,7 @@ router.get('/settings', async (_req: Request, res: Response) => {
 
 router.put('/settings', asyncHandler(async (req: Request, res: Response) => {
   const body = (req.body as any) || {};
-  const updates: Array<[string, any]> = [];
+  const updates: Array<[string, number]> = [];
 
   for (const [key, range] of Object.entries(INT_SETTINGS)) {
     if (body[key] === undefined) continue;
@@ -110,21 +34,6 @@ router.put('/settings', asyncHandler(async (req: Request, res: Response) => {
     updates.push([key, n]);
   }
 
-  for (const [key, normalize] of Object.entries(TEXT_SETTINGS)) {
-    if (body[key] === undefined) continue;
-    const value = normalize(body[key]);
-
-    if (value && typeof value === 'object' && 'error' in value) {
-      return res.status(400).json({ error: value.error });
-    }
-    if (value === null) {
-      return res.status(400).json({
-        error: SECRET_SETTINGS.has(key) ? 'Key was rejected' : `${key} is invalid`,
-      });
-    }
-    updates.push([key, value]);
-  }
-
   if (!updates.length) {
     return res.status(400).json({ error: 'No known setting supplied' });
   }
@@ -133,22 +42,8 @@ router.put('/settings', asyncHandler(async (req: Request, res: Response) => {
     await setSetting(key, value);
   }
 
-  if (updates.some(([key]) => key.startsWith('openai_'))) {
-    resetModelAvailability();
-  }
-
-  const [settings, ai] = await Promise.all([getAllSettings(), describeKey()]);
-  return res.json({ settings, ai });
-}));
-
-router.post('/settings/test-ai', asyncHandler(async (_req: Request, res: Response) => {
-  const result = await testConnection();
-  return res.json(result);
-}));
-
-router.get('/settings/ai-models', asyncHandler(async (_req: Request, res: Response) => {
-  const result = await listModels();
-  return res.json(result);
+  const settings = await getAllSettings();
+  return res.json({ settings });
 }));
 
 export { router as adminSettingsRoutes };

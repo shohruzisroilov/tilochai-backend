@@ -23,7 +23,7 @@ const START_BUTTON = '🎙 Start speaking';
 
 const WELCOME_TEXT =
   `<b>Ingliz tilini bilasiz. Endi gapiring.</b> 🎙\n\n` +
-  `Tiloch sizni o'z darajangizdagi sherik bilan 1-ga-1 ovozli suhbatga ulaydi. Hech kim bo'lmasa — AI bilan gaplashasiz.\n\n` +
+  `Tiloch sizni o'z darajangizdagi sherik bilan 1-ga-1 ovozli suhbatga ulaydi.\n\n` +
   `✅ <b>Kuniga 15 daqiqa bepul</b>\n` +
   `✅ IELTS Speaking savollari ichida\n` +
   `✅ Xato qilish mumkin — hamma mashq qilyapti\n\n` +
@@ -34,7 +34,6 @@ const HOW_IT_WORKS_TEXT =
   `1. Darajangizni tanlang (A1–C2).\n` +
   `2. "Find a partner" ni bosing — sizga mos sherik topamiz.\n` +
   `3. Gaplashing. Mavzu kerak bo'lsa, tayyor savollar bor.\n\n` +
-  `Sherik yo'qmi? AI bilan mashq qiling.\n` +
   `Do'stingiz havolangiz orqali qo'shilsa, <b>ikkalangizga +15 daqiqa</b>.`;
 
 function buildStartKeyboard(openUrl: string) {
@@ -186,22 +185,22 @@ export function createBot(): Telegraf | null {
 
   bot.telegram.setMyDescription(
     "Ingliz tilini bilasiz, lekin gapirishga qo'rqasizmi? 🎙\n\n" +
-    "Tiloch sizni o'z darajangizdagi (A1–C2) jonli sherik bilan 1-ga-1 ovozli suhbatga ulaydi. Sherik bo'lmasa — AI suhbatdosh bilan gaplashing.\n\n" +
+    "Tiloch sizni o'z darajangizdagi (A1–C2) jonli sherik bilan 1-ga-1 ovozli suhbatga ulaydi.\n\n" +
     "✅ Kuniga 15 daqiqa bepul\n✅ IELTS Speaking savol kartalari (Part 1, 2, 3)\n" +
     "✅ Qizlar uchun \"faqat qizlar bilan\" filtri\n✅ Hammasi Telegram ichida, yuklab olish shart emas\n\n" +
     "You know English. Now speak it.\n\n👇 \"Start\" ni bosing"
   ).catch(console.warn);
   bot.telegram.setMyDescription(
-    "Know English but afraid to speak? 🎙\n\nTiloch connects you 1-on-1 with a live partner at your level (A1–C2). No one free? Talk with the AI partner.\n\n" +
+    "Know English but afraid to speak? 🎙\n\nTiloch connects you 1-on-1 with a live partner at your level (A1–C2).\n\n" +
     "✅ 15 free minutes every day\n✅ IELTS Speaking question cards\n✅ Girls-only option\n✅ All inside Telegram, nothing to install\n\n👇 Tap Start",
     'en'
   ).catch(console.warn);
 
   bot.telegram.setMyShortDescription(
-    "Ingliz tilida gapirishni mashq qiling: darajangizdagi jonli sherik va AI bilan. Kuniga 15 daqiqa bepul."
+    "Ingliz tilida gapirishni mashq qiling: darajangizdagi jonli sherik bilan. Kuniga 15 daqiqa bepul."
   ).catch(console.warn);
   bot.telegram.setMyShortDescription(
-    "Practice speaking English 1-on-1 with real people at your level, or with AI. 15 free minutes a day.",
+    "Practice speaking English 1-on-1 with real people at your level. 15 free minutes a day.",
     'en'
   ).catch(console.warn);
 

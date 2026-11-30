@@ -234,82 +234,6 @@ export const swaggerDocument = {
         },
       },
     },
-    '/ielts/status': {
-      get: {
-        summary: 'Get User IELTS Test Quota & Status',
-        tags: ['IELTS'],
-        security: [{ BearerAuth: [] }],
-        responses: {
-          '200': { description: 'IELTS status details' },
-        },
-      },
-    },
-    '/ielts/tests': {
-      get: {
-        summary: 'List User IELTS Test History',
-        tags: ['IELTS'],
-        security: [{ BearerAuth: [] }],
-        responses: {
-          '200': { description: 'List of past tests' },
-        },
-      },
-    },
-    '/ielts/tests/start': {
-      post: {
-        summary: 'Start New IELTS Speaking Test',
-        tags: ['IELTS'],
-        security: [{ BearerAuth: [] }],
-        requestBody: {
-          content: {
-            'application/json': {
-              schema: {
-                type: 'object',
-                properties: {
-                  mode: { type: 'string', enum: ['quick', 'full'], default: 'full' },
-                },
-              },
-            },
-          },
-        },
-        responses: {
-          '200': { description: 'Test initialized with questions' },
-        },
-      },
-    },
-    '/ielts/tests/{id}/answer': {
-      post: {
-        summary: 'Upload Audio Answer for Question',
-        tags: ['IELTS'],
-        security: [{ BearerAuth: [] }],
-        parameters: [
-          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
-        ],
-        requestBody: {
-          required: true,
-          content: {
-            'audio/ogg': { schema: { type: 'string', format: 'binary' } },
-            'audio/webm': { schema: { type: 'string', format: 'binary' } },
-            'audio/mp3': { schema: { type: 'string', format: 'binary' } },
-          },
-        },
-        responses: {
-          '200': { description: 'Audio answer uploaded successfully' },
-        },
-      },
-    },
-    '/ielts/tests/{id}/finish': {
-      post: {
-        summary: 'Finish Test & Trigger AI Marking',
-        tags: ['IELTS'],
-        security: [{ BearerAuth: [] }],
-        parameters: [
-          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
-        ],
-        responses: {
-          '200': { description: 'AI Evaluation result with band scores' },
-        },
-      },
-    },
     '/payments/plans': {
       get: {
         summary: 'Get Premium Subscription Plans',
@@ -434,7 +358,7 @@ export const swaggerDocument = {
     },
     '/admin/settings': {
       get: {
-        summary: 'Get App Settings & AI Status',
+        summary: 'Get App Settings',
         tags: ['Admin'],
         security: [{ AdminSecret: [] }],
         responses: {

@@ -4,7 +4,7 @@ import { prisma } from '../db/prisma.js';
  * Premium muddati tugaganda `is_premium` belgisini o'chiradi.
  *
  * Nega kerak: `premium_until` faqat kirishda (`sanitizeUser`) tekshirilardi. Kunlik limit
- * (socketService), AI limiti (aiPartnerRoutes), juftlashtirishdagi ustuvorlik (matchingService),
+ * (socketService), juftlashtirishdagi ustuvorlik (matchingService),
  * /me dagi `isUnlimited` va reyting nishonlari esa faqat `is_premium` ga qaraydi. Bu belgini hech
  * narsa o'chirmagani uchun bir oylik Premium amalda abadiy ishlab qolardi.
  *
