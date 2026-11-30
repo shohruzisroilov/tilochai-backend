@@ -20,10 +20,8 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   // Mock questions written per test by the model. Turning this off falls back to the
   // static bank, which is free but finite.
   ai_generated_questions: 'true',
-  ielts_free_trial: '3',
-  ielts_premium_daily_limit: '3',
-  cefr_free_trial: '3',
-  cefr_premium_daily_limit: '3',
+  // Premium'da AI suhbat kuniga necha daqiqa (0 = cheksiz). Jonli suhbat Premium'da cheksiz.
+  premium_ai_daily_minutes: '30',
   examiner_gender: 'female',
   // Empty means "follow examiner_gender"; set it only to pin a specific voice.
   examiner_tts_voice: '',

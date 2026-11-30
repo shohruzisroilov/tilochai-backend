@@ -136,7 +136,7 @@ async function run(job: BroadcastJob, text: string, options: BroadcastOptions) {
 
   const parseMode = options.parseMode || 'HTML';
   const miniAppUrl = appConfig.miniAppUrl || '';
-  const btnText = options.buttonText?.trim() || 'Open App';
+  const btnText = options.buttonText?.trim() || '🎙 Start speaking';
   const btnUrl = options.buttonUrl?.trim() || miniAppUrl;
 
   const opts: any = {

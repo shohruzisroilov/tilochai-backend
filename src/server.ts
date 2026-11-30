@@ -1,3 +1,5 @@
+// Birinchi import bo'lishi shart (instrument.ts izohiga qara).
+import { Sentry, sentryEnabled } from './instrument.js';
 import express, { Request, Response, NextFunction } from 'express';
 import http from 'http';
 import cors from 'cors';
@@ -5,7 +7,7 @@ import helmet from 'helmet';
 import pino from 'pino';
 
 import appConfig from './config/env.js';
-import { globalLimiter, authLimiter, adminLimiter } from './middleware/rateLimit.js';
+import { globalLimiter, authLimiter, authIpLimiter, adminLimiter } from './middleware/rateLimit.js';
 import { compress } from './middleware/compress.js';
 import { authenticate } from './middleware/auth.js';
 import { isOriginAllowed } from './config/cors.js';
@@ -14,6 +16,8 @@ import { initSocketIO, getIO } from './services/socketService.js';
 import { createBot } from './bot.js';
 import { setBotInstance } from './services/notificationService.js';
 import { startEngagementScheduler } from './services/engagementService.js';
+import { startPremiumExpiryScheduler } from './services/premiumExpiry.js';
+import { startAiUsageSweeper } from './services/aiUsage.js';
 import { prisma, ensureDbSchema } from './db/prisma.js';
 
 import { authRoutes } from './routes/authRoutes.js';
@@ -21,6 +25,7 @@ import { userRoutes } from './routes/userRoutes.js';
 import { sessionRoutes } from './routes/sessionRoutes.js';
 import { adminRoutes } from './routes/adminRoutes.js';
 import { reviewRoutes } from './routes/reviewRoutes.js';
+import { publicRoutes } from './routes/publicRoutes.js';
 import { leaderboardRoutes } from './routes/leaderboardRoutes.js';
 import { partnerListingRoutes } from './routes/partnerListingRoutes.js';
 import { videoRoutes } from './routes/videoRoutes.js';
@@ -123,9 +128,11 @@ if (docsEnabled) {
   }
 }
 
-app.use('/auth', authLimiter, authRoutes);
+app.use('/auth', authIpLimiter, authLimiter, authRoutes);
 app.use('/admin', adminLimiter, adminRoutes);
 app.use(aiPartnerRoutes);
+// Ochiq (tokensiz) marshrutlar userRoutes'dan oldin: u keyingi hamma narsadan token talab qiladi.
+app.use(publicRoutes);
 app.use(userRoutes);
 app.use(sessionRoutes);
 app.use(reviewRoutes);
@@ -135,17 +142,15 @@ app.use(videoRoutes);
 app.use(friendRoutes);
 app.use(lobbyRoutes);
 
-// IELTS and CEFR mock tests remain disabled
-app.use(['/ielts', '/cefr'], (_req: Request, res: Response) => {
-  return res.status(410).json({ error: 'Mock test features are currently disabled.' });
-});
-
 app.use((req: Request, res: Response) => {
   return res.status(404).json({
     error: 'Not Found',
     message: `Route ${req.method}:${req.url} not found`,
   });
 });
+
+// Sentry'ga yuborib, so'ng o'zimizning javob beruvchimizga uzatadi.
+if (sentryEnabled) Sentry.setupExpressErrorHandler(app);
 
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   if (err.statusCode === 413 || err.type === 'entity.too.large') {
@@ -175,6 +180,10 @@ server.listen(PORT, '0.0.0.0', () => {
     .then(() => primeSettingsCache())
     .catch((err: any) => logger.error(`DB schema check failed: ${err.message}`));
 });
+
+// Bot'dan mustaqil: bot tokeni bo'lmasa ham Premium muddati tugashi kerak.
+startPremiumExpiryScheduler();
+startAiUsageSweeper();
 
 const bot = createBot();
 if (bot) {
@@ -253,10 +262,17 @@ process.once('SIGTERM', () => shutdown('SIGTERM'));
 // Without these a single unhandled rejection takes the whole process down with no
 // diagnostic, and on Node 18+ an unhandled rejection is fatal by default.
 process.on('unhandledRejection', (reason: any) => {
+  if (sentryEnabled) Sentry.captureException(reason);
   logger.error({ err: reason }, 'Unhandled promise rejection — continuing');
 });
 
 process.on('uncaughtException', (err: Error) => {
+  if (sentryEnabled) Sentry.captureException(err);
   logger.error({ err }, 'Uncaught exception — shutting down');
+  // Server yopilishidan oldin xato Sentry'ga yetib borsin (ko'pi bilan 2 soniya kutiladi).
+  if (sentryEnabled) {
+    Sentry.flush(2000).finally(() => shutdown('uncaughtException', 1));
+    return;
+  }
   shutdown('uncaughtException', 1);
 });

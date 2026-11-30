@@ -27,10 +27,40 @@ function makeLimiter(overrides: Partial<Options>) {
   });
 }
 
-/** Login/auth surface: strict, since this is what a credential guesser hits. */
+/**
+ * Kirish so'rovidagi Telegram foydalanuvchisi bo'yicha kalit.
+ *
+ * Ilgari kirish IP bo'yicha 5 daqiqada 30 ta bilan cheklanardi. O'zbekiston mobil
+ * operatorlarida (CGNAT) minglab abonent bitta IP ortida chiqadi, shuning uchun reklama
+ * oqimida odamlar ilovani birinchi ochishdayoq 429 olardi. Endi har bir Telegram hisobi
+ * o'z limitiga ega. initData imzosi bu yerda hali tekshirilmagan (u marshrutda tekshiriladi),
+ * shuning uchun soxta id bilan aylanib o'tishga qarshi IP bo'yicha keng zaxira limit ham bor.
+ */
+export function authKeyFor(req: Request): string {
+  const initData = typeof req.body?.initData === 'string' ? req.body.initData : '';
+  if (initData.startsWith('test:')) return `tg:${initData.slice(0, 32)}`;
+  try {
+    const raw = new URLSearchParams(initData).get('user');
+    const id = raw ? JSON.parse(raw)?.id : null;
+    if (Number.isSafeInteger(id) && id > 0) return `tg:${id}`;
+  } catch {
+    // Buzilgan initData: IP kalitiga qaytamiz, marshrut uni baribir rad etadi.
+  }
+  return `ip:${req.ip ?? 'unknown'}`;
+}
+
+/** Login/auth surface: per Telegram account (see authKeyFor). */
 export const authLimiter = makeLimiter({
   windowMs: 5 * 60 * 1000,
-  limit: 30,
+  limit: 20,
+  keyGenerator: authKeyFor,
+});
+
+/** Bitta IP'dan kirish uchun zaxira chegara: CGNAT ortidagi ko'p odamga yetadigan darajada keng. */
+export const authIpLimiter = makeLimiter({
+  windowMs: 5 * 60 * 1000,
+  limit: 600,
+  keyGenerator: (req: Request) => `authip:${req.ip ?? 'unknown'}`,
 });
 
 /** Admin surface: the admin secret is a single shared credential, so keep it tight. */
@@ -69,7 +99,8 @@ export const aiLimiter = makeLimiter({
  */
 export const globalLimiter = makeLimiter({
   windowMs: 60 * 1000,
-  limit: 1000,
+  // 3000: CGNAT ortida ko'p foydalanuvchi bitta IP'ni bo'lishadi (authKeyFor izohiga qara).
+  limit: 3000,
 });
 
 /** Writes that create rows on someone else's behalf (reports, blocks, reviews). */

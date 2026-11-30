@@ -18,6 +18,7 @@ const HOUR_INACTIVE = 17;       // 17:00 - Gentle nudge for inactive learners (o
 const HOUR_WEEKLY = 18;         // 18:00 - Sunday weekly recap for actively practicing users
 const HOUR_EVENING_PEAK = 20;   // 20:00 - Evening peak speaking window (silent, strict 3-day cooldown)
 const HOUR_STREAK = 21;         // 21:00 - Streak protection for users with active streak >= 2 days
+const HOUR_FIRST_TALK = 19;     // 19:00 - One nudge for people who signed up but never talked
 
 function displayName(row: { display_name?: string | null; username?: string | null }): string {
   return escapeHtml(row.display_name || (row.username ? `@${row.username}` : 'there'));
@@ -73,7 +74,7 @@ async function sendEveningPeak() {
       levelName: getLevelLabel(row.level),
     });
     if (await deliver({ id: row.id, telegramId: row.telegram_id }, text, {
-      buttonText: '🎙 Practice Now',
+      buttonText: '🎙 Start speaking',
       silent: true,
     })) {
       sent++;
@@ -211,7 +212,7 @@ async function sendInactiveNudges() {
     const text = pick(INACTIVE_TEMPLATES)({ name: displayName(row), days: row.days });
 
     if (await deliver({ id: row.id, telegramId: row.telegram_id }, text, {
-      buttonText: '🎙 Practice Now',
+      buttonText: '🎙 Start speaking',
       silent: true,
     })) {
       sent++;
@@ -225,6 +226,67 @@ async function sendInactiveNudges() {
     }
   }
   if (sent > 0) console.log(`[engagement] inactivity nudges sent: ${sent}`);
+}
+
+/* ─────────────────────────────────────────────────────────
+ * BIRINCHI SUHBAT ESLATMASI (har kuni 19:00)
+ *
+ * Boshqa hamma eslatma kamida bitta tugagan suhbatni talab qiladi, shuning uchun reklamadan
+ * kelib, birinchi suhbatni qilmay ketgan odam hech qachon qaytarilmasdi (docs/dizayn/audit.md).
+ * Ro'yxatdan o'tganiga 20 soat – 7 kun bo'lgan, hali birorta suhbati (jonli yoki AI) yo'q
+ * odamga BIR marta yoziladi. last_inactive_notified_at belgi sifatida ishlatiladi: u
+ * to'ldirilgach bu eslatma qaytmaydi, oddiy "qaytib keling" eslatmasi esa 7 kunlik
+ * oralig'ini saqlaydi. Matn o'zbekcha: bu odamlar ilovani hali tanimaydi.
+ * ───────────────────────────────────────────────────────── */
+const FIRST_TALK_TEMPLATES: Array<(p: { name: string }) => string> = [
+  ({ name }) =>
+    `Salom, ${name}! 👋\n\nBirinchi suhbat eng qiyini — keyin oson bo'ladi. ` +
+    `Darajangizdagi sherik bilan 5 daqiqa gaplashib ko'ring. Hech kim bo'lmasa, AI bilan mashq qilasiz.\n\n` +
+    `<i>Your first talk is the hardest. Try 5 minutes today.</i>`,
+  ({ name }) =>
+    `${name}, bugun 15 daqiqangiz bepul turibdi 🎙\n\n` +
+    `Xato qilish mumkin — Tiloch'da hamma mashq qilyapti. Bir bosishda sherik topamiz.\n\n` +
+    `<i>15 free minutes are waiting for you today.</i>`,
+];
+
+async function sendFirstTalkNudges() {
+  const rows = await prisma.$queryRaw<Array<{ id: string; telegram_id: bigint; display_name: string | null; username: string | null }>>`
+    SELECT u.id, u.telegram_id, u.display_name, u.username
+      FROM users u
+     WHERE u.telegram_id IS NOT NULL
+       AND u.bot_blocked = false
+       AND u.is_banned = false
+       AND u.reminders_enabled = true
+       AND u.unanswered_pings < ${MAX_UNANSWERED_PINGS}
+       AND u.last_inactive_notified_at IS NULL
+       AND u.created_at < now() - interval '20 hours'
+       AND u.created_at > now() - interval '7 days'
+       AND NOT EXISTS (
+         SELECT 1 FROM sessions s
+          WHERE (s.user_a_id = u.id OR s.user_b_id = u.id) AND s.status = 'ended'
+       )
+     ORDER BY u.created_at
+     LIMIT 100
+  `;
+
+  let sent = 0;
+  for (const row of rows) {
+    const text = pick(FIRST_TALK_TEMPLATES)({ name: displayName(row) });
+    if (await deliver({ id: row.id, telegramId: row.telegram_id }, text, {
+      buttonText: '🎙 Start speaking',
+      silent: false,
+    })) {
+      sent++;
+      await prisma.$executeRaw`
+        UPDATE users SET
+           last_inactive_notified_at = now(),
+           notif_count_date = (now() AT TIME ZONE ${TZ})::date,
+           notif_count = 1
+         WHERE id = ${row.id}::uuid
+      `.catch(() => {});
+    }
+  }
+  if (sent > 0) console.log(`[engagement] first-talk nudges sent: ${sent}`);
 }
 
 /* ─────────────────────────────────────────────────────────
@@ -298,6 +360,7 @@ async function tick() {
     if (hour === HOUR_WEEKLY && weekday === 'Sun') await sendWeeklySummary();
     if (hour === HOUR_EVENING_PEAK) await sendEveningPeak();
     if (hour === HOUR_STREAK) await sendStreakReminders(hour);
+    if (hour === HOUR_FIRST_TALK) await sendFirstTalkNudges();
   } catch (err) {
     console.error('[engagement] tick error:', err);
   } finally {

@@ -121,73 +121,7 @@ async function runScript(label: string, sql: string): Promise<void> {
 export async function ensureDbSchema(): Promise<void> {
   try {
     await runScript('core schema', `
-      ALTER TABLE users ADD COLUMN IF NOT EXISTS ielts_daily_count INT DEFAULT 0;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS bio VARCHAR(80);
-      ALTER TABLE users ADD COLUMN IF NOT EXISTS ielts_daily_date DATE;
-      ALTER TABLE users ADD COLUMN IF NOT EXISTS ielts_trial_used INT DEFAULT 0;
-
-      ALTER TABLE users ADD COLUMN IF NOT EXISTS cefr_daily_count INT DEFAULT 0;
-      ALTER TABLE users ADD COLUMN IF NOT EXISTS cefr_daily_date DATE;
-      ALTER TABLE users ADD COLUMN IF NOT EXISTS cefr_trial_used INT DEFAULT 0;
-
-      UPDATE users SET cefr_trial_used = 0 WHERE cefr_trial_used IS NULL;
-      UPDATE users SET cefr_daily_count = 0 WHERE cefr_daily_count IS NULL;
-      UPDATE users SET ielts_trial_used = 0 WHERE ielts_trial_used IS NULL;
-      UPDATE users SET ielts_daily_count = 0 WHERE ielts_daily_count IS NULL;
-
-      INSERT INTO app_settings (key, value, updated_at)
-      VALUES 
-        ('ielts_free_trial', '3', NOW()),
-        ('ielts_premium_daily_limit', '3', NOW()),
-        ('cefr_free_trial', '3', NOW()),
-        ('cefr_premium_daily_limit', '3', NOW())
-      ON CONFLICT (key) DO NOTHING;
-
-      -- The four quota keys above shipped as 5 before the limit was lowered to 3, and
-      -- the insert only seeds a fresh database, so one created back then still serves
-      -- 5. Correct the stale value once. The marker row keeps this from running again,
-      -- so a limit an admin sets from the panel later is never stomped on the next boot.
-      UPDATE app_settings SET value = '3', updated_at = NOW()
-       WHERE key IN ('ielts_free_trial', 'ielts_premium_daily_limit',
-                     'cefr_free_trial', 'cefr_premium_daily_limit')
-         AND value = '5'
-         AND NOT EXISTS (SELECT 1 FROM app_settings WHERE key = 'quota_defaults_lowered_to_3');
-
-      INSERT INTO app_settings (key, value, updated_at)
-      VALUES ('quota_defaults_lowered_to_3', '1', NOW())
-      ON CONFLICT (key) DO NOTHING;
-
-      ALTER TABLE ielts_answers ADD COLUMN IF NOT EXISTS transcript JSONB;
-      ALTER TABLE ielts_tests ADD COLUMN IF NOT EXISTS adaptive JSONB;
-
-      CREATE TABLE IF NOT EXISTS cefr_tests (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        set_id VARCHAR NOT NULL,
-        status VARCHAR(16) NOT NULL DEFAULT 'active',
-        step INT NOT NULL DEFAULT 0,
-        mode VARCHAR(8) NOT NULL DEFAULT 'full',
-        started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        finished_at TIMESTAMPTZ,
-        feedback JSONB
-      );
-
-      CREATE TABLE IF NOT EXISTS cefr_answers (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        test_id UUID NOT NULL REFERENCES cefr_tests(id) ON DELETE CASCADE,
-        step INT NOT NULL,
-        part VARCHAR(16) NOT NULL,
-        question TEXT NOT NULL,
-        audio BYTEA,
-        audio_mime VARCHAR,
-        duration_ms INT NOT NULL DEFAULT 0,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        CONSTRAINT cefr_answers_test_id_step_key UNIQUE (test_id, step)
-      );
-
-      -- Added after the table shipped, so it needs its own statement for a database
-      -- that already has the table.
-      ALTER TABLE cefr_answers ADD COLUMN IF NOT EXISTS transcript JSONB;
 
       CREATE TABLE IF NOT EXISTS user_vocabulary_bank (
         id SERIAL PRIMARY KEY,
@@ -269,23 +203,7 @@ export async function ensureDbSchema(): Promise<void> {
       console.error('[DB] Report dedupe index warning:', err?.message);
     }
 
-    // See migrations/037_quota_race.sql — at most one active mock test per user
-    for (const table of ['ielts_tests', 'cefr_tests']) {
-      try {
-        await prisma.$executeRawUnsafe(`
-          CREATE UNIQUE INDEX IF NOT EXISTS ${table}_one_active_per_user
-            ON ${table} (user_id) WHERE status = 'active';
-        `);
-      } catch (err: any) {
-        console.error(`[DB] ${table} active-test index warning:`, err?.message);
-      }
-    }
-
-    // See migrations/041_generated_questions.sql
-    await runScript('generated questions column', `
-      ALTER TABLE ielts_tests ADD COLUMN IF NOT EXISTS questions JSONB;
-      ALTER TABLE cefr_tests  ADD COLUMN IF NOT EXISTS questions JSONB;
-    `);
+    // IELTS/CEFR mock jadvallari olib tashlangan (migrations/049_drop_mock_tests.sql).
 
     // See migrations/039_ai_sessions.sql
     try {

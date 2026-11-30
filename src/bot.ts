@@ -18,26 +18,34 @@ const MINI_APP_URL = process.env.MINI_APP_URL;
 const LEVEL_CODE: Record<number, string> = { 1: 'A1', 2: 'A2', 3: 'B1', 4: 'B2', 5: 'C1', 6: 'C2' };
 const MEDALS = ['1.', '2.', '3.'];
 
+// Bot matnlari o'zbekcha: botni hali ilovani ko'rmagan o'zbek o'quvchi ochadi. Ilova ichi
+// inglizcha (A2) qoladi. Manba: tilochai-frontend/docs/marketing/matnlar.md §3.
+const START_BUTTON = '🎙 Start speaking';
+
 const WELCOME_TEXT =
-  `<b>You know English. But can you speak it?</b>\n\n` +
-  `Tiloch connects you with a real person to practice speaking. No teacher, no script - just a live conversation.\n\n` +
-  `<b>15 free minutes every day.</b> Tap the button below to start.`;
+  `<b>Ingliz tilini bilasiz. Endi gapiring.</b> 🎙\n\n` +
+  `Tiloch sizni o'z darajangizdagi sherik bilan 1-ga-1 ovozli suhbatga ulaydi. Hech kim bo'lmasa — AI bilan gaplashasiz.\n\n` +
+  `✅ <b>Kuniga 15 daqiqa bepul</b>\n` +
+  `✅ IELTS Speaking savollari ichida\n` +
+  `✅ Xato qilish mumkin — hamma mashq qilyapti\n\n` +
+  `<i>You know English. Now speak it. Tap the button 👇</i>`;
 
 const HOW_IT_WORKS_TEXT =
-  `<b>How it works</b>\n\n` +
-  `1. Choose your level (A1 to C2).\n` +
-  `2. We find you a partner in seconds.\n` +
-  `3. Talk. That's it.\n\n` +
-  `The more you speak, the easier it gets. Invite a friend and both of you get <b>+15 bonus minutes</b>.`;
+  `<b>Qanday ishlaydi</b>\n\n` +
+  `1. Darajangizni tanlang (A1–C2).\n` +
+  `2. "Find a partner" ni bosing — sizga mos sherik topamiz.\n` +
+  `3. Gaplashing. Mavzu kerak bo'lsa, tayyor savollar bor.\n\n` +
+  `Sherik yo'qmi? AI bilan mashq qiling.\n` +
+  `Do'stingiz havolangiz orqali qo'shilsa, <b>ikkalangizga +15 daqiqa</b>.`;
 
 function buildStartKeyboard(openUrl: string) {
   const rows: any[] = [];
   if (openUrl) {
-    rows.push([Markup.button.webApp('Start Speaking', openUrl)]);
+    rows.push([Markup.button.webApp(START_BUTTON, openUrl)]);
   }
   rows.push([
-    Markup.button.callback('How it works', 'how_it_works'),
-    Markup.button.callback('Invite friends', 'open_invite'),
+    Markup.button.callback('Qanday ishlaydi?', 'how_it_works'),
+    Markup.button.callback("Do'st taklif qilish", 'open_invite'),
   ]);
   return Markup.inlineKeyboard(rows);
 }
@@ -106,7 +114,7 @@ function buildInviteMessage({ link, top, me }: { link: string | null; top: any[]
   const lines = [
     '<b>Invite Friends</b>',
     '',
-    'Share your link. When a friend joins, you both get <b>+15 bonus minutes</b>.',
+    "Havolangizni yuboring. Do'stingiz qo'shilsa, <b>ikkalangizga +15 daqiqa</b>.",
     '',
     '<b>This week</b>',
   ];
@@ -157,30 +165,52 @@ export function createBot(): Telegraf | null {
 
   const bot = new Telegraf(token);
 
+  // Asosiy (til ko'rsatilmagan) — o'zbekcha; inglizcha interfeysdagi foydalanuvchilarga 'en'.
   bot.telegram.setMyCommands([
-    { command: 'start', description: 'Open and start speaking' },
-    { command: 'top', description: 'See top speakers' },
-    { command: 'invite', description: 'Invite a friend (+15 min)' },
-    { command: 'mute', description: 'Stop notifications' },
-    { command: 'unmute', description: 'Get notifications' },
-    { command: 'help', description: 'Help' },
+    { command: 'start', description: 'Gaplashishni boshlash' },
+    { command: 'top', description: 'Eng faol suhbatdoshlar' },
+    { command: 'invite', description: "Do'st taklif qilish (+15 daqiqa)" },
+    { command: 'mute', description: "Eslatmalarni o'chirish" },
+    { command: 'unmute', description: 'Eslatmalarni yoqish' },
+    { command: 'help', description: 'Yordam' },
   ]).catch(console.warn);
+  bot.telegram.setMyCommands([
+    { command: 'start', description: 'Start speaking' },
+    { command: 'top', description: 'Top speakers' },
+    { command: 'invite', description: 'Invite a friend (+15 min)' },
+    { command: 'mute', description: 'Turn off reminders' },
+    { command: 'unmute', description: 'Turn on reminders' },
+    { command: 'help', description: 'Help' },
+  ], { language_code: 'en' }).catch(console.warn);
 
   bot.telegram.setMyName('Tiloch - English Speaking').catch((err) => console.warn('[bot] setMyName:', err?.message || err));
 
   bot.telegram.setMyDescription(
-    "You know English words, but freeze when it's time to talk?\n\nTiloch pairs you with a real speaking partner at your level in seconds. No teacher, no textbook - just real conversation.\n\nOpen, tap, and start speaking."
+    "Ingliz tilini bilasiz, lekin gapirishga qo'rqasizmi? 🎙\n\n" +
+    "Tiloch sizni o'z darajangizdagi (A1–C2) jonli sherik bilan 1-ga-1 ovozli suhbatga ulaydi. Sherik bo'lmasa — AI suhbatdosh bilan gaplashing.\n\n" +
+    "✅ Kuniga 15 daqiqa bepul\n✅ IELTS Speaking savol kartalari (Part 1, 2, 3)\n" +
+    "✅ Qizlar uchun \"faqat qizlar bilan\" filtri\n✅ Hammasi Telegram ichida, yuklab olish shart emas\n\n" +
+    "You know English. Now speak it.\n\n👇 \"Start\" ni bosing"
+  ).catch(console.warn);
+  bot.telegram.setMyDescription(
+    "Know English but afraid to speak? 🎙\n\nTiloch connects you 1-on-1 with a live partner at your level (A1–C2). No one free? Talk with the AI partner.\n\n" +
+    "✅ 15 free minutes every day\n✅ IELTS Speaking question cards\n✅ Girls-only option\n✅ All inside Telegram, nothing to install\n\n👇 Tap Start",
+    'en'
   ).catch(console.warn);
 
   bot.telegram.setMyShortDescription(
-    "Practice speaking English with real people. Free, live, inside Telegram."
+    "Ingliz tilida gapirishni mashq qiling: darajangizdagi jonli sherik va AI bilan. Kuniga 15 daqiqa bepul."
+  ).catch(console.warn);
+  bot.telegram.setMyShortDescription(
+    "Practice speaking English 1-on-1 with real people at your level, or with AI. 15 free minutes a day.",
+    'en'
   ).catch(console.warn);
 
   if (MINI_APP_URL) {
     bot.telegram.setChatMenuButton({
       menuButton: {
         type: 'web_app',
-        text: 'Speak Now',
+        text: 'Start speaking',
         web_app: { url: MINI_APP_URL },
       },
     }).catch(console.warn);
@@ -224,7 +254,7 @@ export function createBot(): Telegraf | null {
     if (MINI_APP_URL) {
       ctx.setChatMenuButton({
         type: 'web_app',
-        text: 'Speak Now',
+        text: 'Start speaking',
         web_app: { url: openUrl }
       }).catch(console.warn);
     }
@@ -242,7 +272,7 @@ export function createBot(): Telegraf | null {
       ctx.replyWithHTML(
         text,
         MINI_APP_URL
-          ? Markup.inlineKeyboard([[Markup.button.webApp('Open', MINI_APP_URL)]])
+          ? Markup.inlineKeyboard([[Markup.button.webApp(START_BUTTON, MINI_APP_URL)]])
           : {}
       );
     } catch (err) {
@@ -280,7 +310,7 @@ export function createBot(): Telegraf | null {
       ctx.replyWithHTML(
         text,
         MINI_APP_URL
-          ? Markup.inlineKeyboard([[Markup.button.webApp('Speak Now', MINI_APP_URL)]])
+          ? Markup.inlineKeyboard([[Markup.button.webApp(START_BUTTON, MINI_APP_URL)]])
           : {}
       );
     } catch (err) {
@@ -301,7 +331,7 @@ export function createBot(): Telegraf | null {
     return ctx.replyWithHTML(
       HOW_IT_WORKS_TEXT,
       MINI_APP_URL
-        ? Markup.inlineKeyboard([[Markup.button.webApp('Speak Now', MINI_APP_URL)]])
+        ? Markup.inlineKeyboard([[Markup.button.webApp(START_BUTTON, MINI_APP_URL)]])
         : {}
     );
   });
@@ -318,13 +348,13 @@ export function createBot(): Telegraf | null {
 
     const openUrl = MINI_APP_URL || '';
     const buttons = openUrl
-      ? [[Markup.button.webApp('Open', openUrl)]]
+      ? [[Markup.button.webApp(START_BUTTON, openUrl)]]
       : [];
 
     if (openUrl) {
       ctx.setChatMenuButton({
         type: 'web_app',
-        text: 'Open',
+        text: 'Start speaking',
         web_app: { url: openUrl }
       }).catch(console.warn);
     }

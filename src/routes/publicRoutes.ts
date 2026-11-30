@@ -1,0 +1,70 @@
+import { Router, Request, Response } from 'express';
+import { prisma } from '../db/prisma.js';
+
+/**
+ * Ochiq landing sahifa uchun ijtimoiy dalil: haqiqiy raqamlar va tasdiqlangan sharhlar.
+ * Autentifikatsiyasiz, chunki landing Telegram'dan tashqarida ochiladi.
+ *
+ * Maxfiylik: sharh muallifidan faqat ism va familiyaning bosh harfi ("Aziza K."), rasm va
+ * username yo'q. Faqat admin tasdiqlagan, matni bor, 4–5 yulduzli sharhlar chiqadi.
+ * 10 daqiqa keshlanadi: sahifani har ochishda bazaga og'ir COUNT so'rovlari ketmasin.
+ */
+const router = Router();
+
+const CACHE_TTL_MS = 10 * 60 * 1000;
+let cache: { at: number; data: unknown } | null = null;
+
+export function shortName(displayName: string | null | undefined): string {
+  const parts = String(displayName || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return 'Tiloch user';
+  const first = parts[0].slice(0, 20);
+  return parts[1] ? `${first} ${parts[1][0].toUpperCase()}.` : first;
+}
+
+router.get('/public/landing', async (_req: Request, res: Response) => {
+  try {
+    if (!cache || Date.now() - cache.at > CACHE_TTL_MS) {
+      const [statsRows, ratingRows, reviewRows] = await Promise.all([
+        prisma.$queryRaw<Array<{ users: number; talks: number; minutes: number }>>`
+          SELECT
+            (SELECT count(*)::int FROM users WHERE has_onboarded) AS users,
+            (SELECT count(*)::int FROM sessions WHERE status = 'ended' AND kind = 'human' AND started_at IS NOT NULL) AS talks,
+            (SELECT COALESCE(SUM(GREATEST(LEAST(EXTRACT(EPOCH FROM (ended_at - started_at)) / 60, 60), 0)), 0)::int
+               FROM sessions WHERE status = 'ended' AND started_at IS NOT NULL AND ended_at IS NOT NULL) AS minutes
+        `,
+        prisma.$queryRaw<Array<{ total: number; avg: number | null }>>`
+          SELECT count(*)::int AS total, ROUND(AVG(rating)::numeric, 1)::float AS avg
+            FROM app_reviews WHERE is_approved = true
+        `,
+        prisma.$queryRaw<Array<{ rating: number; comment: string; display_name: string | null }>>`
+          SELECT r.rating, r.comment, u.display_name
+            FROM app_reviews r
+            LEFT JOIN users u ON u.id = r.user_id
+           WHERE r.is_approved = true AND r.rating >= 4
+             AND length(trim(coalesce(r.comment, ''))) >= 20
+           ORDER BY r.rating DESC, r.created_at DESC
+           LIMIT 3
+        `,
+      ]);
+      cache = {
+        at: Date.now(),
+        data: {
+          stats: statsRows[0] ?? { users: 0, talks: 0, minutes: 0 },
+          rating: ratingRows[0] ?? { total: 0, avg: null },
+          reviews: reviewRows.map((r) => ({
+            rating: r.rating,
+            comment: r.comment.trim().slice(0, 280),
+            name: shortName(r.display_name),
+          })),
+        },
+      };
+    }
+    res.setHeader('Cache-Control', 'public, max-age=600');
+    return res.json(cache.data);
+  } catch (err: any) {
+    console.error('[public/landing]', err?.message);
+    return res.status(500).json({ error: 'Unavailable' });
+  }
+});
+
+export const publicRoutes = router;

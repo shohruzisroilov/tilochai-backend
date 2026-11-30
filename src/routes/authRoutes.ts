@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { resolveAcquisitionSource } from '../services/acquisition.js';
 import z from 'zod';
 import jwt from 'jsonwebtoken';
 import { parseInitData } from '../middleware/telegram.js';
@@ -155,6 +156,9 @@ router.post('/telegram', validateBody(telegramAuthSchema), async (req: Request, 
       });
     } else {
       isInserted = true;
+      // attributeReferral() dan oldin: u bot orqali kelganlarning manbasi turgan
+      // pending_referrals yozuvini o'chiradi.
+      const acquisitionSource = await resolveAcquisitionSource(tgIdBig, startParam).catch(() => 'organic');
       user = await prisma.user.create({
         data: {
           telegramId: tgIdBig,
@@ -166,8 +170,12 @@ router.post('/telegram', validateBody(telegramAuthSchema), async (req: Request, 
           level: 1,
           isPremium: false,
           referralCode: generateReferralCode(),
+          acquisitionSource,
         },
       });
+      prisma.analyticsEvent
+        .create({ data: { userId: user.id, event: 'signup', meta: { source: acquisitionSource } } })
+        .catch((err: any) => console.error('[Auth] signup event:', err?.message));
     }
 
     if (user.isBanned) {
