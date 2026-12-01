@@ -84,14 +84,18 @@ lobbyRoutes.get('/lobby', asyncHandler(async (req: Request, res: Response) => {
       gender: string | null;
       is_premium: boolean;
       talks_count: number;
-      avg_rating: number;
+      good_count: number;
+      bad_count: number;
     }>
   >`
     SELECT
       u.id, u.display_name, u.username, u.avatar_url, u.level, u.gender,
       COALESCE(u.is_premium, false) AS is_premium,
       (SELECT COUNT(*)::int FROM sessions s WHERE (s.user_a_id = u.id OR s.user_b_id = u.id) AND s.status = 'ended' AND s.kind <> 'ai') AS talks_count,
-      (SELECT COALESCE(AVG(r.score), 0)::float FROM ratings r WHERE r.rated_id = u.id) AS avg_rating
+      -- 👍 = score >= 4, 👎 = score < 4 (ilovadagi yaxshi/yomon tugmalari). Foiz o'rniga sonlar
+      -- ko'rsatiladi: "85%" ikki bahoda ham, yuz bahoda ham bir xil ko'rinardi.
+      (SELECT COUNT(*)::int FROM ratings r WHERE r.rated_id = u.id AND r.score >= 4) AS good_count,
+      (SELECT COUNT(*)::int FROM ratings r WHERE r.rated_id = u.id AND r.score < 4) AS bad_count
     FROM users u
     WHERE u.id = ANY(${allIds}::uuid[])
       AND u.is_banned = false
@@ -99,7 +103,8 @@ lobbyRoutes.get('/lobby', asyncHandler(async (req: Request, res: Response) => {
 
   const byId = new Map<string, any>();
   for (const r of rows) {
-    const avg = Number(r.avg_rating || 0);
+    const good = Number(r.good_count || 0);
+    const bad = Number(r.bad_count || 0);
     byId.set(r.id, {
       id: r.id,
       displayName: r.display_name || r.username || 'Speaking Partner',
@@ -108,7 +113,10 @@ lobbyRoutes.get('/lobby', asyncHandler(async (req: Request, res: Response) => {
       gender: r.gender,
       isPremium: Boolean(r.is_premium),
       talksCount: Number(r.talks_count || 0),
-      positivePct: avg > 0 ? Math.round((avg / 5) * 100) : null,
+      goodCount: good,
+      badCount: bad,
+      // Eski mijozlar uchun (yangi ilova goodCount/badCount ni ko'rsatadi).
+      positivePct: good + bad > 0 ? Math.round((good / (good + bad)) * 100) : null,
       isFriend: friendSet.has(r.id),
     });
   }

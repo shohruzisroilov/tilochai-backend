@@ -117,11 +117,14 @@ router.get('/me', async (req: Request, res: Response) => {
         rat AS (
           SELECT
             COALESCE(AVG(score), 0)::numeric(3,1) AS avg_rating,
-            COUNT(*)::int AS rating_count
+            COUNT(*)::int AS rating_count,
+            COUNT(*) FILTER (WHERE score >= 4)::int AS good_count,
+            COUNT(*) FILTER (WHERE score < 4)::int AS bad_count
           FROM ratings
           WHERE rated_id = ${userId}::uuid
         )
-        SELECT sess.total_sessions, sess.total_minutes, sess.unique_partners, rat.avg_rating, rat.rating_count
+        SELECT sess.total_sessions, sess.total_minutes, sess.unique_partners, rat.avg_rating, rat.rating_count,
+               rat.good_count, rat.bad_count
         FROM sess, rat
       `.catch((e: any) => {
         console.warn('[User] /me stats query failed:', e?.message);

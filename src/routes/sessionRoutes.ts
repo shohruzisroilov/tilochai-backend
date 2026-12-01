@@ -95,7 +95,7 @@ router.get('/session/:id', validateParams(idParamSchema), asyncHandler(async (re
        LIMIT ${msgLimit}
     `,
     session.partner_id
-      ? prisma.$queryRaw<Array<{ talks: number; mins: number; avg_r: number; cnt_r: number }>>`
+      ? prisma.$queryRaw<Array<{ talks: number; mins: number; avg_r: number; cnt_r: number; good_r: number; bad_r: number }>>`
           WITH sess AS (
             SELECT
               COUNT(*) FILTER (WHERE sp.kind <> 'ai')::int AS talks,
@@ -106,18 +106,20 @@ router.get('/session/:id', validateParams(idParamSchema), asyncHandler(async (re
               AND sp.status = 'ended'
           ),
           rat AS (
-            SELECT COALESCE(AVG(r.score), 0)::float AS avg_r, COUNT(*)::int AS cnt_r
+            SELECT COALESCE(AVG(r.score), 0)::float AS avg_r, COUNT(*)::int AS cnt_r,
+                   COUNT(*) FILTER (WHERE r.score >= 4)::int AS good_r,
+                   COUNT(*) FILTER (WHERE r.score < 4)::int AS bad_r
             FROM ratings r
             WHERE r.rated_id = ${session.partner_id}::uuid
           )
-          SELECT sess.talks, sess.mins, rat.avg_r, rat.cnt_r FROM sess, rat
-        `.catch(() => [] as Array<{ talks: number; mins: number; avg_r: number; cnt_r: number }>)
-      : Promise.resolve([] as Array<{ talks: number; mins: number; avg_r: number; cnt_r: number }>),
+          SELECT sess.talks, sess.mins, rat.avg_r, rat.cnt_r, rat.good_r, rat.bad_r FROM sess, rat
+        `.catch(() => [] as Array<{ talks: number; mins: number; avg_r: number; cnt_r: number; good_r: number; bad_r: number }>)
+      : Promise.resolve([] as Array<{ talks: number; mins: number; avg_r: number; cnt_r: number; good_r: number; bad_r: number }>),
   ]);
 
   const messages = messagesDesc.reverse();
 
-  let partnerStats = { talks: 0, hours: 0, avgRating: 0, ratingCount: 0 };
+  let partnerStats = { talks: 0, hours: 0, avgRating: 0, ratingCount: 0, goodCount: 0, badCount: 0 };
   if (session.partner_id) {
     const statsRows = partnerStatsRows;
     if (statsRows[0]) {
@@ -126,6 +128,8 @@ router.get('/session/:id', validateParams(idParamSchema), asyncHandler(async (re
         hours: Math.round((Number(statsRows[0].mins || 0) / 60) * 10) / 10,
         avgRating: Number(statsRows[0].avg_r || 0),
         ratingCount: Number(statsRows[0].cnt_r || 0),
+        goodCount: Number(statsRows[0].good_r || 0),
+        badCount: Number(statsRows[0].bad_r || 0),
       };
     }
   }

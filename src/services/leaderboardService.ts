@@ -31,6 +31,8 @@ export interface TopRatedUser {
   level: number;
   avg_rating: number;
   rating_count: number;
+  good_count: number;
+  bad_count: number;
   is_premium?: boolean;
 }
 
@@ -116,7 +118,9 @@ export async function getTopRated({
        u.id, u.display_name, u.username, u.avatar_url, u.level,
        COALESCE(u.is_premium, false) AS is_premium,
        ROUND(AVG(r.score), 1)::numeric(3,1) AS avg_rating,
-       COUNT(r.id)::int AS rating_count
+       COUNT(r.id)::int AS rating_count,
+       COUNT(r.id) FILTER (WHERE r.score >= 4)::int AS good_count,
+       COUNT(r.id) FILTER (WHERE r.score < 4)::int AS bad_count
      FROM users u
      JOIN ratings r ON r.rated_id = u.id ${timeClause}
      WHERE u.telegram_id IS NOT NULL

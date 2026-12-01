@@ -94,10 +94,9 @@ function buildLeaderboardMessage({ mostActive, topRated }: { mostActive: any[]; 
   lines.push('', '<b>Best rated</b>');
   if (topRated.length) {
     topRated.forEach((u, i) => {
-      const count = Number(u.rating_count || u.ratingCount || 0);
       lines.push(
         `${rankLabel(i)} ${userName(u)}${levelTag(u.level)} — ` +
-        `${Number(u.avg_rating || u.avgRating || 0).toFixed(1)}★ · ${count} ${count === 1 ? 'rating' : 'ratings'}`
+        `👍 ${Number(u.good_count || 0)} · 👎 ${Number(u.bad_count || 0)}`
       );
     });
   } else {
