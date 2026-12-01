@@ -158,24 +158,35 @@ router.post('/telegram', validateBody(telegramAuthSchema), async (req: Request, 
       // attributeReferral() dan oldin: u bot orqali kelganlarning manbasi turgan
       // pending_referrals yozuvini o'chiradi.
       const acquisitionSource = await resolveAcquisitionSource(tgIdBig, startParam).catch(() => 'organic');
-      user = await prisma.user.create({
-        data: {
-          telegramId: tgIdBig,
-          username: usernameVal,
-          displayName: displayNameVal,
-          avatarUrl: avatarUrlVal,
-          // Auditoriya o'zbek; ilovada ona tilini tanlash yo'q, shuning uchun standart 'uz'.
-          nativeLang: 'uz',
-          learningLang: 'en',
-          level: 1,
-          isPremium: false,
-          referralCode: generateReferralCode(),
-          acquisitionSource,
-        },
-      });
-      prisma.analyticsEvent
-        .create({ data: { userId: user.id, event: 'signup', meta: { source: acquisitionSource } } })
-        .catch((err: any) => console.error('[Auth] signup event:', err?.message));
+      try {
+        user = await prisma.user.create({
+          data: {
+            telegramId: tgIdBig,
+            username: usernameVal,
+            displayName: displayNameVal,
+            avatarUrl: avatarUrlVal,
+            // Auditoriya o'zbek; ilovada ona tilini tanlash yo'q, shuning uchun standart 'uz'.
+            nativeLang: 'uz',
+            learningLang: 'en',
+            level: 1,
+            isPremium: false,
+            referralCode: generateReferralCode(),
+            acquisitionSource,
+          },
+        });
+        prisma.analyticsEvent
+          .create({ data: { userId: user.id, event: 'signup', meta: { source: acquisitionSource } } })
+          .catch((err: any) => console.error('[Auth] signup event:', err?.message));
+      } catch (createErr: any) {
+        // Yangi foydalanuvchining ilk ochilishida bir nechta kirish so'rovi bir vaqtda keladi
+        // (ilova qayta urinishi, Telegram'ning qayta yuklashi). Ikkinchisi ham "yo'q" deb o'qib
+        // create qilardi, telegram_id unique xatosiga urilib 500 qaytarardi va odam birinchi
+        // ekranda "Could not sign in" ko'rardi. Endi bunda boshqa so'rov yaratgan qator olinadi.
+        if (createErr?.code !== 'P2002') throw createErr;
+        isInserted = false;
+        user = await prisma.user.findUnique({ where: { telegramId: tgIdBig } });
+        if (!user) throw createErr;
+      }
     }
 
     if (user.isBanned) {
