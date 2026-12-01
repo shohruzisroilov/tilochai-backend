@@ -15,24 +15,25 @@ const MINI_APP_URL = process.env.MINI_APP_URL;
 const LEVEL_CODE: Record<number, string> = { 1: 'A1', 2: 'A2', 3: 'B1', 4: 'B2', 5: 'C1', 6: 'C2' };
 const MEDALS = ['1.', '2.', '3.'];
 
-// Bot matnlari o'zbekcha: botni hali ilovani ko'rmagan o'zbek o'quvchi ochadi. Ilova ichi
-// inglizcha (A2) qoladi. Manba: tilochai-frontend/docs/marketing/matnlar.md §3.
-const START_BUTTON = '🎙 Gapirishni boshlash';
+// Bot matnlari ingliz tilida, ilova bilan bir xil (egasi qarori, 2026-12-01). Qoidalar
+// frontend src/i18n/translations.ts boshida: qisqa, A1–A2 so'zlar, funksiya emas odamga
+// qaratilgan — gapirishdan qo'rqqan o'quvchini tinchlantiradi va bitta keyingi qadamni aytadi.
+const START_BUTTON = '🎙 Start speaking';
 
 const WELCOME_TEXT =
-  `<b>Ingliz tilini bilasiz. Endi gapiring.</b> 🎙\n\n` +
-  `Tiloch sizni o'z darajangizdagi sherik bilan 1-ga-1 ovozli suhbatga ulaydi.\n\n` +
-  `✅ <b>Kuniga 15 daqiqa bepul</b>\n` +
-  `✅ IELTS Speaking savollari ichida\n` +
-  `✅ Xato qilish mumkin — hamma mashq qilyapti\n\n` +
-  `<i>You know English. Now speak it. Tap the button 👇</i>`;
+  `<b>You know English. Now let’s speak it.</b> 🎙\n\n` +
+  `Talk 1-on-1 with a real person at your level.\n\n` +
+  `✅ <b>15 free minutes every day</b>\n` +
+  `✅ Questions on the screen help you start\n` +
+  `✅ Mistakes are OK. Everyone here is learning\n\n` +
+  `Your first talk is one tap away 👇`;
 
 const HOW_IT_WORKS_TEXT =
-  `<b>Qanday ishlaydi</b>\n\n` +
-  `1. Darajangizni tanlang (A1–C2).\n` +
-  `2. "Sherik topish" (Find a partner) tugmasini bosing — sizga mos sherik topamiz.\n` +
-  `3. Gaplashing. Mavzu kerak bo'lsa, tayyor savollar bor.\n\n` +
-  `Do'stingiz havolangiz orqali qo'shilsa, <b>ikkalangizga +15 daqiqa</b>.`;
+  `<b>How it works</b>\n\n` +
+  `1. Choose your level (A1–C2).\n` +
+  `2. Tap “Find a partner”. We find someone at your level.\n` +
+  `3. Talk! Need a topic? Questions are on the screen.\n\n` +
+  `Invite a friend and <b>you both get +15 minutes</b>.`;
 
 function buildStartKeyboard(openUrl: string) {
   const rows: any[] = [];
@@ -40,8 +41,8 @@ function buildStartKeyboard(openUrl: string) {
     rows.push([Markup.button.webApp(START_BUTTON, openUrl)]);
   }
   rows.push([
-    Markup.button.callback('Qanday ishlaydi?', 'how_it_works'),
-    Markup.button.callback("Do'st taklif qilish", 'open_invite'),
+    Markup.button.callback('How it works', 'how_it_works'),
+    Markup.button.callback('Invite a friend', 'open_invite'),
   ]);
   return Markup.inlineKeyboard(rows);
 }
@@ -58,7 +59,7 @@ function rankLabel(i: number): string {
 }
 
 function userName(row: any): string {
-  return escapeHtml(row.display_name || row.displayName || row.username || 'Anonim');
+  return escapeHtml(row.display_name || row.displayName || row.username || 'Anonymous');
 }
 
 function levelTag(level: number): string {
@@ -69,39 +70,41 @@ function levelTag(level: number): string {
 function formatTime(minutes: number): string {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
-  if (h === 0) return `${m} daq`;
-  if (m === 0) return `${h} soat`;
-  return `${h} soat ${m} daq`;
+  if (h === 0) return `${m} min`;
+  if (m === 0) return `${h} h`;
+  return `${h} h ${m} min`;
 }
 
 function buildLeaderboardMessage({ mostActive, topRated }: { mostActive: any[]; topRated: any[] }): string {
-  const lines = ['<b>Eng faol suhbatdoshlar</b>'];
+  const lines = ['<b>Top speakers</b>'];
 
-  lines.push('', "<b>Eng ko'p mashq qilganlar</b>");
+  lines.push('', '<b>Most practice</b>');
   if (mostActive.length) {
     mostActive.forEach((u, i) => {
+      const talks = Number(u.session_count || u.sessionCount || 0);
       lines.push(
         `${rankLabel(i)} ${userName(u)}${levelTag(u.level)} — ` +
-        `${formatTime(u.total_minutes || u.totalMinutes || 0)} · ${u.session_count || u.sessionCount} ta suhbat`
+        `${formatTime(u.total_minutes || u.totalMinutes || 0)} · ${talks} ${talks === 1 ? 'talk' : 'talks'}`
       );
     });
   } else {
-    lines.push("<i>Hali suhbat yo'q. Birinchi bo'ling!</i>");
+    lines.push('<i>No talks yet. Be the first!</i>');
   }
 
-  lines.push('', '<b>Eng yuqori baholanganlar</b>');
+  lines.push('', '<b>Best rated</b>');
   if (topRated.length) {
     topRated.forEach((u, i) => {
+      const count = Number(u.rating_count || u.ratingCount || 0);
       lines.push(
         `${rankLabel(i)} ${userName(u)}${levelTag(u.level)} — ` +
-        `${Number(u.avg_rating || u.avgRating || 0).toFixed(1)}★ · ${u.rating_count || u.ratingCount} ta baho`
+        `${Number(u.avg_rating || u.avgRating || 0).toFixed(1)}★ · ${count} ${count === 1 ? 'rating' : 'ratings'}`
       );
     });
   } else {
-    lines.push("<i>Hali baho yo'q.</i>");
+    lines.push('<i>No ratings yet.</i>');
   }
 
-  lines.push('', "Ro'yxatda yo'qmisiz? Bugun gaplashishni boshlang.");
+  lines.push('', 'Not on the list? One talk today puts you here.');
 
   return lines.join('\n');
 }
@@ -110,11 +113,11 @@ function buildLeaderboardMessage({ mostActive, topRated }: { mostActive: any[]; 
 // xabar faqat nima berilishini va havolani aytadi.
 function buildInviteMessage(link: string | null): string {
   const lines = [
-    "<b>Do'st taklif qilish</b>",
+    '<b>Practice with a friend</b>',
     '',
-    "Havolangizni yuboring. Do'stingiz qo'shilsa, <b>ikkalangizga +15 daqiqa</b>.",
+    'It is easier with a friend. Send your link. When they join, <b>you both get +15 minutes</b>.',
   ];
-  if (link) lines.push('', '<b>Havolangiz:</b>', link);
+  if (link) lines.push('', '<b>Your link:</b>', link);
   return lines.join('\n');
 }
 
@@ -132,52 +135,39 @@ export function createBot(): Telegraf | null {
 
   const bot = new Telegraf(token);
 
-  // Asosiy (til ko'rsatilmagan) — o'zbekcha; inglizcha interfeysdagi foydalanuvchilarga 'en'.
-  bot.telegram.setMyCommands([
-    { command: 'start', description: 'Gaplashishni boshlash' },
-    { command: 'top', description: 'Eng faol suhbatdoshlar' },
-    { command: 'invite', description: "Do'st taklif qilish (+15 daqiqa)" },
-    { command: 'mute', description: "Eslatmalarni o'chirish" },
-    { command: 'unmute', description: 'Eslatmalarni yoqish' },
-    { command: 'help', description: 'Yordam' },
-  ]).catch(console.warn);
-  bot.telegram.setMyCommands([
+  // Hamma uchun inglizcha. Ilgari asosiy til o'zbekcha, 'en' alohida edi: ikkalasi ham
+  // (asosiy va 'en') bir xil inglizcha matn bilan yangilanadi, eski o'zbekcha qolmasin.
+  const COMMANDS = [
     { command: 'start', description: 'Start speaking' },
     { command: 'top', description: 'Top speakers' },
     { command: 'invite', description: 'Invite a friend (+15 min)' },
     { command: 'mute', description: 'Turn off reminders' },
     { command: 'unmute', description: 'Turn on reminders' },
     { command: 'help', description: 'Help' },
-  ], { language_code: 'en' }).catch(console.warn);
+  ];
+  const DESCRIPTION =
+    'Know English but afraid to speak? 🎙\n\n' +
+    'Talk 1-on-1 with a real person at your level (A1–C2). Mistakes are OK. Everyone here is learning.\n\n' +
+    '✅ 15 free minutes every day\n✅ Questions on the screen help you start\n✅ Girls-only option\n' +
+    '✅ All inside Telegram, nothing to install\n\n👇 Tap Start';
+  const SHORT_DESCRIPTION = 'Speak English with real people at your level. 15 free minutes a day.';
+
+  bot.telegram.setMyCommands(COMMANDS).catch(console.warn);
+  bot.telegram.setMyCommands(COMMANDS, { language_code: 'en' }).catch(console.warn);
 
   bot.telegram.setMyName('Tiloch - Speaking Practice').catch((err) => console.warn('[bot] setMyName:', err?.message || err));
 
-  bot.telegram.setMyDescription(
-    "Ingliz tilini bilasiz, lekin gapirishga qo'rqasizmi? 🎙\n\n" +
-    "Tiloch sizni o'z darajangizdagi (A1–C2) jonli sherik bilan 1-ga-1 ovozli suhbatga ulaydi.\n\n" +
-    "✅ Kuniga 15 daqiqa bepul\n✅ IELTS Speaking savol kartalari (Part 1, 2, 3)\n" +
-    "✅ Qizlar uchun \"faqat qizlar bilan\" filtri\n✅ Hammasi Telegram ichida, yuklab olish shart emas\n\n" +
-    "You know English. Now speak it.\n\n👇 \"Start\" ni bosing"
-  ).catch(console.warn);
-  bot.telegram.setMyDescription(
-    "Know English but afraid to speak? 🎙\n\nTiloch connects you 1-on-1 with a live partner at your level (A1–C2).\n\n" +
-    "✅ 15 free minutes every day\n✅ IELTS Speaking question cards\n✅ Girls-only option\n✅ All inside Telegram, nothing to install\n\n👇 Tap Start",
-    'en'
-  ).catch(console.warn);
+  bot.telegram.setMyDescription(DESCRIPTION).catch(console.warn);
+  bot.telegram.setMyDescription(DESCRIPTION, 'en').catch(console.warn);
 
-  bot.telegram.setMyShortDescription(
-    "Ingliz tilida gapirishni mashq qiling: darajangizdagi jonli sherik bilan. Kuniga 15 daqiqa bepul."
-  ).catch(console.warn);
-  bot.telegram.setMyShortDescription(
-    "Practice speaking English 1-on-1 with real people at your level. 15 free minutes a day.",
-    'en'
-  ).catch(console.warn);
+  bot.telegram.setMyShortDescription(SHORT_DESCRIPTION).catch(console.warn);
+  bot.telegram.setMyShortDescription(SHORT_DESCRIPTION, 'en').catch(console.warn);
 
   if (MINI_APP_URL) {
     bot.telegram.setChatMenuButton({
       menuButton: {
         type: 'web_app',
-        text: 'Gapirish',
+        text: 'Speak',
         web_app: { url: MINI_APP_URL },
       },
     }).catch(console.warn);
@@ -221,7 +211,7 @@ export function createBot(): Telegraf | null {
     if (MINI_APP_URL) {
       ctx.setChatMenuButton({
         type: 'web_app',
-        text: 'Gapirish',
+        text: 'Speak',
         web_app: { url: openUrl }
       }).catch(console.warn);
     }
@@ -244,7 +234,7 @@ export function createBot(): Telegraf | null {
       );
     } catch (err) {
       console.error('Error building leaderboard:', err);
-      ctx.reply("Kechirasiz, hozir ishlamayapti. Birozdan so'ng qayta urinib ko'ring.");
+      ctx.reply('Sorry, this is not working right now. Please try again later.');
     }
   });
 
@@ -277,7 +267,7 @@ export function createBot(): Telegraf | null {
       );
     } catch (err) {
       console.error('Error building invite contest:', err);
-      ctx.reply("Nimadir xato ketdi. Qayta urinib ko'ring.");
+      ctx.reply('Something went wrong. Please try again.');
     }
   }
 
@@ -306,9 +296,7 @@ export function createBot(): Telegraf | null {
         data: { remindersEnabled: false, matchPingsEnabled: false },
       }).catch(console.error);
     }
-    await ctx.reply(
-      "🔕 Eslatmalar o'chirildi. Qayta yoqish uchun /unmute yuboring."
-    );
+    await ctx.reply('🔕 Reminders are off. Send /unmute to turn them on again.');
   });
 
   bot.command('unmute', async (ctx) => {
@@ -319,11 +307,11 @@ export function createBot(): Telegraf | null {
         data: { remindersEnabled: true, matchPingsEnabled: true },
       }).catch(console.error);
     }
-    await ctx.reply("🔔 Eslatmalar yoqildi!");
+    await ctx.reply('🔔 Reminders are on!');
   });
 
   bot.action('mute_notifications', async (ctx) => {
-    await ctx.answerCbQuery("Eslatmalar o'chirildi");
+    await ctx.answerCbQuery('Reminders are off');
     const telegramId = ctx.from?.id;
     if (telegramId) {
       await prisma.user.updateMany({
@@ -334,17 +322,15 @@ export function createBot(): Telegraf | null {
     try {
       await ctx.editMessageReplyMarkup({
         inline_keyboard: [
-          [{ text: '🔔 Qayta yoqish', callback_data: 'unmute_notifications' }],
+          [{ text: '🔔 Turn on again', callback_data: 'unmute_notifications' }],
         ],
       });
     } catch {}
-    await ctx.reply(
-      "🔕 Eslatmalar o'chirildi. Qayta yoqish uchun /unmute yuboring."
-    );
+    await ctx.reply('🔕 Reminders are off. Send /unmute to turn them on again.');
   });
 
   bot.action('unmute_notifications', async (ctx) => {
-    await ctx.answerCbQuery('Eslatmalar yoqildi');
+    await ctx.answerCbQuery('Reminders are on');
     const telegramId = ctx.from?.id;
     if (telegramId) {
       await prisma.user.updateMany({
@@ -355,11 +341,11 @@ export function createBot(): Telegraf | null {
     try {
       await ctx.editMessageReplyMarkup({
         inline_keyboard: [
-          [{ text: "🔕 Eslatmalarni o'chirish", callback_data: 'mute_notifications' }],
+          [{ text: '🔕 Turn off reminders', callback_data: 'mute_notifications' }],
         ],
       });
     } catch {}
-    await ctx.reply('🔔 Eslatmalar yoqildi!');
+    await ctx.reply('🔔 Reminders are on!');
   });
 
   bot.action(/^friend_(accept|decline):([0-9a-f-]{36})$/i, async (ctx) => {
@@ -369,7 +355,7 @@ export function createBot(): Telegraf | null {
     const telegramId = ctx.from?.id;
 
     if (!telegramId) {
-      await ctx.answerCbQuery('Ilovani oching.');
+      await ctx.answerCbQuery('Please open the app.');
       return;
     }
 
@@ -380,11 +366,11 @@ export function createBot(): Telegraf | null {
     const friendship = await prisma.friendship.findUnique({ where: { id: friendshipId } });
 
     if (!user || !friendship || friendship.addresseeId !== user.id) {
-      await ctx.answerCbQuery("So'rov topilmadi.");
+      await ctx.answerCbQuery('Request not found.');
       return;
     }
     if (friendship.status !== 'pending') {
-      await ctx.answerCbQuery(friendship.status === 'accepted' ? 'Allaqachon qabul qilingan!' : "Bu so'rov allaqachon ko'rib chiqilgan.");
+      await ctx.answerCbQuery(friendship.status === 'accepted' ? 'You are already friends!' : 'This request is already closed.');
       try { await ctx.editMessageReplyMarkup({ inline_keyboard: [] }); } catch {}
       return;
     }
@@ -395,16 +381,16 @@ export function createBot(): Telegraf | null {
       data: { status: nextStatus },
     });
 
-    await ctx.answerCbQuery(action === 'accept' ? "Do'stlarga qo'shildi!" : 'Rad etildi');
+    await ctx.answerCbQuery(action === 'accept' ? 'Friend added!' : 'Declined');
     try {
       await ctx.editMessageText(
         action === 'accept'
-          ? "🤝 <b>Do'st qo'shildi!</b>\n\nEndi Tiloch ichida bir-biringizga yozishingiz va qo'ng'iroq qilishingiz mumkin."
-          : "So'rov rad etildi.",
+          ? '🤝 <b>You are friends now!</b>\n\nYou can write and call each other in Tiloch.'
+          : 'Request declined.',
         {
           parse_mode: 'HTML',
           reply_markup: action === 'accept' && MINI_APP_URL
-            ? { inline_keyboard: [[{ text: "💬 Do'stlarni ochish", web_app: { url: `${MINI_APP_URL}${MINI_APP_URL.includes('?') ? '&' : '?'}startapp=friend_${friendship.requesterId}` } }]] }
+            ? { inline_keyboard: [[{ text: '💬 Open chats', web_app: { url: `${MINI_APP_URL}${MINI_APP_URL.includes('?') ? '&' : '?'}startapp=friend_${friendship.requesterId}` } }]] }
             : { inline_keyboard: [] },
         }
       );
@@ -414,12 +400,12 @@ export function createBot(): Telegraf | null {
   bot.help((ctx) => {
     ctx.replyWithHTML(
       `${HOW_IT_WORKS_TEXT}\n\n` +
-      `<b>Buyruqlar</b>\n` +
-      `/start — Tiloch'ni ochish\n` +
-      `/top — Eng faol suhbatdoshlar\n` +
-      `/invite — Do'st taklif qilish\n` +
-      `/mute — Eslatmalarni o'chirish\n` +
-      `/unmute — Eslatmalarni yoqish`,
+      `<b>Commands</b>\n` +
+      `/start — Open Tiloch\n` +
+      `/top — Top speakers\n` +
+      `/invite — Invite a friend\n` +
+      `/mute — Turn off reminders\n` +
+      `/unmute — Turn on reminders`,
       buildStartKeyboard(MINI_APP_URL || '')
     );
   });
@@ -429,7 +415,7 @@ export function createBot(): Telegraf | null {
     const text = ctx.message.text?.trim() || '';
     if (text.startsWith('/')) return;
     await ctx.replyWithHTML(
-      `Ingliz tilida jonli suhbatga tayyormisiz?\n\nPastdagi <b>${START_BUTTON}</b> tugmasini bosing.`,
+      `Ready to speak English with a real person?\n\nTap <b>${START_BUTTON}</b> below.`,
       buildStartKeyboard(MINI_APP_URL || '')
     );
   });

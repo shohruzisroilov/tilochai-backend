@@ -112,13 +112,13 @@ export async function attributeReferral(referred: { id: string; telegramId: bigi
 
 async function notifyReferrer(referrer: { id: string; telegramId: bigint }, totalCount: number, bonusMinutes = 0) {
   const text =
-    `🎉 <b>Do'stingiz qo'shildi!</b>\n\n` +
-    `Sizga <b>+${MINUTES_PER_REFERRAL} bonus daqiqa</b> berildi.\n` +
-    `Jami taklif qilingan do'stlar: <b>${totalCount}</b>` +
-    (bonusMinutes > 0 ? ` · Bonus: <b>${bonusMinutes} daq</b>\n\n` : `\n\n`) +
-    `Ko'proq bepul daqiqa olish uchun havolangizni ulashing.`;
+    `🎉 <b>Your friend joined!</b>\n\n` +
+    `You got <b>+${MINUTES_PER_REFERRAL} free minutes</b>.\n` +
+    `Friends invited: <b>${totalCount}</b>` +
+    (bonusMinutes > 0 ? ` · Bonus: <b>${bonusMinutes} min</b>\n\n` : `\n\n`) +
+    `Share your link again for more free minutes.`;
   await deliver({ telegramId: Number(referrer.telegramId), botBlocked: false } as any, text, {
-    buttonText: '🎙 Mashq qilish',
+    buttonText: '🎙 Start speaking',
     counts: false,
   });
 }

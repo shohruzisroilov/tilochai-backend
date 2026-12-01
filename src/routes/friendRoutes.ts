@@ -326,14 +326,14 @@ friendRoutes.post('/friends/request', writeLimiter, validateBody(requestBody), a
   const bot = getBot();
   if (bot && partner.telegramId && !partner.botBlocked && partner.remindersEnabled !== false) {
     const text =
-      `🤝 <b>Yangi do'stlik so'rovi!</b>\n\n` +
-      `<b>${escapeHtml(myName)}</b> siz bilan yana ingliz tilida mashq qilmoqchi.`;
+      `🤝 <b>New friend request!</b>\n\n` +
+      `<b>${escapeHtml(myName)}</b> wants to practice English with you again.`;
     bot.telegram.sendMessage(Number(partner.telegramId), text, {
       parse_mode: 'HTML',
       reply_markup: {
         inline_keyboard: [[
-          { text: '✅ Qabul qilish', callback_data: `friend_accept:${friendship.id}` },
-          { text: '✖️ Rad etish', callback_data: `friend_decline:${friendship.id}` },
+          { text: '✅ Accept', callback_data: `friend_accept:${friendship.id}` },
+          { text: '✖️ Decline', callback_data: `friend_decline:${friendship.id}` },
         ]],
       },
     }).catch(() => {});
@@ -376,10 +376,10 @@ friendRoutes.post('/friends/:id/respond', writeLimiter, validateParams(idParam),
     if (requester?.telegramId && !requester.botBlocked && requester.remindersEnabled !== false && !isUserSocketOnline(requester.id)) {
       deliver(
         { id: requester.id, telegramId: requester.telegramId },
-        `🤝 <b>${escapeHtml(myName)}</b> do'stlik so'rovingizni qabul qildi!`,
+        `🤝 <b>${escapeHtml(myName)}</b> accepted your friend request!`,
         {
           url: buildMiniAppLink(`friend_${userId}`),
-          buttonText: '💬 Salom yozish',
+          buttonText: '💬 Say hi',
           counts: false,
         }
       ).catch(() => {});
@@ -499,7 +499,7 @@ friendRoutes.post('/friends/:friendUserId/messages', writeLimiter, validateParam
         `💬 <b>${escapeHtml(senderName)}</b>:\n"${escapeHtml(preview)}"`,
         {
           url: buildMiniAppLink(`friend_${userId}`),
-          buttonText: '💬 Javob berish',
+          buttonText: '💬 Reply',
           counts: false,
         }
       ).catch(() => {});

@@ -61,9 +61,9 @@ export function escapeHtml(str: string | null | undefined): string {
 export function formatTime(minutes: number): string {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
-  if (h === 0) return `${m} daq`;
-  if (m === 0) return `${h} soat`;
-  return `${h} soat ${m} daq`;
+  if (h === 0) return `${m} min`;
+  if (m === 0) return `${h} h`;
+  return `${h} h ${m} min`;
 }
 
 export const MAX_UNANSWERED_PINGS = 2;
@@ -110,7 +110,7 @@ export async function deliver(
   }
   // Keep notification clean and high-converting; only add mute button if explicitly requested
   if (options?.showMuteButton) {
-    keyboard.push([{ text: "🔕 Eslatmalarni o'chirish", callback_data: 'mute_notifications' }]);
+    keyboard.push([{ text: '🔕 Turn off reminders', callback_data: 'mute_notifications' }]);
   }
 
   if (keyboard.length > 0) {

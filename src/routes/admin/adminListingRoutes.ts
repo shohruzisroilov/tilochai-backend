@@ -32,13 +32,13 @@ async function notifyAuthor(
   const title = escapeHtml(listing.title);
   const text =
     status === 'approved'
-      ? `✅ <b>E'loningiz chop etildi</b>\n\n"${title}"\n\nEndi u E'lonlar bo'limida hammaga ko'rinadi.`
-      : `❌ <b>E'loningiz tasdiqlanmadi</b>\n\n"${title}"` +
-        (adminNote ? `\n\n<b>Sabab:</b> ${escapeHtml(adminNote)}` : '') +
-        `\n\nUni tahrirlab, qayta tekshiruvga yuborishingiz mumkin.`;
+      ? `✅ <b>Your post is live</b>\n\n"${title}"\n\nEveryone can see it now.`
+      : `❌ <b>Your post was not approved</b>\n\n"${title}"` +
+        (adminNote ? `\n\n<b>Reason:</b> ${escapeHtml(adminNote)}` : '') +
+        `\n\nYou can edit it and send it again.`;
 
   try {
-    await deliver(listing.user, text, { buttonText: "E'lonlarni ochish", counts: false });
+    await deliver(listing.user, text, { buttonText: 'Open posts', counts: false });
   } catch (err: any) {
     console.warn('[admin/listings] Could not notify author:', err?.message);
   }

@@ -21,7 +21,7 @@ const HOUR_STREAK = 21;         // 21:00 - Streak protection for users with acti
 const HOUR_FIRST_TALK = 19;     // 19:00 - One nudge for people who signed up but never talked
 
 function displayName(row: { display_name?: string | null; username?: string | null }): string {
-  return escapeHtml(row.display_name || (row.username ? `@${row.username}` : "do'stim"));
+  return escapeHtml(row.display_name || (row.username ? `@${row.username}` : 'friend'));
 }
 
 /* ─────────────────────────────────────────────────────────
@@ -31,16 +31,16 @@ function displayName(row: { display_name?: string | null; username?: string | nu
  * ───────────────────────────────────────────────────────── */
 const EVENING_PEAK_TEMPLATES = [
   ({ name }: { name: string; levelName: string }) =>
-    `🎙 <b>Hozir odamlar ingliz tilida gaplashyapti</b>\n\n` +
-    `${name}, 5 daqiqalik suhbat kuningizni o'zgartirishi mumkin. Qo'shilasizmi?`,
+    `🎙 <b>People are speaking English right now</b>\n\n` +
+    `${name}, a 5-minute talk can make your day. Want to join?`,
 
   ({ name }: { name: string; levelName: string }) =>
-    `💬 <b>Bugun kechqurun qisqa suhbat?</b>\n\n` +
-    `${name}, bitta qisqa suhbat soatlab o'qishdan foydaliroq. Hozir sinab ko'ring.`,
+    `💬 <b>A short talk tonight?</b>\n\n` +
+    `${name}, one short talk helps more than hours of reading. Try it now.`,
 
   ({ name }: { name: string; levelName: string }) =>
-    `👋 <b>5 daqiqa jonli ingliz tili</b>\n\n` +
-    `Salom, ${name}! Har kuni ozgina gapiring — borgan sari osonlashadi.`,
+    `👋 <b>5 minutes of real English</b>\n\n` +
+    `Hi ${name}! Speak a little every day. It gets easier every time.`,
 ];
 
 async function sendEveningPeak() {
@@ -74,7 +74,7 @@ async function sendEveningPeak() {
       levelName: getLevelLabel(row.level),
     });
     if (await deliver({ id: row.id, telegramId: row.telegram_id }, text, {
-      buttonText: '🎙 Gapirishni boshlash',
+      buttonText: '🎙 Start speaking',
       silent: true,
     })) {
       sent++;
@@ -95,16 +95,16 @@ async function sendEveningPeak() {
  * ───────────────────────────────────────────────────────── */
 const STREAK_TEMPLATES = [
   ({ name, streak, hoursLeft }: { name: string; streak: number; hoursLeft: number }) =>
-    `🔥 <b>${streak} kun ketma-ket!</b>\n\n` +
-    `${name}, bugun ${hoursLeft} soat qoldi. 3 daqiqalik suhbat ketma-ketlikni saqlab qoladi.`,
+    `🔥 <b>${streak} days in a row!</b>\n\n` +
+    `${name}, ${hoursLeft} hours left today. A 3-minute talk keeps your streak.`,
 
   ({ name, streak }: { name: string; streak: number; hoursLeft: number }) =>
-    `⚡️ <b>${streak} kunlik ketma-ketlikni uzmang</b>\n\n` +
-    `${name}, yarim tungacha bitta qisqa suhbat qiling — va davom etasiz.`,
+    `⚡️ <b>Don’t lose your ${streak}-day streak</b>\n\n` +
+    `${name}, one short talk before midnight and you keep going.`,
 
   ({ name, streak, hoursLeft }: { name: string; streak: number; hoursLeft: number }) =>
-    `⏳ <b>${hoursLeft} soat qoldi — ketma-ketlikni saqlang</b>\n\n` +
-    `${name}, ${streak} kundan beri gapiryapsiz. Yana bitta suhbat qiling — hammasi joyida bo'ladi.`,
+    `⏳ <b>${hoursLeft} hours left. Keep your streak!</b>\n\n` +
+    `${name}, you have spoken ${streak} days in a row. One more talk today and you are safe.`,
 ];
 
 async function sendStreakReminders(hour: number) {
@@ -157,7 +157,7 @@ async function sendStreakReminders(hour: number) {
 
     if (await deliver({ id: row.id, telegramId: row.telegram_id }, text, {
       url,
-      buttonText: '🔥 Ketma-ketlikni saqlash',
+      buttonText: '🔥 Keep my streak',
       silent: false,
     })) {
       sent++;
@@ -179,12 +179,12 @@ async function sendStreakReminders(hour: number) {
  * ───────────────────────────────────────────────────────── */
 const INACTIVE_TEMPLATES = [
   ({ name }: { name: string; days: number }) =>
-    `👋 <b>${name}, ingliz tilida gapirishni sog'inmadingizmi?</b>\n\n` +
-    `3 daqiqa ham ko'nikmangizni saqlab turadi. Bepul daqiqalaringiz kutyapti.`,
+    `👋 <b>${name}, we miss you!</b>\n\n` +
+    `Even 3 minutes keeps your English alive. Your free minutes are waiting.`,
 
   ({ name }: { name: string; days: number }) =>
-    `☕️ <b>Ingliz tilida qisqa tanaffus?</b>\n\n` +
-    `${name}, bugun bitta qisqa suhbat ham hech narsadan yaxshi. Bo'sh bo'lganingizda qo'shiling.`,
+    `☕️ <b>A short English break?</b>\n\n` +
+    `${name}, one short talk today is better than none. Join when you are free.`,
 ];
 
 async function sendInactiveNudges() {
@@ -212,7 +212,7 @@ async function sendInactiveNudges() {
     const text = pick(INACTIVE_TEMPLATES)({ name: displayName(row), days: row.days });
 
     if (await deliver({ id: row.id, telegramId: row.telegram_id }, text, {
-      buttonText: '🎙 Gapirishni boshlash',
+      buttonText: '🎙 Start speaking',
       silent: true,
     })) {
       sent++;
@@ -236,17 +236,15 @@ async function sendInactiveNudges() {
  * Ro'yxatdan o'tganiga 20 soat – 7 kun bo'lgan, hali birorta suhbati yo'q
  * odamga BIR marta yoziladi. last_inactive_notified_at belgi sifatida ishlatiladi: u
  * to'ldirilgach bu eslatma qaytmaydi, oddiy "qaytib keling" eslatmasi esa 7 kunlik
- * oralig'ini saqlaydi. Matn o'zbekcha: bu odamlar ilovani hali tanimaydi.
+ * oralig'ini saqlaydi. Matn inglizcha va juda sodda: bu odamlar ilovani hali tanimaydi.
  * ───────────────────────────────────────────────────────── */
 const FIRST_TALK_TEMPLATES: Array<(p: { name: string }) => string> = [
   ({ name }) =>
-    `Salom, ${name}! 👋\n\nBirinchi suhbat eng qiyini — keyin oson bo'ladi. ` +
-    `Darajangizdagi sherik bilan 5 daqiqa gaplashib ko'ring.\n\n` +
-    `<i>Your first talk is the hardest. Try 5 minutes today.</i>`,
+    `Hi ${name}! 👋\n\nThe first talk is the hardest. After that, it gets easy. ` +
+    `Try 5 minutes with someone at your level today.`,
   ({ name }) =>
-    `${name}, bugun 15 daqiqangiz bepul turibdi 🎙\n\n` +
-    `Xato qilish mumkin — Tiloch'da hamma mashq qilyapti. Bir bosishda sherik topamiz.\n\n` +
-    `<i>15 free minutes are waiting for you today.</i>`,
+    `${name}, 15 free minutes are waiting for you today 🎙\n\n` +
+    `Mistakes are OK. Everyone on Tiloch is learning. One tap and we find you a partner.`,
 ];
 
 async function sendFirstTalkNudges() {
@@ -273,7 +271,7 @@ async function sendFirstTalkNudges() {
   for (const row of rows) {
     const text = pick(FIRST_TALK_TEMPLATES)({ name: displayName(row) });
     if (await deliver({ id: row.id, telegramId: row.telegram_id }, text, {
-      buttonText: '🎙 Gapirishni boshlash',
+      buttonText: '🎙 Start speaking',
       silent: false,
     })) {
       sent++;
@@ -324,15 +322,15 @@ async function sendWeeklySummary() {
 
   for (const row of rankedRows) {
     const text =
-      `📊 <b>Haftalik natijangiz</b>\n\n` +
-      `Zo'r, <b>${displayName(row)}</b>!\n\n` +
-      `🎙 Suhbatlar: <b>${row.sessions}</b>\n` +
-      `⏱ Vaqt: <b>${formatTime(row.minutes)}</b>\n` +
-      (row.rank <= 10 ? `🏆 O'rin: <b>${row.rank}</b>\n\n` : `\n`) +
-      `Davom eting — har bir suhbat muhim.`;
+      `📊 <b>Your week</b>\n\n` +
+      `Great job, <b>${displayName(row)}</b>!\n\n` +
+      `🎙 Talks: <b>${row.sessions}</b>\n` +
+      `⏱ Time: <b>${formatTime(row.minutes)}</b>\n` +
+      (row.rank <= 10 ? `🏆 Place: <b>${row.rank}</b>\n\n` : `\n`) +
+      `Keep going. Every talk counts.`;
 
     if (await deliver({ id: row.id, telegramId: row.telegram_id }, text, {
-      buttonText: '📊 Ilovani ochish',
+      buttonText: '📊 Open Tiloch',
       silent: true,
     })) {
       sent++;
