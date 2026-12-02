@@ -23,8 +23,10 @@ router.get('/reviews', validateQuery(reviewQuerySchema), asyncHandler(async (req
        r.rating,
        r.comment,
        r.created_at,
-       u.display_name,
-       u.avatar_url
+       COALESCE(NULLIF(TRIM(u.display_name), ''), NULLIF(TRIM(u.username), '')) AS display_name,
+       u.avatar_url,
+       u.level,
+       COALESCE(u.is_premium, false) AS is_premium
      FROM app_reviews r
      LEFT JOIN users u ON u.id = r.user_id
      WHERE r.is_approved = true
