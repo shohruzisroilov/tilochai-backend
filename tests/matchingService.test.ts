@@ -3,6 +3,17 @@ import assert from 'node:assert/strict';
 import { canPair, findAllPairs, MatchableSocket } from '../src/services/matchingService.js';
 
 describe('Matching Service', () => {
+  test('top-rated filter needs a rated partner with a high enough 👍 share', () => {
+    const seeker: MatchableSocket = { userId: 's1', matchingUser: { level: 3, minPositivePct: 90, positivePct: null } };
+    const great: MatchableSocket = { userId: 's2', matchingUser: { level: 3, positivePct: 95 } };
+    const meh: MatchableSocket = { userId: 's3', matchingUser: { level: 3, positivePct: 60 } };
+    const unrated: MatchableSocket = { userId: 's4', matchingUser: { level: 3, positivePct: null } };
+    assert.equal(canPair(seeker, great), true);
+    assert.equal(canPair(seeker, meh), false);
+    assert.equal(canPair(seeker, unrated), false);
+    assert.equal(canPair(great, meh), true); // nobody asked for top rated
+  });
+
   test('canPair checks gender preference and blocked list', () => {
     const userA: MatchableSocket = {
       userId: 'u1',

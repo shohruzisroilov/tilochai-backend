@@ -423,6 +423,15 @@ export function initSocketIO(httpServer: HttpServer): Server {
       const rawPref = payload?.partnerPref;
       // "Same gender only" (mockup 1b): faqat o'z jinsini so'rash mumkin, ikkala jins uchun.
       const partnerPref = (user.gender && rawPref === user.gender) ? user.gender : 'any';
+      // "Top rated" filter: 90%+ 👍 share. The seeker's own share is stored too, so other
+      // people's top-rated filter can be checked against them.
+      const minPositivePct = payload?.topRated === true ? 90 : null;
+      const ratingRows = await prisma.$queryRaw<Array<{ good: number; total: number }>>`
+        SELECT COUNT(*) FILTER (WHERE score >= 4)::int AS good, COUNT(*)::int AS total
+        FROM ratings WHERE rated_id = ${userId}::uuid
+      `.catch(() => [] as Array<{ good: number; total: number }>);
+      const ratingTotal = Number(ratingRows[0]?.total || 0);
+      const positivePct = ratingTotal > 0 ? Math.round((Number(ratingRows[0]?.good || 0) / ratingTotal) * 100) : null;
       const rawMin = Number(payload?.minLevel);
       const rawMax = Number(payload?.maxLevel);
       const minLevel = Number.isInteger(rawMin) && rawMin >= 1 && rawMin <= 6 ? rawMin : 1;
@@ -434,6 +443,8 @@ export function initSocketIO(httpServer: HttpServer): Server {
         partnerPref,
         minLevel,
         maxLevel,
+        minPositivePct,
+        positivePct,
         recentPartnerIds,
         waitingSince: Date.now(),
       };
@@ -937,6 +948,8 @@ async function restoreWaitingSocket(socket: CustomSocket | undefined, uid: strin
     partnerPref: prev?.partnerPref,
     minLevel: prev?.minLevel,
     maxLevel: prev?.maxLevel,
+    minPositivePct: prev?.minPositivePct,
+    positivePct: prev?.positivePct,
     recentPartnerIds: prev?.recentPartnerIds,
     waitingSince: prev?.waitingSince,
   };

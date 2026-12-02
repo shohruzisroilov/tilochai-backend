@@ -6,6 +6,13 @@ export interface SocketUserPref {
   maxLevel?: number;
   learningLang?: string | null;
   nativeLang?: string | null;
+  /**
+   * "Top rated" filter (design-reference/3b._match_filter_sheet): only pair with people
+   * whose 👍 share is at least this percent. Unset = any rating.
+   */
+  minPositivePct?: number | null;
+  /** This user's own 👍 share (0–100), or null with no ratings yet. */
+  positivePct?: number | null;
   /** Premium is sold partly on reaching a partner sooner; see byPremiumFirst. */
   isPremium?: boolean | null;
   /** Recent partners to deprioritize immediate repeat conversations */
@@ -74,8 +81,20 @@ export function levelCompatible<T extends MatchableSocket>(a: T, b: T): boolean 
   return lvlB >= minA && lvlB <= maxA && lvlA >= minB && lvlA <= maxB;
 }
 
+/** Seeker asked for top-rated partners: the candidate needs ratings and a high enough 👍 share. */
+export function ratingSatisfied<T extends MatchableSocket>(seeker: T, candidate: T): boolean {
+  const min = seeker.matchingUser?.minPositivePct;
+  if (!min) return true;
+  const pct = candidate.matchingUser?.positivePct;
+  return pct != null && pct >= min;
+}
+
+export function ratingCompatible<T extends MatchableSocket>(a: T, b: T): boolean {
+  return ratingSatisfied(a, b) && ratingSatisfied(b, a);
+}
+
 export function canPair<T extends MatchableSocket>(a: T, b: T): boolean {
-  return !isBlockedPair(a, b) && genderCompatible(a, b) && levelCompatible(a, b);
+  return !isBlockedPair(a, b) && genderCompatible(a, b) && levelCompatible(a, b) && ratingCompatible(a, b);
 }
 
 /**
