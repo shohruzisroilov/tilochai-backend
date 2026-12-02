@@ -82,6 +82,7 @@ lobbyRoutes.get('/lobby', asyncHandler(async (req: Request, res: Response) => {
       avatar_url: string | null;
       level: number;
       gender: string | null;
+      bio: string | null;
       is_premium: boolean;
       talks_count: number;
       good_count: number;
@@ -89,7 +90,7 @@ lobbyRoutes.get('/lobby', asyncHandler(async (req: Request, res: Response) => {
     }>
   >`
     SELECT
-      u.id, u.display_name, u.username, u.avatar_url, u.level, u.gender,
+      u.id, u.display_name, u.username, u.avatar_url, u.level, u.gender, u.bio,
       COALESCE(u.is_premium, false) AS is_premium,
       (SELECT COUNT(*)::int FROM sessions s WHERE (s.user_a_id = u.id OR s.user_b_id = u.id) AND s.status = 'ended' AND s.kind <> 'ai') AS talks_count,
       -- 👍 = score >= 4, 👎 = score < 4 (ilovadagi yaxshi/yomon tugmalari). Foiz o'rniga sonlar
@@ -111,6 +112,8 @@ lobbyRoutes.get('/lobby', asyncHandler(async (req: Request, res: Response) => {
       avatarUrl: r.avatar_url,
       level: r.level || 1,
       gender: r.gender,
+      // Shown on the partner preview sheet (design-reference/2._home_lobby).
+      bio: r.bio || null,
       isPremium: Boolean(r.is_premium),
       talksCount: Number(r.talks_count || 0),
       goodCount: good,

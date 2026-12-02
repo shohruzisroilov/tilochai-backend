@@ -8,6 +8,7 @@ import { validateBody, validateParams, asyncHandler } from '../middleware/valida
 import { writeLimiter } from '../middleware/rateLimit.js';
 import { bankSessionMinutes } from '../services/sessionAccounting.js';
 import { invalidateBanCache } from '../services/banCache.js';
+import { getUserStreak } from './userRoutes.js';
 
 const REPORT_REASONS = ['inappropriate', 'harassment', 'spam', 'fake', 'other'];
 
@@ -85,7 +86,7 @@ router.get('/session/:id', validateParams(idParamSchema), asyncHandler(async (re
   const rawMsgLimit = Number(req.query.limit);
   const msgLimit = Number.isFinite(rawMsgLimit) ? Math.min(Math.max(Math.trunc(rawMsgLimit), 1), 200) : 100;
 
-  const [messagesDesc, partnerStatsRows] = await Promise.all([
+  const [messagesDesc, partnerStatsRows, partnerStreak] = await Promise.all([
     prisma.$queryRaw<Array<any>>`
       SELECT m.id, m.content, m.sent_at,
               CASE WHEN m.sender_id = ${userId}::uuid THEN true ELSE false END AS is_own
@@ -115,17 +116,24 @@ router.get('/session/:id', validateParams(idParamSchema), asyncHandler(async (re
           SELECT sess.talks, sess.mins, rat.avg_r, rat.cnt_r, rat.good_r, rat.bad_r FROM sess, rat
         `.catch(() => [] as Array<{ talks: number; mins: number; avg_r: number; cnt_r: number; good_r: number; bad_r: number }>)
       : Promise.resolve([] as Array<{ talks: number; mins: number; avg_r: number; cnt_r: number; good_r: number; bad_r: number }>),
+    // The call screen (design-reference/4._voice_call) shows the partner streak next to
+    // their ratings and minutes.
+    session.partner_id
+      ? getUserStreak(session.partner_id).then((r) => r.streakCount).catch(() => 0)
+      : Promise.resolve(0),
   ]);
 
   const messages = messagesDesc.reverse();
 
-  let partnerStats = { talks: 0, hours: 0, avgRating: 0, ratingCount: 0, goodCount: 0, badCount: 0 };
+  let partnerStats = { talks: 0, hours: 0, minutes: 0, streak: 0, avgRating: 0, ratingCount: 0, goodCount: 0, badCount: 0 };
   if (session.partner_id) {
     const statsRows = partnerStatsRows;
     if (statsRows[0]) {
       partnerStats = {
         talks: Number(statsRows[0].talks || 0),
         hours: Math.round((Number(statsRows[0].mins || 0) / 60) * 10) / 10,
+        minutes: Number(statsRows[0].mins || 0),
+        streak: Number(partnerStreak || 0),
         avgRating: Number(statsRows[0].avg_r || 0),
         ratingCount: Number(statsRows[0].cnt_r || 0),
         goodCount: Number(statsRows[0].good_r || 0),

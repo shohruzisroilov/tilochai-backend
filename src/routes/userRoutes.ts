@@ -24,7 +24,8 @@ function shiftDayString(day: string, days: number): string {
   return shifted.toISOString().slice(0, 10);
 }
 
-async function getUserStreak(userId: string) {
+/** Exported for the in-call partner card (sessionRoutes), which shows the partner streak. */
+export async function getUserStreak(userId: string) {
   try {
     const rows = await prisma.$queryRaw<Array<{ day: string; today: string }>>`
       SELECT DISTINCT
@@ -138,7 +139,10 @@ router.get('/me', async (req: Request, res: Response) => {
            CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.avatar_url   ELSE ua.avatar_url   END AS partner_avatar_url,
            CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.native_lang  ELSE ua.native_lang  END AS partner_native_lang,
            CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.learning_lang ELSE ua.learning_lang END AS partner_learning_lang,
-           CASE WHEN s.user_a_id = ${userId}::uuid THEN COALESCE(ub.is_premium, false) ELSE COALESCE(ua.is_premium, false) END AS partner_is_premium
+           CASE WHEN s.user_a_id = ${userId}::uuid THEN COALESCE(ub.is_premium, false) ELSE COALESCE(ua.is_premium, false) END AS partner_is_premium,
+           CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.level ELSE ua.level END AS partner_level,
+           -- Length of the talk for "Recent sessions" (Profile) and call history; null-safe.
+           COALESCE(EXTRACT(EPOCH FROM (s.ended_at - s.started_at)), 0)::int AS duration_seconds
          FROM sessions s
          LEFT JOIN users ua ON ua.id = s.user_a_id
          LEFT JOIN users ub ON ub.id = s.user_b_id
@@ -203,8 +207,27 @@ router.get('/invite', async (req: Request, res: Response) => {
       ? Infinity
       : Math.max(0, dailyFreeMinutes - usedToday) + bonusMinutes;
 
+    // Last few friends who joined with this link (design-reference/11._invite "+15m credited" list).
+    // Names are shortened to "First L." — the inviter only needs to recognise them.
+    const recentRows = await prisma.referral.findMany({
+      where: { referrerId: userId },
+      orderBy: { createdAt: 'desc' },
+      take: 5,
+      select: { createdAt: true, referred: { select: { displayName: true, username: true } } },
+    }).catch(() => [] as Array<{ createdAt: Date | null; referred: { displayName: string | null; username: string | null } }>);
+    const recentReferrals = recentRows.map((r) => {
+      const raw = (r.referred?.displayName || r.referred?.username || 'Friend').trim();
+      const [first, second] = raw.split(/s+/);
+      return {
+        name: second ?  : first,
+        joinedAt: r.createdAt,
+        minutes: MINUTES_PER_REFERRAL,
+      };
+    });
+
     return res.json({
       referralCode: code,
+      recentReferrals,
       referralLink: link,
       referralCount: user.referralCount || 0,
       bonusMinutes,
