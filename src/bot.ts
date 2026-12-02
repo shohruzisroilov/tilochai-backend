@@ -25,7 +25,7 @@ const START_BUTTON = '🎙 Start speaking free';
 const WELCOME_TEXT =
   `<b>Stop just reading English. Start speaking it!</b> 🎙\n\n` +
   `Talk live 1-on-1 with a real partner at your exact level (A1–C2).\n\n` +
-  `🔥 <b>15 free minutes every day</b>\n` +
+  `⚡ <b>Start free</b> — or unlock unlimited speaking with VIP\n` +
   `💡 <b>Easy questions on screen</b> — never run out of words\n` +
   `🤝 <b>Mistakes are 100% OK</b> — everyone here is learning just like you\n\n` +
   `Your first real English talk is 10 seconds away 👇`;
@@ -150,12 +150,12 @@ export function createBot(): Telegraf | null {
     'Know English words, but shy to speak? 🎙\n\n' +
     'Tiloch connects you in 10 seconds with a real person at your level (A1–C2).\n\n' +
     '✅ Beginners welcome — mistakes are 100% OK!\n' +
-    '✅ 15 free minutes every day\n' +
+    '✅ Free daily practice — or unlimited calls with VIP\n' +
     '✅ Easy questions & IELTS topics on screen\n' +
     '✅ Same-gender filter & friendly learners\n' +
     '✅ Works right in Telegram — nothing to download\n\n' +
     '👇 Tap Start and speak today!';
-  const SHORT_DESCRIPTION = 'Speak English live 1-on-1 at your level (A1–C2). 15 free min/day right in Telegram!';
+  const SHORT_DESCRIPTION = 'Speak English live 1-on-1 at your level (A1–C2). Start free right in Telegram!';
 
   bot.telegram.setMyCommands(COMMANDS).catch(console.warn);
   bot.telegram.setMyCommands(COMMANDS, { language_code: 'en' }).catch(console.warn);
