@@ -142,6 +142,20 @@ router.get('/me', async (req: Request, res: Response) => {
            CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.learning_lang ELSE ua.learning_lang END AS partner_learning_lang,
            CASE WHEN s.user_a_id = ${userId}::uuid THEN COALESCE(ub.is_premium, false) ELSE COALESCE(ua.is_premium, false) END AS partner_is_premium,
            CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.level ELSE ua.level END AS partner_level,
+           CASE WHEN s.user_a_id = ${userId}::uuid THEN ub.gender ELSE ua.gender END AS partner_gender,
+           (SELECT COUNT(*) FROM ratings rg WHERE rg.rated_id = (CASE WHEN s.user_a_id = ${userId}::uuid THEN s.user_b_id ELSE s.user_a_id END) AND rg.score >= 4)::int AS partner_good_count,
+           (SELECT COUNT(*) FROM ratings rb WHERE rb.rated_id = (CASE WHEN s.user_a_id = ${userId}::uuid THEN s.user_b_id ELSE s.user_a_id END) AND rb.score < 4)::int AS partner_bad_count,
+           (SELECT r.score FROM ratings r WHERE r.session_id = s.id AND r.rater_id = ${userId}::uuid LIMIT 1)::int AS my_rating,
+           (
+             SELECT f.status
+             FROM friendships f
+             WHERE (
+               (f.requester_id = ${userId}::uuid AND f.addressee_id = (CASE WHEN s.user_a_id = ${userId}::uuid THEN s.user_b_id ELSE s.user_a_id END))
+               OR (f.addressee_id = ${userId}::uuid AND f.requester_id = (CASE WHEN s.user_a_id = ${userId}::uuid THEN s.user_b_id ELSE s.user_a_id END))
+             )
+             AND f.status IN ('accepted', 'pending')
+             LIMIT 1
+           ) AS friendship_status,
            -- Length of the talk for "Recent sessions" (Profile) and call history; null-safe.
            COALESCE(EXTRACT(EPOCH FROM (s.ended_at - s.started_at)), 0)::int AS duration_seconds
          FROM sessions s
