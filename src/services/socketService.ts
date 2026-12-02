@@ -19,7 +19,9 @@ const MAX_MESSAGE_LENGTH = 4000;
 export const userSockets = new Map<string, string>();
 const disconnectTimers = new Map<string, NodeJS.Timeout>();
 const DISCONNECT_GRACE_MS = 5_000;
+const PENDING_MATCH_TTL_MS = 20_000;
 const privateRoomWaiters = new Map<string, { socket: CustomSocket; userId: string; createdAt: number }>();
+const pendingMatches = new Map<string, { session_id: string; livekit_url: string; livekit_token: string; expiresAt: number }>();
 
 let matchingLock = false;
 let matchingPending = false;
@@ -47,6 +49,35 @@ function getLiveUserSocket(io: Server, userId: string): CustomSocket | undefined
   return io.sockets.sockets.get(sid) as CustomSocket | undefined;
 }
 
+async function deliverPendingMatch(socket: CustomSocket, userId: string): Promise<boolean> {
+  const pending = pendingMatches.get(userId);
+  if (!pending) return false;
+  if (pending.expiresAt <= Date.now()) {
+    pendingMatches.delete(userId);
+    return false;
+  }
+  const active = await prisma.session.findFirst({
+    where: { id: pending.session_id, status: 'active' },
+    select: { id: true },
+  }).catch(() => null);
+  if (!active) {
+    pendingMatches.delete(userId);
+    return false;
+  }
+  socket.isWaiting = false;
+  socket.matchingUser = null;
+  socket.lastMatchingUser = null;
+  socket.currentSessionId = pending.session_id;
+  socket.join(`session:${pending.session_id}`);
+  socket.emit('match_found', {
+    status: 'matched',
+    session_id: pending.session_id,
+    livekit_url: pending.livekit_url,
+    livekit_token: pending.livekit_token,
+  });
+  return true;
+}
+
 export function clearSessionFromSockets(
   io: Server | null | undefined,
   sessionId: string,
@@ -64,6 +95,7 @@ export function clearSessionFromSockets(
     if (cs.currentSessionId === sessionId) {
       cs.currentSessionId = undefined;
     }
+    pendingMatches.delete(uid);
     cs.leave(roomName);
   }
 
@@ -280,10 +312,12 @@ export function initSocketIO(httpServer: HttpServer): Server {
     }).catch(console.error);
 
     socket.emit('waiting_update', { count: countWaiting(io) });
+    deliverPendingMatch(socket, userId).catch(() => {});
 
     socket.on('join_session', async (payload: { session_id?: unknown } = {}) => {
       const session_id = typeof payload?.session_id === 'string' ? payload.session_id : '';
       if (!session_id) return;
+      pendingMatches.delete(userId);
 
       const session = await prisma.session.findFirst({
         where: {
@@ -421,6 +455,7 @@ export function initSocketIO(httpServer: HttpServer): Server {
 
     socket.on('start_matching', async (payload: any = {}) => {
       if (socket.isWaiting) return;
+      if (await deliverPendingMatch(socket, userId)) return;
 
       const user = await prisma.user.findUnique({ where: { id: userId } }).catch(() => null);
       if (!user) return;
@@ -527,6 +562,7 @@ export function initSocketIO(httpServer: HttpServer): Server {
     });
 
     socket.on('cancel_matching', async () => {
+      pendingMatches.delete(userId);
       if (socket.fallbackTimer) {
         clearTimeout(socket.fallbackTimer);
         socket.fallbackTimer = undefined;
@@ -1052,36 +1088,55 @@ async function pairUsers(io: Server, userAId: string, userBId: string) {
     const socketA = getLiveUserSocket(io, userAId);
     const socketB = getLiveUserSocket(io, userBId);
 
-    if (socketA) {
-      if (socketA.fallbackTimer) {
-        clearTimeout(socketA.fallbackTimer);
-        socketA.fallbackTimer = undefined;
+    // Abort pairing if either socket dropped while LiveKit tokens / DB session were being created
+    if (!socketA?.connected || !socketB?.connected) {
+      await prisma.session.update({
+        where: { id: session.id },
+        data: { status: 'ended', endedAt: new Date() },
+      }).catch(() => null);
+      if (lk?.roomName) deleteRoom(lk.roomName).catch(() => {});
+      const stillHere = socketA?.connected ? socketA : (socketB?.connected ? socketB : null);
+      if (stillHere?.userId) {
+        await restoreWaitingSocket(stillHere, stillHere.userId);
+        runMatching(io);
       }
-      socketA.lastMatchingUser = null;
-      socketA.currentSessionId = session.id;
-      socketA.join(`session:${session.id}`);
-      socketA.emit('match_found', {
-        status: 'matched',
-        session_id: session.id,
-        livekit_url: lk.wsUrl,
-        livekit_token: lk.tokenA,
-      });
+      return;
     }
-    if (socketB) {
-      if (socketB.fallbackTimer) {
-        clearTimeout(socketB.fallbackTimer);
-        socketB.fallbackTimer = undefined;
-      }
-      socketB.lastMatchingUser = null;
-      socketB.currentSessionId = session.id;
-      socketB.join(`session:${session.id}`);
-      socketB.emit('match_found', {
-        status: 'matched',
-        session_id: session.id,
-        livekit_url: lk.wsUrl,
-        livekit_token: lk.tokenB,
-      });
+
+    const expiresAt = Date.now() + PENDING_MATCH_TTL_MS;
+    const payloadA = {
+      status: 'matched',
+      session_id: session.id,
+      livekit_url: lk.wsUrl,
+      livekit_token: lk.tokenA,
+    };
+    const payloadB = {
+      status: 'matched',
+      session_id: session.id,
+      livekit_url: lk.wsUrl,
+      livekit_token: lk.tokenB,
+    };
+    pendingMatches.set(userAId, { session_id: session.id, livekit_url: lk.wsUrl, livekit_token: lk.tokenA, expiresAt });
+    pendingMatches.set(userBId, { session_id: session.id, livekit_url: lk.wsUrl, livekit_token: lk.tokenB, expiresAt });
+
+    if (socketA.fallbackTimer) {
+      clearTimeout(socketA.fallbackTimer);
+      socketA.fallbackTimer = undefined;
     }
+    socketA.lastMatchingUser = null;
+    socketA.currentSessionId = session.id;
+    socketA.join(`session:${session.id}`);
+    socketA.emit('match_found', payloadA);
+
+    if (socketB.fallbackTimer) {
+      clearTimeout(socketB.fallbackTimer);
+      socketB.fallbackTimer = undefined;
+    }
+    socketB.lastMatchingUser = null;
+    socketB.currentSessionId = session.id;
+    socketB.join(`session:${session.id}`);
+    socketB.emit('match_found', payloadB);
+
     console.log(`Paired: ${userAId} <-> ${userBId}, session: ${session.id}`);
   } catch (err) {
     console.error('pairUsers emit error:', err);
