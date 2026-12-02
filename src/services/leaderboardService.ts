@@ -3,6 +3,15 @@ import { prisma } from '../db/prisma.js';
 const TOP_LIMIT = 10;
 const MIN_RATINGS = 3;
 
+type LeaderboardScope = 'today' | 'weekly' | 'monthly' | 'all' | 'friends';
+
+function scopeTimeClause(column: string, scope: LeaderboardScope): string {
+  if (scope === 'today') return `AND ${column} >= CURRENT_DATE`;
+  if (scope === 'monthly') return `AND ${column} > now() - interval '30 days'`;
+  if (scope === 'all') return '';
+  return `AND ${column} > now() - interval '7 days'`;
+}
+
 function friendsClause(paramIdx: number): string {
   const p = `$${paramIdx}`;
   return `AND (u.id = ${p} OR u.id IN (
@@ -36,6 +45,7 @@ export interface TopRatedUser {
   rating_count: number;
   good_count: number;
   bad_count: number;
+  total_minutes?: number;
   is_premium?: boolean;
 }
 
@@ -104,14 +114,8 @@ export async function getTopRated({
 } = {}): Promise<TopRatedUser[]> {
   const minRatings = scope === 'all' ? MIN_RATINGS : 1;
   const params: any[] = [limit, minRatings];
-  const timeClause =
-    scope === 'today'
-      ? `AND r.created_at >= CURRENT_DATE`
-      : scope === 'monthly'
-      ? `AND r.created_at > now() - interval '30 days'`
-      : scope === 'all'
-      ? ''
-      : `AND r.created_at > now() - interval '7 days'`;
+  const timeClause = scopeTimeClause('r.created_at', scope);
+  const sessionTimeClause = scopeTimeClause('s.ended_at', scope);
   let friendFilter = '';
   if (scope === 'friends' && userId) {
     params.push(userId);
@@ -125,7 +129,17 @@ export async function getTopRated({
        ROUND(AVG(r.score), 1)::numeric(3,1) AS avg_rating,
        COUNT(r.id)::int AS rating_count,
        COUNT(r.id) FILTER (WHERE r.score >= 4)::int AS good_count,
-       COUNT(r.id) FILTER (WHERE r.score < 4)::int AS bad_count
+       COUNT(r.id) FILTER (WHERE r.score < 4)::int AS bad_count,
+       COALESCE((
+         SELECT SUM(LEAST(EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) / 60, 60))::int
+         FROM sessions s
+         WHERE (s.user_a_id = u.id OR s.user_b_id = u.id)
+           AND s.kind = 'human'
+           AND s.status = 'ended'
+           AND s.ended_at IS NOT NULL
+           AND s.started_at IS NOT NULL
+           ${sessionTimeClause}
+       ), 0)::int AS total_minutes
      FROM users u
      JOIN ratings r ON r.rated_id = u.id ${timeClause}
      WHERE u.telegram_id IS NOT NULL
@@ -187,6 +201,68 @@ export async function getMyActiveRank(
   return rows[0] ?? null;
 }
 
+export async function getMyRatedRank(
+  scope: 'today' | 'weekly' | 'monthly' | 'all' | 'friends',
+  userId: string,
+): Promise<{
+  rank: number;
+  good_count: number;
+  bad_count: number;
+  rating_count: number;
+  total_minutes: number;
+} | null> {
+  if (scope === 'friends') return null;
+  const minRatings = scope === 'all' ? MIN_RATINGS : 1;
+  const timeClause = scopeTimeClause('r.created_at', scope);
+  const sessionTimeClause = scopeTimeClause('s.ended_at', scope);
+
+  const rows = await prisma.$queryRawUnsafe<
+    Array<{
+      rank: number;
+      good_count: number;
+      bad_count: number;
+      rating_count: number;
+      total_minutes: number;
+    }>
+  >(
+    `
+    WITH rated AS (
+      SELECT u.id,
+             ROUND(AVG(r.score), 1)::numeric(3,1) AS avg_rating,
+             COUNT(r.id)::int AS rating_count,
+             COUNT(r.id) FILTER (WHERE r.score >= 4)::int AS good_count,
+             COUNT(r.id) FILTER (WHERE r.score < 4)::int AS bad_count
+        FROM users u
+        JOIN ratings r ON r.rated_id = u.id ${timeClause}
+       WHERE u.telegram_id IS NOT NULL
+       GROUP BY u.id
+      HAVING COUNT(r.id) >= $2
+    ),
+    ranked AS (
+      SELECT id, good_count, bad_count, rating_count,
+             ROW_NUMBER() OVER (ORDER BY avg_rating DESC, rating_count DESC)::int AS rank
+        FROM rated
+    )
+    SELECT r.rank, r.good_count, r.bad_count, r.rating_count,
+           COALESCE((
+             SELECT SUM(LEAST(EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) / 60, 60))::int
+             FROM sessions s
+             WHERE (s.user_a_id = r.id OR s.user_b_id = r.id)
+               AND s.kind = 'human'
+               AND s.status = 'ended'
+               AND s.ended_at IS NOT NULL
+               AND s.started_at IS NOT NULL
+               ${sessionTimeClause}
+           ), 0)::int AS total_minutes
+      FROM ranked r
+     WHERE r.id = $1::uuid
+    `,
+    userId,
+    minRatings,
+  );
+  return rows[0] ?? null;
+}
+
 const LEADERBOARD_CACHE_TTL_MS = 60_000;
 const leaderboardCache = new Map<string, { at: number; data: { mostActive: MostActiveUser[]; topRated: TopRatedUser[] } }>();
 
@@ -221,6 +297,11 @@ async function withMe(
   scope: 'today' | 'weekly' | 'monthly' | 'all' | 'friends',
   userId?: string | null,
 ) {
-  const me = userId ? await getMyActiveRank(scope, userId).catch(() => null) : null;
-  return { ...data, me };
+  const [me, meRated] = userId
+    ? await Promise.all([
+        getMyActiveRank(scope, userId).catch(() => null),
+        getMyRatedRank(scope, userId).catch(() => null),
+      ])
+    : [null, null];
+  return { ...data, me, meRated };
 }

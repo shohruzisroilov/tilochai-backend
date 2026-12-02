@@ -11,6 +11,7 @@ import {
 import { getSettingIntSync } from '../services/settingsService.js';
 import { prisma } from '../db/prisma.js';
 import { validateBody } from '../middleware/validate.js';
+import { writeLimiter } from '../middleware/rateLimit.js';
 import { tashkentToday, dateToString } from '../utils/timezone.js';
 
 const VALID_LANGS = ['uz', 'ru', 'en'];
@@ -244,12 +245,22 @@ router.get('/invite', async (req: Request, res: Response) => {
   }
 });
 
+const VALID_DATA_IMAGE_RE = /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/;
+const MAX_SAVED_QUESTIONS_PER_USER = 200;
+
+function isValidAvatarUrl(val: string): boolean {
+  if (val.startsWith('https://') && val.length <= 500) return true;
+  if (val.length <= 180_000 && VALID_DATA_IMAGE_RE.test(val)) return true;
+  return false;
+}
+
 const updateMeSchema = z.object({
   nativeLang: z.string().optional(),
   learningLang: z.string().optional(),
   level: z.number().int().min(1).max(6).optional(),
   gender: z.string().nullable().optional(),
   bio: z.string().max(80).nullable().optional(),
+  avatarUrl: z.string().max(180_000).nullable().optional(),
 });
 
 router.put('/me', validateBody(updateMeSchema), async (req: Request, res: Response) => {
@@ -262,12 +273,18 @@ router.put('/me', validateBody(updateMeSchema), async (req: Request, res: Respon
     const gender = hasGender && body.gender !== '' ? (body.gender ?? null) : null;
     const hasBio = Object.prototype.hasOwnProperty.call(body, 'bio');
     const bio = hasBio ? (typeof body.bio === 'string' && body.bio.trim() ? body.bio.trim().slice(0, 80) : null) : undefined;
+    const hasAvatarUrl = Object.prototype.hasOwnProperty.call(body, 'avatarUrl');
+    const rawAvatarUrl = hasAvatarUrl && typeof body.avatarUrl === 'string' ? body.avatarUrl.trim() : null;
+    const avatarUrl = hasAvatarUrl ? (rawAvatarUrl || null) : undefined;
 
     const errors: string[] = [];
     if (nativeLang && !VALID_LANGS.includes(nativeLang)) errors.push('Invalid nativeLang');
     if (learningLang && !VALID_LANGS.includes(learningLang)) errors.push('Invalid learningLang');
     if (level && !VALID_LEVELS.includes(Number(level))) errors.push('level must be between 1 and 6');
     if (hasGender && gender !== null && !VALID_GENDERS.includes(gender)) errors.push('Invalid gender');
+    if (hasAvatarUrl && avatarUrl != null && !isValidAvatarUrl(avatarUrl)) {
+      errors.push('Invalid avatarUrl');
+    }
     if (nativeLang && learningLang && nativeLang === learningLang) {
       errors.push('nativeLang and learningLang must be different');
     }
@@ -284,6 +301,7 @@ router.put('/me', validateBody(updateMeSchema), async (req: Request, res: Respon
     if (level) updateData.level = Number(level);
     if (hasGender) updateData.gender = gender;
     if (hasBio) updateData.bio = bio;
+    if (hasAvatarUrl) updateData.avatarUrl = avatarUrl;
 
     const updatedUser = await prisma.user.update({
       where: { id: userId },
@@ -361,6 +379,130 @@ router.get('/me/ratings', async (req: Request, res: Response) => {
   } catch (err: any) {
     console.error('[User] GET /me/ratings error:', err);
     return res.status(500).json({ error: 'Failed to load ratings' }); // ichki xato matni faqat logda;
+  }
+});
+
+// ─── Saved IELTS Speaking Questions ─────────────────────────────────────────
+const saveQuestionSchema = z.object({
+  part: z.number().int().min(1).max(3),
+  topicId: z.string().trim().min(1).max(80),
+  index: z.number().int().min(0).max(500).optional().default(0),
+  topicTitle: z.string().trim().min(1).max(160),
+  text: z.string().trim().min(1).max(2000),
+});
+
+function serializeSavedQuestion(row: {
+  part: number;
+  topicId: string;
+  questionIndex: number;
+  topicTitle: string;
+  text: string;
+  createdAt: Date;
+}) {
+  return {
+    id: `${row.part}:${row.topicId}:${row.questionIndex}`,
+    part: row.part,
+    topicId: row.topicId,
+    index: row.questionIndex,
+    topicTitle: row.topicTitle,
+    text: row.text,
+    question: row.text,
+    savedAt: row.createdAt.toISOString(),
+  };
+}
+
+router.get('/saved-questions', async (req: Request, res: Response) => {
+  try {
+    const userId = req.user!.userId;
+    const rows = await prisma.savedQuestion.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      take: MAX_SAVED_QUESTIONS_PER_USER,
+    });
+    return res.json({ questions: rows.map(serializeSavedQuestion) });
+  } catch (err: any) {
+    console.error('[User] GET /saved-questions error:', err);
+    return res.status(500).json({ error: 'Failed to load saved questions' });
+  }
+});
+
+router.post('/saved-questions', writeLimiter, validateBody(saveQuestionSchema), async (req: Request, res: Response) => {
+  try {
+    const userId = req.user!.userId;
+    const { part, topicId, index, topicTitle, text } = req.body as z.infer<typeof saveQuestionSchema>;
+
+    const existing = await prisma.savedQuestion.findUnique({
+      where: {
+        userId_part_topicId_questionIndex: {
+          userId,
+          part,
+          topicId,
+          questionIndex: index,
+        },
+      },
+    });
+
+    if (!existing) {
+      const count = await prisma.savedQuestion.count({ where: { userId } });
+      if (count >= MAX_SAVED_QUESTIONS_PER_USER) {
+        return res.status(400).json({ error: `You can save up to ${MAX_SAVED_QUESTIONS_PER_USER} questions` });
+      }
+    }
+
+    const saved = await prisma.savedQuestion.upsert({
+      where: {
+        userId_part_topicId_questionIndex: {
+          userId,
+          part,
+          topicId,
+          questionIndex: index,
+        },
+      },
+      create: {
+        userId,
+        part,
+        topicId,
+        questionIndex: index,
+        topicTitle,
+        text,
+      },
+      update: {
+        topicTitle,
+        text,
+      },
+    });
+
+    return res.json({ question: serializeSavedQuestion(saved) });
+  } catch (err: any) {
+    console.error('[User] POST /saved-questions error:', err);
+    return res.status(500).json({ error: 'Failed to save question' });
+  }
+});
+
+router.delete('/saved-questions', writeLimiter, async (req: Request, res: Response) => {
+  try {
+    const userId = req.user!.userId;
+    const part = Number(req.query.part ?? req.body?.part);
+    const topicId = String(req.query.topicId ?? req.body?.topicId ?? '').trim();
+    const index = Number(req.query.index ?? req.body?.index ?? 0);
+
+    if (!Number.isInteger(part) || part < 1 || part > 3 || !topicId || !Number.isInteger(index) || index < 0) {
+      return res.status(400).json({ error: 'Invalid question identifier' });
+    }
+
+    await prisma.savedQuestion.deleteMany({
+      where: {
+        userId,
+        part,
+        topicId,
+        questionIndex: index,
+      },
+    });
+
+    return res.json({ success: true });
+  } catch (err: any) {
+    console.error('[User] DELETE /saved-questions error:', err);
+    return res.status(500).json({ error: 'Failed to remove saved question' });
   }
 });
 

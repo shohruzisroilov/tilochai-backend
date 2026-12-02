@@ -65,6 +65,7 @@ model User {
   friendshipsReceived Friendship[]         @relation("FriendshipsReceived")
   friendMessagesSent  FriendMessage[]      @relation("FriendMessagesSent")
   friendMessagesRecv  FriendMessage[]      @relation("FriendMessagesRecv")
+  savedQuestions      SavedQuestion[]
   referrerUser        User?                @relation("ReferralTree", fields: [referredBy], references: [id])
   referredUsers       User[]               @relation("ReferralTree")
 
@@ -213,6 +214,7 @@ model Report {
   reportedId String?   @map("reported_id") @db.Uuid
   sessionId  String?   @map("session_id") @db.Uuid
   reason     String?   @db.VarChar(40)
+  note       String?   @db.VarChar(300)
   status     String    @default("open") @db.VarChar(20)
   createdAt  DateTime? @default(now()) @map("created_at")
 
@@ -330,4 +332,22 @@ model AnalyticsEvent {
 
   @@index([createdAt, event], map: "idx_analytics_events_created_event")
   @@map("analytics_events")
+}
+
+/// Foydalanuvchi saqlagan IELTS Speaking savollari (Part 1, 2, 3).
+model SavedQuestion {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  part          Int      @db.SmallInt
+  topicId       String   @map("topic_id") @db.VarChar(80)
+  questionIndex Int      @default(0) @map("question_index") @db.SmallInt
+  topicTitle    String   @map("topic_title") @db.VarChar(160)
+  text          String   @db.Text
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, part, topicId, questionIndex])
+  @@index([userId, createdAt])
+  @@map("saved_questions")
 }

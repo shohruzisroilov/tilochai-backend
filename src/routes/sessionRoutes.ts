@@ -224,6 +224,7 @@ router.post('/session/:id/end', validateParams(idParamSchema), asyncHandler(asyn
 
 const reportBodySchema = z.object({
   reason: z.string().optional(),
+  note: z.string().max(300).optional(),
 });
 
 router.post('/session/:id/report', writeLimiter, validateParams(idParamSchema), validateBody(reportBodySchema), asyncHandler(async (req: Request, res: Response) => {
@@ -231,6 +232,7 @@ router.post('/session/:id/report', writeLimiter, validateParams(idParamSchema), 
   const { id } = req.params as { id: string };
   const body = (req.body as any) || {};
   const reason = REPORT_REASONS.includes(body.reason) ? body.reason : 'other';
+  const note = typeof body.note === 'string' && body.note.trim() ? body.note.trim().slice(0, 300) : null;
 
   const partnerId = await getPartnerId(id, userId);
   if (!partnerId) {
@@ -246,6 +248,7 @@ router.post('/session/:id/report', writeLimiter, validateParams(idParamSchema), 
         reportedId: partnerId,
         sessionId: id,
         reason,
+        note,
       },
     })
     .catch((err: any) => {
