@@ -1,4 +1,16 @@
+import { config } from 'dotenv';
+import { fileURLToPath } from 'url';
+import { dirname, join } from 'path';
 import * as Sentry from '@sentry/node';
+
+// Load .env before reading SENTRY_DSN / NODE_ENV while preserving process-level NODE_ENV.
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+const processNodeEnv = process.env.NODE_ENV;
+config({ path: join(__dirname, '..', '.env'), override: true });
+if (processNodeEnv) {
+  process.env.NODE_ENV = processNodeEnv;
+}
 
 /**
  * Xatolarni kuzatish (Sentry). server.ts dagi birinchi import: SDK Express va http'ni boshqa

@@ -23,7 +23,7 @@ model User {
   isPremium              Boolean?  @default(false) @map("is_premium")
   premiumUntil           DateTime? @map("premium_until")
   dailyMinutes           Int?      @default(0) @map("daily_minutes")
-  dailyResetAt           DateTime? @default(dbgenerated("CURRENT_DATE")) @map("daily_reset_at") @db.Date
+  dailyResetAt           DateTime? @default(dbgenerated("(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tashkent')::date")) @map("daily_reset_at") @db.Date
   hasOnboarded           Boolean   @default(false) @map("has_onboarded")
   botBlocked             Boolean   @default(false) @map("bot_blocked")
   isBanned               Boolean   @default(false) @map("is_banned")
@@ -73,6 +73,8 @@ model User {
   @@index([isOnline])
   @@index([botBlocked])
   @@index([acquisitionSource, createdAt])
+  @@index([createdAt])
+  @@index([isPremium, premiumUntil])
   @@map("users")
 }
 
@@ -113,6 +115,7 @@ model Session {
   @@index([userBId, status])
   /// Stale-session sweeper and the admin session list.
   @@index([status, startedAt])
+  @@index([status, endedAt])
   @@index([startedAt])
   @@map("sessions")
 }
@@ -245,6 +248,7 @@ model Payment {
 
   /// Admin revenue view and per-user payment history.
   @@index([userId, createdAt])
+  @@index([createdAt])
   @@map("payments")
 }
 

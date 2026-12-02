@@ -28,7 +28,7 @@ export function isOriginAllowed(origin: string): boolean {
   const host = url.hostname;
 
   // Local development, any port.
-  if (host === 'localhost' || host === '127.0.0.1') return true;
+  if (!appConfig.isProduction && (host === 'localhost' || host === '127.0.0.1')) return true;
 
   // Own domain and its subdomains.
   if (host === 'shohruzisroilov.uz' || host.endsWith('.shohruzisroilov.uz')) return true;

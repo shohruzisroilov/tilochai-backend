@@ -39,7 +39,7 @@ export function cleanPastedSecret(raw: any): string {
   if (typeof raw !== 'string') return '';
 
   return raw
-    .replace(/[​-‍﻿⁠­]/g, '')
+    .replace(/[\u200B-\u200D\uFEFF\u2060\u00AD]/g, '')
     .trim()
     .replace(/^["'`]+|["'`]+$/g, '')
     .trim();

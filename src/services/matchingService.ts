@@ -152,16 +152,16 @@ export function findAllPairs<T extends MatchableSocket>(waiting: T[]): Array<[T,
   // Pass 1: Same/compatible language + close level (delta <= 1) + not recent partner
   sweep((a, b) => {
     if (isRecentPartner(a, b)) return false;
-    const levelA = a.matchingUser?.level ?? 1;
-    const levelB = b.matchingUser?.level ?? 1;
+    const levelA = a.matchingUser?.level ?? 3;
+    const levelB = b.matchingUser?.level ?? 3;
     return Math.abs(levelA - levelB) <= 1;
   });
 
   // Pass 2: Compatible language + wider level (delta <= 2) + not recent partner
   sweep((a, b) => {
     if (isRecentPartner(a, b)) return false;
-    const levelA = a.matchingUser?.level ?? 1;
-    const levelB = b.matchingUser?.level ?? 1;
+    const levelA = a.matchingUser?.level ?? 3;
+    const levelB = b.matchingUser?.level ?? 3;
     return Math.abs(levelA - levelB) <= 2;
   });
 

@@ -122,6 +122,7 @@ export async function ensureDbSchema(): Promise<void> {
   try {
     await runScript('core schema', `
       ALTER TABLE users ADD COLUMN IF NOT EXISTS bio VARCHAR(80);
+      ALTER TABLE reports ADD COLUMN IF NOT EXISTS note VARCHAR(300);
 
       -- See migrations/043_partner_listings.sql
       CREATE TABLE IF NOT EXISTS partner_listings (
@@ -279,16 +280,35 @@ export async function ensureDbSchema(): Promise<void> {
       CREATE INDEX IF NOT EXISTS idx_analytics_events_created_event ON analytics_events (created_at, event);
     `);
 
+    await runScript('saved questions table', `
+      CREATE TABLE IF NOT EXISTS saved_questions (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        part SMALLINT NOT NULL,
+        topic_id VARCHAR(80) NOT NULL,
+        question_index SMALLINT NOT NULL DEFAULT 0,
+        topic_title VARCHAR(160) NOT NULL,
+        text TEXT NOT NULL,
+        created_at TIMESTAMPTZ(6) NOT NULL DEFAULT NOW(),
+        CONSTRAINT saved_questions_user_id_part_topic_id_question_index_key UNIQUE (user_id, part, topic_id, question_index)
+      );
+      CREATE INDEX IF NOT EXISTS saved_questions_user_id_created_at_idx ON saved_questions (user_id, created_at);
+    `);
+
     await runScript('performance indexes', `
       CREATE INDEX IF NOT EXISTS users_referred_by_idx ON users (referred_by);
       CREATE INDEX IF NOT EXISTS users_is_online_idx ON users (is_online);
       CREATE INDEX IF NOT EXISTS users_bot_blocked_idx ON users (bot_blocked);
+      CREATE INDEX IF NOT EXISTS users_created_at_idx ON users (created_at);
+      CREATE INDEX IF NOT EXISTS users_is_premium_premium_until_idx ON users (is_premium, premium_until);
       CREATE INDEX IF NOT EXISTS sessions_user_a_id_status_idx ON sessions (user_a_id, status);
       CREATE INDEX IF NOT EXISTS sessions_user_b_id_status_idx ON sessions (user_b_id, status);
+      CREATE INDEX IF NOT EXISTS sessions_status_ended_at_idx ON sessions (status, ended_at);
       CREATE INDEX IF NOT EXISTS sessions_started_at_idx ON sessions (started_at);
       CREATE INDEX IF NOT EXISTS ratings_created_at_rated_id_idx ON ratings (created_at, rated_id);
       CREATE INDEX IF NOT EXISTS referrals_created_at_referrer_id_idx ON referrals (created_at, referrer_id);
       CREATE INDEX IF NOT EXISTS reports_status_created_at_idx ON reports (status, created_at);
+      CREATE INDEX IF NOT EXISTS payments_created_at_idx ON payments (created_at);
       CREATE INDEX IF NOT EXISTS friend_messages_receiver_id_sender_id_created_at_idx ON friend_messages (receiver_id, sender_id, created_at);
     `);
 

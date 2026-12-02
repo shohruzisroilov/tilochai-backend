@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import z from 'zod';
 import { authenticate } from '../middleware/auth.js';
 import { deleteRoom } from '../services/livekitService.js';
-import { getIO } from '../services/socketService.js';
+import { clearSessionFromSockets, emitToUser, getIO } from '../services/socketService.js';
 import { prisma } from '../db/prisma.js';
 import { validateBody, validateParams, asyncHandler } from '../middleware/validate.js';
 import { writeLimiter } from '../middleware/rateLimit.js';
@@ -167,7 +167,7 @@ router.get('/session/:id', validateParams(idParamSchema), asyncHandler(async (re
   });
 }));
 
-router.post('/session/:id/end', validateParams(idParamSchema), asyncHandler(async (req: Request, res: Response) => {
+router.post('/session/:id/end', writeLimiter, validateParams(idParamSchema), asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const { id } = req.params as { id: string };
 
@@ -208,11 +208,9 @@ router.post('/session/:id/end', validateParams(idParamSchema), asyncHandler(asyn
   if (io) {
     const partnerId = session.userAId === userId ? session.userBId : session.userAId;
     if (partnerId) {
-      const partnerSocket = [...io.sockets.sockets.values()].find((s: any) => s.userId === partnerId);
-      if (partnerSocket) {
-        partnerSocket.emit('partner_left', {});
-      }
+      emitToUser(partnerId, 'partner_left', { reason: 'partner_left' });
     }
+    clearSessionFromSockets(io, id, partnerIds);
   }
 
   if (session.dailyRoomName) {

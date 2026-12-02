@@ -13,6 +13,7 @@ import { bankSessionMinutes } from './sessionAccounting.js';
 import { isUserBanned } from './banCache.js';
 import { tashkentToday, dateToString } from '../utils/timezone.js';
 import { allowChatMessage } from './chatThrottle.js';
+import { isPremiumActive } from '../routes/authRoutes.js';
 
 const MAX_MESSAGE_LENGTH = 4000;
 export const userSockets = new Map<string, string>();
@@ -30,6 +31,49 @@ export function getIO(): Server | null {
 
 export function isUserSocketOnline(userId: string): boolean {
   return userSockets.has(userId);
+}
+
+export function isUserInSession(userId: string): boolean {
+  if (!_io) return false;
+  const sid = userSockets.get(userId);
+  if (!sid) return false;
+  const cs = _io.sockets.sockets.get(sid) as CustomSocket | undefined;
+  return Boolean(cs?.currentSessionId);
+}
+
+function getLiveUserSocket(io: Server, userId: string): CustomSocket | undefined {
+  const sid = userSockets.get(userId);
+  if (!sid) return undefined;
+  return io.sockets.sockets.get(sid) as CustomSocket | undefined;
+}
+
+export function clearSessionFromSockets(
+  io: Server | null | undefined,
+  sessionId: string,
+  userIds: Array<string | null | undefined>
+): void {
+  if (!io || !sessionId) return;
+  const ids = new Set(userIds.filter((x): x is string => Boolean(x)));
+  const roomName = `session:${sessionId}`;
+
+  for (const uid of ids) {
+    const sid = userSockets.get(uid);
+    if (!sid) continue;
+    const cs = io.sockets.sockets.get(sid) as CustomSocket | undefined;
+    if (!cs) continue;
+    if (cs.currentSessionId === sessionId) {
+      cs.currentSessionId = undefined;
+    }
+    cs.leave(roomName);
+  }
+
+  for (const s of io.sockets.sockets.values()) {
+    const cs = s as CustomSocket;
+    if (cs.currentSessionId === sessionId) {
+      cs.currentSessionId = undefined;
+      cs.leave(roomName);
+    }
+  }
 }
 
 export function emitToUser(userId: string, event: string, payload: unknown): boolean {
@@ -222,7 +266,9 @@ export function initSocketIO(httpServer: HttpServer): Server {
       const existingSocket = io.sockets.sockets.get(existingSocketId);
       if (existingSocket) {
         existingSocket.emit('error', { message: 'Connected from another device', code: 'DUPLICATE_SESSION' });
-        existingSocket.disconnect(true);
+        setTimeout(() => {
+          existingSocket.disconnect(true);
+        }, 100);
       }
     }
 
@@ -235,7 +281,8 @@ export function initSocketIO(httpServer: HttpServer): Server {
 
     socket.emit('waiting_update', { count: countWaiting(io) });
 
-    socket.on('join_session', async ({ session_id }: { session_id: string }) => {
+    socket.on('join_session', async (payload: { session_id?: unknown } = {}) => {
+      const session_id = typeof payload?.session_id === 'string' ? payload.session_id : '';
       if (!session_id) return;
 
       const session = await prisma.session.findFirst({
@@ -247,6 +294,11 @@ export function initSocketIO(httpServer: HttpServer): Server {
 
       if (!session) {
         socket.emit('error', { message: 'Session not found' });
+        return;
+      }
+
+      if (session.status !== 'active') {
+        socket.emit('partner_left', { reason: 'partner_left' });
         return;
       }
 
@@ -311,17 +363,24 @@ export function initSocketIO(httpServer: HttpServer): Server {
       socket.currentSessionId === session_id &&
       socket.rooms.has(`session:${session_id}`);
 
-    socket.on('typing', ({ session_id }: { session_id: string }) => {
+    socket.on('typing', (payload: { session_id?: unknown } = {}) => {
+      const session_id = typeof payload?.session_id === 'string' ? payload.session_id : '';
       if (!isInSession(session_id)) return;
       socket.to(`session:${session_id}`).emit('partner_typing', {});
     });
 
-    socket.on('change_speaking_topic', ({ session_id, topic_id, part, question_index }: any) => {
+    socket.on('change_speaking_topic', (payload: { session_id?: unknown; topic_id?: unknown; part?: unknown; question_index?: unknown } = {}) => {
+      const session_id = typeof payload?.session_id === 'string' ? payload.session_id : '';
       if (!isInSession(session_id)) return;
+      const topic_id = typeof payload?.topic_id === 'string' ? payload.topic_id : '';
+      const part = typeof payload?.part === 'number' ? payload.part : Number(payload?.part);
+      const question_index = typeof payload?.question_index === 'number' ? payload.question_index : Number(payload?.question_index);
+      if (!topic_id || !Number.isFinite(part) || !Number.isFinite(question_index)) return;
       socket.to(`session:${session_id}`).emit('speaking_topic_changed', { topic_id, part, question_index });
     });
 
-    socket.on('start_call', async ({ session_id }: { session_id: string }) => {
+    socket.on('start_call', async (payload: { session_id?: unknown } = {}) => {
+      const session_id = typeof payload?.session_id === 'string' ? payload.session_id : '';
       if (!session_id) return;
 
       const sess = await prisma.session.findFirst({
@@ -379,7 +438,8 @@ export function initSocketIO(httpServer: HttpServer): Server {
 
       // Check daily limit (base free minutes + referral bonus minutes; 0 = unlimited):
       const dailyLimit = getSettingIntSync('daily_free_minutes');
-      if (!user.isPremium && dailyLimit > 0) {
+      const premiumActive = isPremiumActive(user);
+      if (!premiumActive && dailyLimit > 0) {
         const todayStr = tashkentToday();
         const resetStr = dateToString(user.dailyResetAt) || '';
         const usedToday = resetStr === todayStr ? (user.dailyMinutes || 0) : 0;
@@ -425,7 +485,7 @@ export function initSocketIO(httpServer: HttpServer): Server {
       // Both filters are Premium-only (owner decision 2026-12-02, docs/qarorlar.md): for a
       // free user they are ignored here, whatever the client sends, so an old app build or a
       // hand-made socket message cannot unlock them.
-      const canFilter = Boolean(user.isPremium);
+      const canFilter = premiumActive;
       const partnerPref = (canFilter && user.gender && rawPref === user.gender) ? user.gender : 'any';
       // "Top rated" filter: 90%+ 👍 share. The seeker's own share is stored too, so other
       // people's top-rated filter can be checked against them.
@@ -444,6 +504,7 @@ export function initSocketIO(httpServer: HttpServer): Server {
       socket.isWaiting = true;
       socket.matchingUser = {
         ...user,
+        isPremium: premiumActive,
         partnerPref,
         minLevel,
         maxLevel,
@@ -466,9 +527,13 @@ export function initSocketIO(httpServer: HttpServer): Server {
     });
 
     socket.on('cancel_matching', async () => {
-      if (socket.fallbackTimer) clearTimeout(socket.fallbackTimer);
+      if (socket.fallbackTimer) {
+        clearTimeout(socket.fallbackTimer);
+        socket.fallbackTimer = undefined;
+      }
       socket.isWaiting = false;
       socket.matchingUser = null;
+      socket.lastMatchingUser = null;
       // The socket is still connected — cancelling the search does not make the user
       // offline. Marking them offline here hid them from presence while they browsed.
       await prisma.user
@@ -478,10 +543,26 @@ export function initSocketIO(httpServer: HttpServer): Server {
       broadcastWaiting(io);
     });
 
-    socket.on('join_private_room', async ({ room_code }: { room_code: string }) => {
+    socket.on('join_private_room', async (payload: { room_code?: unknown } = {}) => {
+      const room_code = typeof payload?.room_code === 'string' ? payload.room_code : '';
       if (!room_code) return;
-      const code = String(room_code).trim().toLowerCase().slice(0, 32);
+      const code = room_code.trim().toLowerCase().slice(0, 32);
       if (!code) return;
+
+      if (socket.fallbackTimer) {
+        clearTimeout(socket.fallbackTimer);
+        socket.fallbackTimer = undefined;
+      }
+      const wasWaiting = Boolean(socket.isWaiting);
+      socket.isWaiting = false;
+      socket.matchingUser = null;
+      socket.lastMatchingUser = null;
+      for (const [c, w] of privateRoomWaiters.entries()) {
+        if (w.userId === userId) {
+          privateRoomWaiters.delete(c);
+        }
+      }
+      if (wasWaiting) broadcastWaiting(io);
 
       const user = await prisma.user.findUnique({ where: { id: userId } }).catch(() => null);
       if (!user || user.isBanned) {
@@ -496,7 +577,7 @@ export function initSocketIO(httpServer: HttpServer): Server {
       await endAbandonedSessions(io, userId);
 
       const dailyLimit = getSettingIntSync('daily_free_minutes');
-      if (!user.isPremium && dailyLimit > 0) {
+      if (!isPremiumActive(user) && dailyLimit > 0) {
         const todayStr = tashkentToday();
         const resetStr = dateToString(user.dailyResetAt) || '';
         const usedToday = resetStr === todayStr ? (user.dailyMinutes || 0) : 0;
@@ -533,9 +614,10 @@ export function initSocketIO(httpServer: HttpServer): Server {
       }
     });
 
-    socket.on('leave_private_room', ({ room_code }: { room_code?: string }) => {
+    socket.on('leave_private_room', (payload: { room_code?: unknown } = {}) => {
+      const room_code = typeof payload?.room_code === 'string' ? payload.room_code : '';
       if (room_code) {
-        const code = String(room_code).trim().toLowerCase().slice(0, 32);
+        const code = room_code.trim().toLowerCase().slice(0, 32);
         if (privateRoomWaiters.get(code)?.userId === userId) {
           privateRoomWaiters.delete(code);
         }
@@ -550,12 +632,16 @@ export function initSocketIO(httpServer: HttpServer): Server {
     });
 
     socket.on('disconnect', () => {
-      if (socket.fallbackTimer) clearTimeout(socket.fallbackTimer);
+      if (socket.fallbackTimer) {
+        clearTimeout(socket.fallbackTimer);
+        socket.fallbackTimer = undefined;
+      }
       socket.isWaiting = false;
       socket.matchingUser = null;
+      socket.lastMatchingUser = null;
 
       for (const [c, w] of privateRoomWaiters.entries()) {
-        if (w.userId === userId || w.socket.id === socket.id) {
+        if (w.socket.id === socket.id) {
           privateRoomWaiters.delete(c);
         }
       }
@@ -602,17 +688,24 @@ export function initSocketIO(httpServer: HttpServer): Server {
         try {
           const sess = await prisma.session.findUnique({ where: { id: sessionId } });
           if (!sess || sess.status !== 'active') return;
+          if (userSockets.has(userId)) return;
 
-          const updatedSess = await prisma.session.update({
-            where: { id: sessionId },
+          const closed = await prisma.session.updateMany({
+            where: { id: sessionId, status: 'active' },
             data: { status: 'ended', endedAt: new Date() },
           });
+          if (closed.count === 0) return;
 
-          io.to(`session:${sessionId}`).emit('partner_left', {});
+          const partnerId = sess.userAId === userId ? sess.userBId : sess.userAId;
+          io.to(`session:${sessionId}`).emit('partner_left', { reason: 'partner_left' });
+          if (partnerId) {
+            emitToUser(partnerId, 'partner_left', { reason: 'partner_left' });
+          }
+          clearSessionFromSockets(io, sessionId, [sess.userAId, sess.userBId]);
 
           await bankSessionMinutes([sessionId]).catch(console.error);
 
-          if (updatedSess.dailyRoomName) deleteRoom(updatedSess.dailyRoomName).catch(() => {});
+          if (sess.dailyRoomName) deleteRoom(sess.dailyRoomName).catch(() => {});
         } catch (err) {
           console.error('Session end timer error:', err);
         }
@@ -622,6 +715,7 @@ export function initSocketIO(httpServer: HttpServer): Server {
     });
   });
 
+  startPrivateRoomWaiterSweeper();
   startStaleSessionSweeper(io);
   startDailyLimitSweeper(io);
   startMatchingTicker(io);
@@ -667,6 +761,23 @@ function broadcastWaiting(io: Server) {
  * Sweeping is restart-safe in a way a per-session timer would not be: a redeploy in the
  * middle of a call does not hand anybody an unlimited session.
  */
+const WAITER_SWEEP_MS = 30_000;
+const FRIEND_WAITER_TTL_MS = 90_000;
+const PRIVATE_WAITER_TTL_MS = 10 * 60 * 1000;
+
+function startPrivateRoomWaiterSweeper() {
+  const timer = setInterval(() => {
+    const now = Date.now();
+    for (const [code, waiter] of privateRoomWaiters) {
+      const ttl = code.startsWith('fr_') ? FRIEND_WAITER_TTL_MS : PRIVATE_WAITER_TTL_MS;
+      if (now - waiter.createdAt > ttl || !waiter.socket.connected) {
+        privateRoomWaiters.delete(code);
+      }
+    }
+  }, WAITER_SWEEP_MS);
+  timer.unref();
+}
+
 const DAILY_LIMIT_SWEEP_MS = 10_000;
 let _dailySweeping = false;
 
@@ -683,14 +794,21 @@ function startDailyLimitSweeper(io: Server) {
           dailyRoomName: true,
           userAId: true,
           userBId: true,
-          userA: { select: { id: true, dailyMinutes: true, dailyResetAt: true, bonusMinutes: true, isPremium: true } },
-          userB: { select: { id: true, dailyMinutes: true, dailyResetAt: true, bonusMinutes: true, isPremium: true } },
+          userA: { select: { id: true, dailyMinutes: true, dailyResetAt: true, bonusMinutes: true, isPremium: true, premiumUntil: true } },
+          userB: { select: { id: true, dailyMinutes: true, dailyResetAt: true, bonusMinutes: true, isPremium: true, premiumUntil: true } },
         },
       });
 
       const dailyLimit = getSettingIntSync('daily_free_minutes');
       const todayStr = tashkentToday();
-      const toEnd: Array<{ id: string; dailyRoomName: string | null; userAId: string | null; userBId: string | null }> = [];
+      const toEnd: Array<{
+        id: string;
+        dailyRoomName: string | null;
+        userAId: string | null;
+        userBId: string | null;
+        limitHitA: boolean;
+        limitHitB: boolean;
+      }> = [];
 
       for (const sess of activeSessions) {
         if (!sess.startedAt) continue;
@@ -698,7 +816,7 @@ function startDailyLimitSweeper(io: Server) {
 
         const checkLimit = (u: any) => {
           if (!u) return false;
-          if (u.isPremium || dailyLimit <= 0) return false;
+          if (isPremiumActive(u) || dailyLimit <= 0) return false;
           const resetStr = dateToString(u.dailyResetAt) || '';
           const usedToday = resetStr === todayStr ? (u.dailyMinutes || 0) : 0;
           const bonus = u.bonusMinutes || 0;
@@ -706,12 +824,16 @@ function startDailyLimitSweeper(io: Server) {
           return elapsedMins >= available;
         };
 
-        if (checkLimit(sess.userA) || checkLimit(sess.userB)) {
+        const limitHitA = checkLimit(sess.userA);
+        const limitHitB = checkLimit(sess.userB);
+        if (limitHitA || limitHitB) {
           toEnd.push({
             id: sess.id,
             dailyRoomName: sess.dailyRoomName,
             userAId: sess.userAId,
             userBId: sess.userBId,
+            limitHitA,
+            limitHitB,
           });
         }
       }
@@ -719,7 +841,7 @@ function startDailyLimitSweeper(io: Server) {
       if (toEnd.length > 0) {
         const endIds = toEnd.map((item) => item.id);
         await prisma.session.updateMany({
-          where: { id: { in: endIds } },
+          where: { id: { in: endIds }, status: 'active' },
           data: { status: 'ended', endedAt: new Date() },
         }).catch(() => {});
 
@@ -731,16 +853,18 @@ function startDailyLimitSweeper(io: Server) {
             deleteRoom(item.dailyRoomName).catch(() => {});
           }
 
-          // 2. Emit partner_left to room and individual sockets directly
-          io.to(`session:${item.id}`).emit('partner_left', { reason: 'daily_limit' });
+          // 2. Emit partner_left individually: daily_limit only to the user(s) who hit their limit
           if (item.userAId) {
-            const sA = userSockets.get(item.userAId);
-            if (sA) io.to(sA).emit('partner_left', { reason: 'daily_limit' });
+            emitToUser(item.userAId, 'partner_left', {
+              reason: item.limitHitA ? 'daily_limit' : 'partner_left',
+            });
           }
           if (item.userBId) {
-            const sB = userSockets.get(item.userBId);
-            if (sB) io.to(sB).emit('partner_left', { reason: 'daily_limit' });
+            emitToUser(item.userBId, 'partner_left', {
+              reason: item.limitHitB ? 'daily_limit' : 'partner_left',
+            });
           }
+          clearSessionFromSockets(io, item.id, [item.userAId, item.userBId]);
         }
 
         // 3. Batch bank minutes
@@ -774,7 +898,10 @@ async function endAbandonedSessions(io: Server, userId: string): Promise<void> {
     if (!ended.length) return;
     await bankSessionMinutes(ended.map((x) => x.id)).catch(console.error);
     for (const sess of ended) {
-      io.to(`session:${sess.id}`).emit('partner_left', {});
+      io.to(`session:${sess.id}`).emit('partner_left', { reason: 'partner_left' });
+      const partnerId = sess.user_a_id === userId ? sess.user_b_id : sess.user_a_id;
+      if (partnerId) emitToUser(partnerId, 'partner_left', { reason: 'partner_left' });
+      clearSessionFromSockets(io, sess.id, [sess.user_a_id, sess.user_b_id]);
       if (sess.daily_room_name) deleteRoom(sess.daily_room_name).catch(() => {});
     }
   } catch (err) {
@@ -789,12 +916,6 @@ function startStaleSessionSweeper(io: Server) {
     if (_staleSweeping) return;
     _staleSweeping = true;
     try {
-      const now = Date.now();
-      for (const [code, waiter] of privateRoomWaiters) {
-        if (now - waiter.createdAt > 10 * 60 * 1000) {
-          privateRoomWaiters.delete(code);
-        }
-      }
       const staleSessions = await prisma.$queryRaw<Array<{ id: string; user_a_id: string; user_b_id: string; daily_room_name: string | null }>>`
         UPDATE sessions
         SET status = 'ended', ended_at = started_at + interval '30 minutes'
@@ -807,7 +928,8 @@ function startStaleSessionSweeper(io: Server) {
       await bankSessionMinutes(staleSessions.map((x) => x.id)).catch(console.error);
 
       for (const sess of staleSessions) {
-        io.to(`session:${sess.id}`).emit('partner_left', {});
+        io.to(`session:${sess.id}`).emit('partner_left', { reason: 'partner_left' });
+        clearSessionFromSockets(io, sess.id, [sess.user_a_id, sess.user_b_id]);
         if (sess.daily_room_name) deleteRoom(sess.daily_room_name).catch(() => {});
         await prisma.user.updateMany({
           where: { id: { in: [sess.user_a_id, sess.user_b_id].filter(Boolean) } },
@@ -854,8 +976,8 @@ async function runMatching(io: Server) {
 }
 
 async function pairUsers(io: Server, userAId: string, userBId: string) {
-  const preA = [...io.sockets.sockets.values()].find((s) => (s as CustomSocket).userId === userAId) as CustomSocket;
-  const preB = [...io.sockets.sockets.values()].find((s) => (s as CustomSocket).userId === userBId) as CustomSocket;
+  const preA = getLiveUserSocket(io, userAId);
+  const preB = getLiveUserSocket(io, userBId);
 
   if (!preA?.connected || !preB?.connected) {
     const stillHere = preA?.connected ? preA : (preB?.connected ? preB : null);
@@ -867,19 +989,35 @@ async function pairUsers(io: Server, userAId: string, userBId: string) {
   }
 
   // Ensure neither user already has an active call before pairing (concurrency guard)
-  const activeCount = await prisma.session.count({
+  const activeSessions = await prisma.session.findMany({
     where: {
+      status: 'active',
       OR: [
-        { userAId, status: 'active' },
-        { userBId: userAId, status: 'active' },
-        { userAId: userBId, status: 'active' },
-        { userBId, status: 'active' },
+        { userAId },
+        { userBId: userAId },
+        { userAId: userBId },
+        { userBId },
       ],
     },
-  }).catch(() => 0);
+    select: { userAId: true, userBId: true },
+  }).catch(() => null);
 
-  if (activeCount > 0) {
-    return handlePairError(io, userAId, userBId, new Error('User already in active session'));
+  if (!activeSessions) {
+    return handlePairError(io, userAId, userBId, new Error('Failed to check active sessions'));
+  }
+
+  if (activeSessions.length > 0) {
+    const busyIds = new Set<string>();
+    for (const s of activeSessions) {
+      if (s.userAId) busyIds.add(s.userAId);
+      if (s.userBId) busyIds.add(s.userBId);
+    }
+    // Never re-queue a user who already has an active session (avoids infinite 1.5s retry loop)
+    await Promise.all([
+      !busyIds.has(userAId) ? restoreWaitingSocket(getLiveUserSocket(io, userAId), userAId) : Promise.resolve(),
+      !busyIds.has(userBId) ? restoreWaitingSocket(getLiveUserSocket(io, userBId), userBId) : Promise.resolve(),
+    ]);
+    return;
   }
 
   const sessionId = randomUUID();
@@ -911,11 +1049,15 @@ async function pairUsers(io: Server, userAId: string, userBId: string) {
   resetPingFatigue([userAId, userBId]);
 
   try {
-    const socketA = [...io.sockets.sockets.values()].find((s) => (s as CustomSocket).userId === userAId) as CustomSocket;
-    const socketB = [...io.sockets.sockets.values()].find((s) => (s as CustomSocket).userId === userBId) as CustomSocket;
+    const socketA = getLiveUserSocket(io, userAId);
+    const socketB = getLiveUserSocket(io, userBId);
 
     if (socketA) {
-      if (socketA.fallbackTimer) clearTimeout(socketA.fallbackTimer);
+      if (socketA.fallbackTimer) {
+        clearTimeout(socketA.fallbackTimer);
+        socketA.fallbackTimer = undefined;
+      }
+      socketA.lastMatchingUser = null;
       socketA.currentSessionId = session.id;
       socketA.join(`session:${session.id}`);
       socketA.emit('match_found', {
@@ -926,7 +1068,11 @@ async function pairUsers(io: Server, userAId: string, userBId: string) {
       });
     }
     if (socketB) {
-      if (socketB.fallbackTimer) clearTimeout(socketB.fallbackTimer);
+      if (socketB.fallbackTimer) {
+        clearTimeout(socketB.fallbackTimer);
+        socketB.fallbackTimer = undefined;
+      }
+      socketB.lastMatchingUser = null;
       socketB.currentSessionId = session.id;
       socketB.join(`session:${session.id}`);
       socketB.emit('match_found', {
@@ -943,30 +1089,39 @@ async function pairUsers(io: Server, userAId: string, userBId: string) {
 }
 
 async function restoreWaitingSocket(socket: CustomSocket | undefined, uid: string) {
-  if (!socket?.connected) return;
+  if (!socket?.connected || socket.currentSessionId) return;
   // findAllPairs() juftlashda matchingUser'ni null qiladi, shuning uchun filtrlar
   // lastMatchingUser'dan olinadi. Aks holda "faqat ayollar" va daraja oralig'i jimgina
   // yo'qolib, keyingi juftlash filtrsiz bo'lardi.
   const prev = socket.matchingUser ?? socket.lastMatchingUser;
+  // Only restore sockets that originated from the public random queue
+  if (!prev) return;
+
   const prevMeta = {
-    partnerPref: prev?.partnerPref,
-    minLevel: prev?.minLevel,
-    maxLevel: prev?.maxLevel,
-    minPositivePct: prev?.minPositivePct,
-    positivePct: prev?.positivePct,
-    recentPartnerIds: prev?.recentPartnerIds,
-    waitingSince: prev?.waitingSince,
+    partnerPref: prev.partnerPref,
+    minLevel: prev.minLevel,
+    maxLevel: prev.maxLevel,
+    minPositivePct: prev.minPositivePct,
+    positivePct: prev.positivePct,
+    recentPartnerIds: prev.recentPartnerIds,
+    waitingSince: prev.waitingSince,
   };
-  socket.isWaiting = true;
+
   const freshUser = await prisma.user.findUnique({ where: { id: uid } }).catch(() => null);
-  socket.matchingUser = freshUser ? { ...freshUser, ...prevMeta } : null;
+  if (!freshUser || freshUser.isBanned) return;
+  // Abort if socket disconnected, joined a session, was replaced, or cancelled mid-await
+  if (!socket.connected || socket.currentSessionId || userSockets.get(uid) !== socket.id) return;
+  if (!socket.matchingUser && !socket.lastMatchingUser) return;
+
+  socket.isWaiting = true;
+  socket.matchingUser = { ...freshUser, isPremium: isPremiumActive(freshUser), ...prevMeta };
   socket.emit('match_waiting', {});
 }
 
 async function handlePairError(io: Server, userAId: string, userBId: string, err: any) {
   console.error('pairUsers error:', err);
-  const socketA = [...io.sockets.sockets.values()].find((s) => (s as CustomSocket).userId === userAId) as CustomSocket;
-  const socketB = [...io.sockets.sockets.values()].find((s) => (s as CustomSocket).userId === userBId) as CustomSocket;
+  const socketA = getLiveUserSocket(io, userAId);
+  const socketB = getLiveUserSocket(io, userBId);
   await Promise.all([
     restoreWaitingSocket(socketA, userAId),
     restoreWaitingSocket(socketB, userBId),

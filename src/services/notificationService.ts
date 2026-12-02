@@ -152,6 +152,7 @@ export function getLevelLabel(level?: number): string {
     case 3: return 'Intermediate (B1)';
     case 4: return 'Upper-Intermediate (B2)';
     case 5: return 'Advanced (C1)';
+    case 6: return 'Proficient (C2)';
     default: return 'Intermediate (B1)';
   }
 }

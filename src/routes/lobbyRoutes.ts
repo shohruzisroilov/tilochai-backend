@@ -7,16 +7,22 @@ import { prisma } from '../db/prisma.js';
 import {
   emitToUser,
   getLobbySocketState,
+  isUserInSession,
   isUserSocketOnline,
   tryPairWaitingPartner,
 } from '../services/socketService.js';
 import { createFriendRoomCode } from './friendRoutes.js';
 import { getSettingIntSync } from '../services/settingsService.js';
 import { tashkentToday, dateToString } from '../utils/timezone.js';
+import { isPremiumActive } from './authRoutes.js';
+
+const LOBBY_CONNECT_COOLDOWN_MS = 60_000;
+const lobbyConnectCooldowns = new Map<string, number>();
 
 export function hasAvailableDailyQuota(
   user: {
     isPremium?: boolean | null;
+    premiumUntil?: Date | string | null;
     dailyMinutes?: number | null;
     dailyResetAt?: Date | string | null;
     bonusMinutes?: number | null;
@@ -24,7 +30,7 @@ export function hasAvailableDailyQuota(
   dailyLimit: number,
   todayStr: string
 ): boolean {
-  if (user.isPremium || dailyLimit <= 0) return true;
+  if (isPremiumActive(user) || dailyLimit <= 0) return true;
   const resetStr = dateToString(user.dailyResetAt) || '';
   const usedToday = resetStr === todayStr ? (user.dailyMinutes || 0) : 0;
   const bonus = user.bonusMinutes || 0;
@@ -163,6 +169,7 @@ lobbyRoutes.post('/lobby/connect/:targetUserId', writeLimiter, validateParams(ta
       avatarUrl: true,
       level: true,
       isPremium: true,
+      premiumUntil: true,
       dailyMinutes: true,
       dailyResetAt: true,
       bonusMinutes: true,
@@ -175,6 +182,21 @@ lobbyRoutes.post('/lobby/connect/:targetUserId', writeLimiter, validateParams(ta
     return res.status(403).json({ error: 'Daily free limit reached', dailyLimitReached: true });
   }
 
+  if (isUserInSession(targetUserId)) {
+    return res.status(409).json({ error: 'Partner is already in a call', busy: true });
+  }
+
+  const now = Date.now();
+  const cooldownKey = `${userId}:${targetUserId}`;
+  const lastConnectAt = lobbyConnectCooldowns.get(cooldownKey) || 0;
+  if (now - lastConnectAt < LOBBY_CONNECT_COOLDOWN_MS) {
+    const waitSec = Math.max(1, Math.ceil((LOBBY_CONNECT_COOLDOWN_MS - (now - lastConnectAt)) / 1000));
+    return res.status(429).json({
+      error: `Please wait ${waitSec}s before calling again`,
+      waitSec,
+    });
+  }
+
   const paired = await tryPairWaitingPartner(userId, targetUserId);
   if (paired) {
     return res.json({ mode: 'paired' });
@@ -183,6 +205,13 @@ lobbyRoutes.post('/lobby/connect/:targetUserId', writeLimiter, validateParams(ta
   if (!isUserSocketOnline(targetUserId)) {
     return res.status(409).json({ error: 'Partner is offline right now', offline: true });
   }
+
+  if (lobbyConnectCooldowns.size > 500) {
+    for (const [k, ts] of lobbyConnectCooldowns) {
+      if (now - ts >= LOBBY_CONNECT_COOLDOWN_MS) lobbyConnectCooldowns.delete(k);
+    }
+  }
+  lobbyConnectCooldowns.set(cooldownKey, now);
 
   const roomCode = createFriendRoomCode();
   emitToUser(targetUserId, 'friend_call_invite', {
@@ -253,11 +282,11 @@ const eventBody = z.object({
   meta: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
 });
 
-let eventBucketDate = new Date().toISOString().slice(0, 10);
+let eventBucketDate = tashkentToday();
 const funnelCounts = new Map<string, number>();
 
 export function getFunnelEventsToday(): Record<string, number> {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = tashkentToday();
   if (today !== eventBucketDate) {
     eventBucketDate = today;
     funnelCounts.clear();
@@ -269,7 +298,7 @@ export function getFunnelEventsToday(): Record<string, number> {
 lobbyRoutes.post('/events', writeLimiter, validateBody(eventBody), asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const { event, meta } = req.body as z.infer<typeof eventBody>;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = tashkentToday();
   if (today !== eventBucketDate) {
     eventBucketDate = today;
     funnelCounts.clear();

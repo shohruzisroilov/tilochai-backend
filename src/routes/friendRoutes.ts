@@ -5,8 +5,11 @@ import { authenticate } from '../middleware/auth.js';
 import { validateBody, validateParams, asyncHandler } from '../middleware/validate.js';
 import { writeLimiter } from '../middleware/rateLimit.js';
 import { prisma } from '../db/prisma.js';
-import { emitToUser, isUserSocketOnline } from '../services/socketService.js';
-import { deliver, escapeHtml, getBot } from '../services/notificationService.js';
+import { emitToUser, isUserInSession, isUserSocketOnline } from '../services/socketService.js';
+import { deliver, escapeHtml } from '../services/notificationService.js';
+import { hasAvailableDailyQuota } from './lobbyRoutes.js';
+import { getSettingIntSync } from '../services/settingsService.js';
+import { tashkentToday } from '../utils/timezone.js';
 import appConfig from '../config/env.js';
 
 export const FRIEND_MESSAGE_MAX_LEN = 1000;
@@ -325,20 +328,19 @@ friendRoutes.post('/friends/request', writeLimiter, validateBody(requestBody), a
     },
   });
 
-  const bot = getBot();
-  if (bot && partner.telegramId && !partner.botBlocked && partner.remindersEnabled !== false) {
+  if (partner.telegramId && !partner.botBlocked && partner.remindersEnabled !== false) {
     const text =
       `🤝 <b>New friend request!</b>\n\n` +
       `<b>${escapeHtml(myName)}</b> wants to practice English with you again.`;
-    bot.telegram.sendMessage(Number(partner.telegramId), text, {
-      parse_mode: 'HTML',
-      reply_markup: {
-        inline_keyboard: [[
-          { text: '✅ Accept', callback_data: `friend_accept:${friendship.id}` },
-          { text: '✖️ Decline', callback_data: `friend_decline:${friendship.id}` },
-        ]],
-      },
-    }).catch(() => {});
+    deliver(
+      { id: partner.id, telegramId: partner.telegramId },
+      text,
+      {
+        url: buildMiniAppLink('friends'),
+        buttonText: '👋 View request',
+        counts: false,
+      }
+    ).catch(() => {});
   }
 
   return res.status(201).json({ status: 'pending', friendship });
@@ -392,7 +394,7 @@ friendRoutes.post('/friends/:id/respond', writeLimiter, validateParams(idParam),
 }));
 
 // DELETE /friends/:friendUserId — remove friend
-friendRoutes.delete('/friends/:friendUserId', validateParams(friendUserParam), asyncHandler(async (req: Request, res: Response) => {
+friendRoutes.delete('/friends/:friendUserId', writeLimiter, validateParams(friendUserParam), asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const { friendUserId } = req.params as { friendUserId: string };
 
@@ -519,17 +521,43 @@ friendRoutes.post('/friends/:friendUserId/call-invite', writeLimiter, validatePa
   const [friendship, blocked, sender, receiver] = await Promise.all([
     findAcceptedFriendship(userId, friendUserId),
     isBlockedBetween(userId, friendUserId),
-    prisma.user.findUnique({ where: { id: userId }, select: { displayName: true, username: true, avatarUrl: true, level: true } }),
+    prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        displayName: true,
+        username: true,
+        avatarUrl: true,
+        level: true,
+        isPremium: true,
+        premiumUntil: true,
+        dailyMinutes: true,
+        dailyResetAt: true,
+        bonusMinutes: true,
+      },
+    }),
     prisma.user.findUnique({ where: { id: friendUserId }, select: { id: true } }),
   ]);
 
   if (!friendship) return res.status(403).json({ error: 'Not speaking friends yet' });
   if (blocked || !receiver) return res.status(403).json({ error: 'Cannot invite this user' });
+  if (!sender) return res.status(401).json({ error: 'Unauthorized' });
+
+  const dailyLimit = getSettingIntSync('daily_free_minutes');
+  if (!hasAvailableDailyQuota(sender, dailyLimit, tashkentToday())) {
+    return res.status(403).json({ error: 'Daily free limit reached', dailyLimitReached: true });
+  }
 
   if (!isUserSocketOnline(friendUserId)) {
     return res.status(409).json({
       error: 'Friend is offline right now. Send a message instead!',
       offline: true,
+    });
+  }
+
+  if (isUserInSession(friendUserId)) {
+    return res.status(409).json({
+      error: 'Friend is already in a call',
+      busy: true,
     });
   }
 
@@ -566,6 +594,9 @@ friendRoutes.post('/friends/:friendUserId/call-invite', writeLimiter, validatePa
 friendRoutes.post('/friends/:friendUserId/call-decline', writeLimiter, validateParams(friendUserParam), asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const { friendUserId } = req.params as { friendUserId: string };
+
+  const friendship = await findAcceptedFriendship(userId, friendUserId);
+  if (!friendship) return res.status(403).json({ error: 'Not speaking friends yet' });
 
   const me = await prisma.user.findUnique({
     where: { id: userId },

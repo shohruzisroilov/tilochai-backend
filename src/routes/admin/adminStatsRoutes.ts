@@ -1,7 +1,8 @@
 import { Router, Request, Response } from 'express';
 import z from 'zod';
 import { prisma } from '../../db/prisma.js';
-import { getIO } from '../../services/socketService.js';
+import { getIO, clearSessionFromSockets } from '../../services/socketService.js';
+import { bankSessionMinutes } from '../../services/sessionAccounting.js';
 import { deleteRoom } from '../../services/livekitService.js';
 import { getFunnelEventsToday } from '../lobbyRoutes.js';
 import { parsePagination } from './adminAuth.js';
@@ -12,10 +13,14 @@ const router = Router();
 const STATS_CACHE_TTL_MS = 30_000;
 let statsCache: { at: number; data: any } | null = null;
 
+export function invalidateAdminStatsCache(): void {
+  statsCache = null;
+}
+
 router.get('/stats', async (_req: Request, res: Response) => {
   try {
     if (statsCache && Date.now() - statsCache.at < STATS_CACHE_TTL_MS) {
-      res.setHeader('Cache-Control', 'private, max-age=15');
+      res.setHeader('Cache-Control', 'no-store');
       return res.json(statsCache.data);
     }
 
@@ -72,7 +77,7 @@ router.get('/stats', async (_req: Request, res: Response) => {
       prisma.$queryRaw<Array<{ event: string; cnt: number }>>`
         SELECT event, count(*)::int AS cnt
           FROM analytics_events
-         WHERE created_at >= CURRENT_DATE
+         WHERE created_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Tashkent') AT TIME ZONE 'Asia/Tashkent'
          GROUP BY event
       `.catch(() => [] as Array<{ event: string; cnt: number }>),
     ]);
@@ -116,7 +121,7 @@ router.get('/stats', async (_req: Request, res: Response) => {
     };
 
     statsCache = { at: Date.now(), data: payload };
-    res.setHeader('Cache-Control', 'private, max-age=15');
+    res.setHeader('Cache-Control', 'no-store');
     return res.json(payload);
   } catch (err: any) {
     console.error('[AdminStats] /stats error:', err);
@@ -213,6 +218,10 @@ router.post('/sessions/:id/end', validateParams(idParamSchema), async (req: Requ
       data: { status: 'ended', endedAt: new Date() },
     });
 
+    await bankSessionMinutes([id]).catch((err) =>
+      console.warn('[AdminStats] bankSessionMinutes failed:', err)
+    );
+
     const partnerIds = [session.userAId, session.userBId].filter((x): x is string => Boolean(x));
     await prisma.user.updateMany({
       where: { id: { in: partnerIds } },
@@ -227,6 +236,9 @@ router.post('/sessions/:id/end', validateParams(idParamSchema), async (req: Requ
         }
       });
     }
+    clearSessionFromSockets(io, id, [session.userAId, session.userBId]);
+
+    invalidateAdminStatsCache();
 
     if (session.dailyRoomName) {
       deleteRoom(session.dailyRoomName).catch(console.warn);

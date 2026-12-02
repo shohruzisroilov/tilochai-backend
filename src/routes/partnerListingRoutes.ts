@@ -1,6 +1,8 @@
 import { Router, Request, Response } from 'express';
+import z from 'zod';
 import { prisma } from '../db/prisma.js';
 import { authenticate } from '../middleware/auth.js';
+import { validateParams } from '../middleware/validate.js';
 import { writeLimiter } from '../middleware/rateLimit.js';
 import {
   MAX_OPEN_LISTINGS_PER_USER,
@@ -14,6 +16,7 @@ import {
 } from '../services/partnerListingService.js';
 
 export const partnerListingRoutes = Router();
+const listingIdParam = z.object({ id: z.string().uuid() });
 
 /**
  * Every route here is authenticated, the read ones included.
@@ -85,7 +88,7 @@ partnerListingRoutes.get('/', async (req: Request, res: Response) => {
     }
 
     if (search && typeof search === 'string' && search.trim() !== '') {
-      const q = search.trim();
+      const q = search.trim().slice(0, 100);
       where.OR = [
         { title: { contains: q, mode: 'insensitive' } },
         { description: { contains: q, mode: 'insensitive' } },
@@ -200,7 +203,7 @@ partnerListingRoutes.post('/views', writeLimiter, async (req: Request, res: Resp
  * GET /listings/:id
  * Single listing detail. Only the author may read one that is not live.
  */
-partnerListingRoutes.get('/:id', async (req: Request, res: Response) => {
+partnerListingRoutes.get('/:id', validateParams(listingIdParam), async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const userId = req.user?.userId;
@@ -292,7 +295,7 @@ partnerListingRoutes.post('/', writeLimiter, async (req: Request, res: Response)
  * PATCH /listings/:id
  * Edit listing
  */
-partnerListingRoutes.patch('/:id', writeLimiter, async (req: Request, res: Response) => {
+partnerListingRoutes.patch('/:id', writeLimiter, validateParams(listingIdParam), async (req: Request, res: Response) => {
   try {
     const userId = req.user?.userId;
     const { id } = req.params;
@@ -393,7 +396,7 @@ partnerListingRoutes.patch('/:id', writeLimiter, async (req: Request, res: Respo
  * PATCH /listings/:id/toggle-active
  * Toggle active state of listing
  */
-partnerListingRoutes.patch('/:id/toggle-active', writeLimiter, async (req: Request, res: Response) => {
+partnerListingRoutes.patch('/:id/toggle-active', writeLimiter, validateParams(listingIdParam), async (req: Request, res: Response) => {
   try {
     const userId = req.user?.userId;
     const { id } = req.params;
@@ -423,7 +426,7 @@ partnerListingRoutes.patch('/:id/toggle-active', writeLimiter, async (req: Reque
  * DELETE /listings/:id
  * Delete user's own listing
  */
-partnerListingRoutes.delete('/:id', writeLimiter, async (req: Request, res: Response) => {
+partnerListingRoutes.delete('/:id', writeLimiter, validateParams(listingIdParam), async (req: Request, res: Response) => {
   try {
     const userId = req.user?.userId;
     const { id } = req.params;

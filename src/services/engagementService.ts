@@ -50,6 +50,7 @@ async function sendEveningPeak() {
     FROM users u
     WHERE u.telegram_id IS NOT NULL
       AND u.bot_blocked = false
+      AND u.is_banned = false
       AND u.reminders_enabled = true
       AND u.unanswered_pings < ${MAX_UNANSWERED_PINGS}
       AND (u.notif_count_date IS NULL OR u.notif_count_date < (now() AT TIME ZONE ${TZ})::date - interval '2 days')
@@ -62,7 +63,7 @@ async function sendEveningPeak() {
       AND NOT EXISTS (
         SELECT 1 FROM sessions s2
         WHERE (s2.user_a_id = u.id OR s2.user_b_id = u.id)
-          AND (s2.started_at AT TIME ZONE ${TZ})::date = (now() AT TIME ZONE ${TZ})::date
+          AND ((s2.started_at AT TIME ZONE 'UTC') AT TIME ZONE ${TZ})::date = (now() AT TIME ZONE ${TZ})::date
       )
     LIMIT 60
   `;
@@ -110,13 +111,14 @@ const STREAK_TEMPLATES = [
 async function sendStreakReminders(hour: number) {
   const rows = await prisma.$queryRaw<Array<{ id: string; telegram_id: bigint; display_name: string | null; username: string | null; streak: number }>>`
     WITH days AS (
-       SELECT DISTINCT u.id AS user_id, (s.ended_at AT TIME ZONE ${TZ})::date AS d
+       SELECT DISTINCT u.id AS user_id, ((s.ended_at AT TIME ZONE 'UTC') AT TIME ZONE ${TZ})::date AS d
        FROM users u
        JOIN sessions s ON (s.user_a_id = u.id OR s.user_b_id = u.id)
        WHERE s.status = 'ended' AND s.ended_at IS NOT NULL
          AND s.ended_at > now() - interval '60 days'
          AND u.telegram_id IS NOT NULL
          AND u.bot_blocked = false
+         AND u.is_banned = false
          AND u.reminders_enabled = true
          AND u.unanswered_pings < ${MAX_UNANSWERED_PINGS}
          AND (u.last_streak_notified_at IS NULL
@@ -196,6 +198,7 @@ async function sendInactiveNudges() {
      WHERE s.status = 'ended' AND s.ended_at IS NOT NULL
        AND u.telegram_id IS NOT NULL
        AND u.bot_blocked = false
+       AND u.is_banned = false
        AND u.reminders_enabled = true
        AND u.unanswered_pings < ${MAX_UNANSWERED_PINGS}
        AND (u.notif_count_date IS NULL OR u.notif_count_date < (now() AT TIME ZONE ${TZ})::date - interval '3 days')
@@ -305,6 +308,7 @@ async function sendWeeklySummary() {
        AND s.ended_at > now() - interval '7 days'
        AND u.telegram_id IS NOT NULL
        AND u.bot_blocked = false
+       AND u.is_banned = false
        AND u.reminders_enabled = true
        AND u.unanswered_pings < ${MAX_UNANSWERED_PINGS}
        AND (u.notif_count_date IS DISTINCT FROM (now() AT TIME ZONE ${TZ})::date)

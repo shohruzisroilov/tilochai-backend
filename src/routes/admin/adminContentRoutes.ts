@@ -7,6 +7,7 @@ import {
   startGlobalBroadcast,
 } from '../../services/broadcastService.js';
 import { parsePagination } from './adminAuth.js';
+import { invalidateAdminStatsCache } from './adminStatsRoutes.js';
 import { validateBody, validateQuery, validateParams, asyncHandler } from '../../middleware/validate.js';
 
 const router = Router();
@@ -148,7 +149,7 @@ router.get('/reports', validateQuery(reportsQuerySchema), asyncHandler(async (re
   if (status) {
     total = await prisma.report.count({ where: { status } });
     reports = await prisma.$queryRaw<Array<any>>`
-      SELECT r.id, r.reason, r.status, r.created_at, r.session_id,
+      SELECT r.id, r.reason, r.note, r.status, r.created_at, r.session_id,
               rep.display_name AS reporter_name, rep.username AS reporter_username,
               tgt.id AS reported_id, tgt.telegram_id AS reported_telegram_id,
               tgt.display_name AS reported_name, tgt.username AS reported_username,
@@ -164,7 +165,7 @@ router.get('/reports', validateQuery(reportsQuerySchema), asyncHandler(async (re
   } else {
     total = await prisma.report.count();
     reports = await prisma.$queryRaw<Array<any>>`
-      SELECT r.id, r.reason, r.status, r.created_at, r.session_id,
+      SELECT r.id, r.reason, r.note, r.status, r.created_at, r.session_id,
               rep.display_name AS reporter_name, rep.username AS reporter_username,
               tgt.id AS reported_id, tgt.telegram_id AS reported_telegram_id,
               tgt.display_name AS reported_name, tgt.username AS reported_username,
@@ -190,6 +191,7 @@ router.post('/reports/:id/dismiss', validateParams(uuidParamSchema), asyncHandle
   }).catch(() => null);
 
   if (!updated) return res.status(404).json({ error: 'Report not found' });
+  invalidateAdminStatsCache();
   return res.json({ success: true });
 }));
 

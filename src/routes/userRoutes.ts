@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import z from 'zod';
 import { authenticate } from '../middleware/auth.js';
-import { sanitizeUser } from './authRoutes.js';
+import { sanitizeUser, isPremiumActive } from './authRoutes.js';
 import {
   generateReferralCode,
   buildReferralLink,
@@ -203,7 +203,8 @@ router.get('/invite', async (req: Request, res: Response) => {
     const usedToday = resetStr === todayStr ? (user.dailyMinutes || 0) : 0;
     const bonusMinutes = user.bonusMinutes || 0;
     const dailyFreeMinutes = getSettingIntSync('daily_free_minutes');
-    const isUnlimited = Boolean(user.isPremium) || dailyFreeMinutes <= 0;
+    const premiumActive = isPremiumActive(user);
+    const isUnlimited = premiumActive || dailyFreeMinutes <= 0;
     const availableMinutes = isUnlimited
       ? Infinity
       : Math.max(0, dailyFreeMinutes - usedToday) + bonusMinutes;
@@ -236,7 +237,7 @@ router.get('/invite', async (req: Request, res: Response) => {
       dailyFreeMinutes,
       minutesPerReferral: MINUTES_PER_REFERRAL,
       daysPerReferral: DAYS_PER_REFERRAL,
-      isPremium: user.isPremium || false,
+      isPremium: premiumActive,
       premiumUntil: user.premiumUntil || null,
     });
   } catch (err: any) {
@@ -245,11 +246,20 @@ router.get('/invite', async (req: Request, res: Response) => {
   }
 });
 
-const VALID_DATA_IMAGE_RE = /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/;
+const VALID_DATA_IMAGE_RE = /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 const MAX_SAVED_QUESTIONS_PER_USER = 200;
 
-function isValidAvatarUrl(val: string): boolean {
-  if (val.startsWith('https://') && val.length <= 500) return true;
+export function isValidAvatarUrl(val: string): boolean {
+  if (typeof val !== 'string' || !val) return false;
+  if (val.startsWith('https://')) {
+    if (val.length > 500) return false;
+    try {
+      const parsed = new URL(val);
+      return parsed.protocol === 'https:' && parsed.hostname.length > 0;
+    } catch {
+      return false;
+    }
+  }
   if (val.length <= 180_000 && VALID_DATA_IMAGE_RE.test(val)) return true;
   return false;
 }
@@ -263,7 +273,7 @@ const updateMeSchema = z.object({
   avatarUrl: z.string().max(180_000).nullable().optional(),
 });
 
-router.put('/me', validateBody(updateMeSchema), async (req: Request, res: Response) => {
+router.put('/me', writeLimiter, validateBody(updateMeSchema), async (req: Request, res: Response) => {
   try {
     const userId = req.user!.userId;
     const body = req.body as any;
@@ -293,6 +303,22 @@ router.put('/me', validateBody(updateMeSchema), async (req: Request, res: Respon
       return res.status(400).json({ error: errors.join('; ') });
     }
 
+    // Also enforce nativeLang !== learningLang when only one language is updated.
+    if ((nativeLang && !learningLang) || (!nativeLang && learningLang)) {
+      const existing = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { nativeLang: true, learningLang: true },
+      });
+      if (!existing) {
+        return res.status(404).json({ error: 'User not found' });
+      }
+      const nextNative = nativeLang ?? existing.nativeLang;
+      const nextLearning = learningLang ?? existing.learningLang;
+      if (nextNative === nextLearning) {
+        return res.status(400).json({ error: 'nativeLang and learningLang must be different' });
+      }
+    }
+
     const updateData: any = {
       hasOnboarded: true,
     };
@@ -320,7 +346,7 @@ const updateNotificationsSchema = z.object({
   remindersEnabled: z.boolean().optional(),
 });
 
-router.put('/me/notifications', validateBody(updateNotificationsSchema), async (req: Request, res: Response) => {
+router.put('/me/notifications', writeLimiter, validateBody(updateNotificationsSchema), async (req: Request, res: Response) => {
   try {
     const userId = req.user!.userId;
     const { matchPingsEnabled, remindersEnabled } = req.body as any;
@@ -479,16 +505,24 @@ router.post('/saved-questions', writeLimiter, validateBody(saveQuestionSchema), 
   }
 });
 
+const deleteSavedQuestionSchema = z.object({
+  part: z.coerce.number().int().min(1).max(3),
+  topicId: z.string().trim().min(1).max(80),
+  index: z.coerce.number().int().min(0).max(500).optional().default(0),
+});
+
 router.delete('/saved-questions', writeLimiter, async (req: Request, res: Response) => {
   try {
     const userId = req.user!.userId;
-    const part = Number(req.query.part ?? req.body?.part);
-    const topicId = String(req.query.topicId ?? req.body?.topicId ?? '').trim();
-    const index = Number(req.query.index ?? req.body?.index ?? 0);
-
-    if (!Number.isInteger(part) || part < 1 || part > 3 || !topicId || !Number.isInteger(index) || index < 0) {
-      return res.status(400).json({ error: 'Invalid question identifier' });
+    const parsed = deleteSavedQuestionSchema.safeParse({
+      part: req.query.part ?? req.body?.part,
+      topicId: req.query.topicId ?? req.body?.topicId,
+      index: req.query.index ?? req.body?.index,
+    });
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid question identifier', details: parsed.error.errors });
     }
+    const { part, topicId, index } = parsed.data;
 
     await prisma.savedQuestion.deleteMany({
       where: {

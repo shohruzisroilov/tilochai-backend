@@ -2,6 +2,8 @@ import { Telegraf, Markup } from 'telegraf';
 import { message } from 'telegraf/filters';
 import { prisma } from './db/prisma.js';
 import { getLeaderboard } from './services/leaderboardService.js';
+import { emitToUser, isUserSocketOnline } from './services/socketService.js';
+import { deliver } from './services/notificationService.js';
 import {
   savePendingReferral,
   buildReferralLink,
@@ -154,7 +156,7 @@ export function createBot(): Telegraf | null {
   bot.telegram.setMyCommands(COMMANDS).catch(console.warn);
   bot.telegram.setMyCommands(COMMANDS, { language_code: 'en' }).catch(console.warn);
 
-  bot.telegram.setMyName('Tiloch - Speaking Practice').catch((err) => console.warn('[bot] setMyName:', err?.message || err));
+  bot.telegram.setMyName('Tiloch — Speaking Practice').catch((err) => console.warn('[bot] setMyName:', err?.message || err));
 
   bot.telegram.setMyDescription(DESCRIPTION).catch(console.warn);
   bot.telegram.setMyDescription(DESCRIPTION, 'en').catch(console.warn);
@@ -218,22 +220,22 @@ export function createBot(): Telegraf | null {
     ctx.replyWithHTML(
       WELCOME_TEXT,
       buildStartKeyboard(openUrl)
-    );
+    ).catch(() => {});
   });
 
   bot.command('top', async (ctx) => {
     try {
       const data = await getLeaderboard();
       const text = buildLeaderboardMessage(data);
-      ctx.replyWithHTML(
+      await ctx.replyWithHTML(
         text,
         MINI_APP_URL
           ? Markup.inlineKeyboard([[Markup.button.webApp(START_BUTTON, MINI_APP_URL)]])
           : {}
-      );
+      ).catch(() => {});
     } catch (err) {
       console.error('Error building leaderboard:', err);
-      ctx.reply('Sorry, this is not working right now. Please try again later.');
+      await ctx.reply('Sorry, this is not working right now. Please try again later.').catch(() => {});
     }
   });
 
@@ -258,33 +260,33 @@ export function createBot(): Telegraf | null {
 
       const link = code ? await buildReferralLink(code) : null;
       const text = buildInviteMessage(link);
-      ctx.replyWithHTML(
+      await ctx.replyWithHTML(
         text,
         MINI_APP_URL
           ? Markup.inlineKeyboard([[Markup.button.webApp(START_BUTTON, MINI_APP_URL)]])
           : {}
-      );
+      ).catch(() => {});
     } catch (err) {
       console.error('Error building invite contest:', err);
-      ctx.reply('Something went wrong. Please try again.');
+      await ctx.reply('Something went wrong. Please try again.').catch(() => {});
     }
   }
 
   bot.command('invite', sendInviteReply);
 
   bot.action('open_invite', async (ctx) => {
-    await ctx.answerCbQuery();
+    await ctx.answerCbQuery().catch(() => {});
     return sendInviteReply(ctx);
   });
 
   bot.action('how_it_works', async (ctx) => {
-    await ctx.answerCbQuery();
+    await ctx.answerCbQuery().catch(() => {});
     return ctx.replyWithHTML(
       HOW_IT_WORKS_TEXT,
       MINI_APP_URL
         ? Markup.inlineKeyboard([[Markup.button.webApp(START_BUTTON, MINI_APP_URL)]])
         : {}
-    );
+    ).catch(() => {});
   });
 
   bot.command('mute', async (ctx) => {
@@ -295,7 +297,7 @@ export function createBot(): Telegraf | null {
         data: { remindersEnabled: false, matchPingsEnabled: false },
       }).catch(console.error);
     }
-    await ctx.reply('🔕 Reminders are off. Send /unmute to turn them on again.');
+    await ctx.reply('🔕 Reminders are off. Send /unmute to turn them on again.').catch(() => {});
   });
 
   bot.command('unmute', async (ctx) => {
@@ -306,11 +308,11 @@ export function createBot(): Telegraf | null {
         data: { remindersEnabled: true, matchPingsEnabled: true },
       }).catch(console.error);
     }
-    await ctx.reply('🔔 Reminders are on!');
+    await ctx.reply('🔔 Reminders are on!').catch(() => {});
   });
 
   bot.action('mute_notifications', async (ctx) => {
-    await ctx.answerCbQuery('Reminders are off');
+    await ctx.answerCbQuery('Reminders are off').catch(() => {});
     const telegramId = ctx.from?.id;
     if (telegramId) {
       await prisma.user.updateMany({
@@ -325,16 +327,16 @@ export function createBot(): Telegraf | null {
         ],
       });
     } catch {}
-    await ctx.reply('🔕 Reminders are off. Send /unmute to turn them on again.');
+    await ctx.reply('🔕 Reminders are off. Send /unmute to turn them on again.').catch(() => {});
   });
 
   bot.action('unmute_notifications', async (ctx) => {
-    await ctx.answerCbQuery('Reminders are on');
+    await ctx.answerCbQuery('Reminders are on').catch(() => {});
     const telegramId = ctx.from?.id;
     if (telegramId) {
       await prisma.user.updateMany({
         where: { telegramId: BigInt(telegramId) },
-        data: { remindersEnabled: true },
+        data: { remindersEnabled: true, matchPingsEnabled: true },
       }).catch(console.error);
     }
     try {
@@ -344,7 +346,7 @@ export function createBot(): Telegraf | null {
         ],
       });
     } catch {}
-    await ctx.reply('🔔 Reminders are on!');
+    await ctx.reply('🔔 Reminders are on!').catch(() => {});
   });
 
   bot.action(/^friend_(accept|decline):([0-9a-f-]{36})$/i, async (ctx) => {
@@ -354,7 +356,7 @@ export function createBot(): Telegraf | null {
     const telegramId = ctx.from?.id;
 
     if (!telegramId) {
-      await ctx.answerCbQuery('Please open the app.');
+      await ctx.answerCbQuery('Please open the app.').catch(() => {});
       return;
     }
 
@@ -365,11 +367,11 @@ export function createBot(): Telegraf | null {
     const friendship = await prisma.friendship.findUnique({ where: { id: friendshipId } });
 
     if (!user || !friendship || friendship.addresseeId !== user.id) {
-      await ctx.answerCbQuery('Request not found.');
+      await ctx.answerCbQuery('Request not found.').catch(() => {});
       return;
     }
     if (friendship.status !== 'pending') {
-      await ctx.answerCbQuery(friendship.status === 'accepted' ? 'You are already friends!' : 'This request is already closed.');
+      await ctx.answerCbQuery(friendship.status === 'accepted' ? 'You are already friends!' : 'This request is already closed.').catch(() => {});
       try { await ctx.editMessageReplyMarkup({ inline_keyboard: [] }); } catch {}
       return;
     }
@@ -380,7 +382,36 @@ export function createBot(): Telegraf | null {
       data: { status: nextStatus },
     });
 
-    await ctx.answerCbQuery(action === 'accept' ? 'Friend added!' : 'Declined');
+    if (action === 'accept') {
+      const myName = user.displayName || user.username || 'Your partner';
+      emitToUser(friendship.requesterId, 'friend_accepted', {
+        friendshipId: friendship.id,
+        userId: user.id,
+        displayName: myName,
+      });
+
+      const requester = await prisma.user.findUnique({
+        where: { id: friendship.requesterId },
+        select: { id: true, telegramId: true, botBlocked: true, remindersEnabled: true },
+      }).catch(() => null);
+
+      if (requester?.telegramId && !requester.botBlocked && requester.remindersEnabled !== false && !isUserSocketOnline(requester.id)) {
+        const friendUrl = MINI_APP_URL
+          ? `${MINI_APP_URL}${MINI_APP_URL.includes('?') ? '&' : '?'}startapp=${encodeURIComponent(`friend_${user.id}`)}`
+          : undefined;
+        deliver(
+          { id: requester.id, telegramId: requester.telegramId },
+          `🤝 <b>${escapeHtml(myName)}</b> accepted your friend request!`,
+          {
+            url: friendUrl,
+            buttonText: '💬 Say hi',
+            counts: false,
+          }
+        ).catch(() => {});
+      }
+    }
+
+    await ctx.answerCbQuery(action === 'accept' ? 'Friend added!' : 'Declined').catch(() => {});
     try {
       await ctx.editMessageText(
         action === 'accept'
@@ -389,7 +420,7 @@ export function createBot(): Telegraf | null {
         {
           parse_mode: 'HTML',
           reply_markup: action === 'accept' && MINI_APP_URL
-            ? { inline_keyboard: [[{ text: '💬 Open chats', web_app: { url: `${MINI_APP_URL}${MINI_APP_URL.includes('?') ? '&' : '?'}startapp=friend_${friendship.requesterId}` } }]] }
+            ? { inline_keyboard: [[{ text: '💬 Open friends', web_app: { url: `${MINI_APP_URL}${MINI_APP_URL.includes('?') ? '&' : '?'}startapp=friend_${friendship.requesterId}` } }]] }
             : { inline_keyboard: [] },
         }
       );
@@ -406,7 +437,7 @@ export function createBot(): Telegraf | null {
       `/mute — Turn off reminders\n` +
       `/unmute — Turn on reminders`,
       buildStartKeyboard(MINI_APP_URL || '')
-    );
+    ).catch(() => {});
   });
 
   // Friendly fallback when a user sends plain text instead of tapping a button
@@ -416,7 +447,7 @@ export function createBot(): Telegraf | null {
     await ctx.replyWithHTML(
       `Ready to speak English with a real person?\n\nTap <b>${START_BUTTON}</b> below.`,
       buildStartKeyboard(MINI_APP_URL || '')
-    );
+    ).catch(() => {});
   });
 
   return bot;

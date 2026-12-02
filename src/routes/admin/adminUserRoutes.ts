@@ -1,13 +1,33 @@
 import { Router, Request, Response } from 'express';
+import { Prisma } from '@prisma/client';
 import z from 'zod';
 import { prisma } from '../../db/prisma.js';
 import { invalidateBanCache } from '../../services/banCache.js';
 import { getIO } from '../../services/socketService.js';
 import { deleteRoom } from '../../services/livekitService.js';
 import { parsePagination } from './adminAuth.js';
+import { invalidateAdminStatsCache } from './adminStatsRoutes.js';
 import { validateBody, validateQuery, validateParams, asyncHandler } from '../../middleware/validate.js';
 
 const router = Router();
+
+const SAFE_USER_SELECT = {
+  id: true,
+  telegramId: true,
+  username: true,
+  displayName: true,
+  isPremium: true,
+  premiumUntil: true,
+  dailyMinutes: true,
+  dailyResetAt: true,
+  isOnline: true,
+  botBlocked: true,
+  isBanned: true,
+} as const;
+
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, '\\$&');
+}
 
 const getUsersQuerySchema = z.object({
   q: z.string().optional(),
@@ -24,11 +44,20 @@ router.get('/users', validateQuery(getUsersQuerySchema), asyncHandler(async (req
   const { limit: parsedLimit, offset } = parsePagination(query);
 
   const isOnlyBlocked = filter === 'blocked';
+  const likeRaw = `%${escapeLike(rawQ)}%`;
+  const likeQ = `%${escapeLike(q)}%`;
+
+  const whereClause = rawQ
+    ? isOnlyBlocked
+      ? Prisma.sql`WHERE (username ILIKE ${likeQ} ESCAPE '\\' OR display_name ILIKE ${likeRaw} ESCAPE '\\' OR display_name ILIKE ${likeQ} ESCAPE '\\' OR telegram_id::text ILIKE ${likeQ} ESCAPE '\\' OR id::text ILIKE ${likeQ} ESCAPE '\\') AND bot_blocked = true`
+      : Prisma.sql`WHERE (username ILIKE ${likeQ} ESCAPE '\\' OR display_name ILIKE ${likeRaw} ESCAPE '\\' OR display_name ILIKE ${likeQ} ESCAPE '\\' OR telegram_id::text ILIKE ${likeQ} ESCAPE '\\' OR id::text ILIKE ${likeQ} ESCAPE '\\')`
+    : isOnlyBlocked
+      ? Prisma.sql`WHERE bot_blocked = true`
+      : Prisma.empty;
 
   const countResult = await prisma.$queryRaw<Array<{ count: bigint }>>`
     SELECT COUNT(*)::bigint AS count FROM users
-    WHERE (username ILIKE ${'%' + q + '%'} OR display_name ILIKE ${'%' + rawQ + '%'} OR display_name ILIKE ${'%' + q + '%'} OR telegram_id::text ILIKE ${'%' + q + '%'} OR id::text ILIKE ${'%' + q + '%'})
-      AND (${!isOnlyBlocked} OR bot_blocked = true)
+    ${whereClause}
   `;
   const total = Number(countResult[0]?.count || 0);
 
@@ -36,8 +65,7 @@ router.get('/users', validateQuery(getUsersQuerySchema), asyncHandler(async (req
     SELECT id, telegram_id, username, display_name, native_lang, learning_lang, level, is_premium, premium_until,
            daily_minutes, daily_reset_at, created_at, is_online, bot_blocked, is_banned
     FROM users
-    WHERE (username ILIKE ${'%' + q + '%'} OR display_name ILIKE ${'%' + rawQ + '%'} OR display_name ILIKE ${'%' + q + '%'} OR telegram_id::text ILIKE ${'%' + q + '%'} OR id::text ILIKE ${'%' + q + '%'})
-      AND (${!isOnlyBlocked} OR bot_blocked = true)
+    ${whereClause}
     ORDER BY created_at DESC
     LIMIT ${parsedLimit} OFFSET ${offset}
   `;
@@ -61,6 +89,7 @@ router.post('/reset-limit', validateBody(tgIdBodySchema), asyncHandler(async (re
   const updated = await prisma.user.update({
     where: { telegramId: tgIdBig },
     data: { dailyMinutes: 0, dailyResetAt: new Date() },
+    select: SAFE_USER_SELECT,
   }).catch(() => null);
 
   if (!updated) return res.status(404).json({ error: 'User not found' });
@@ -70,7 +99,9 @@ router.post('/reset-limit', validateBody(tgIdBodySchema), asyncHandler(async (re
 const premiumBodySchema = z.object({
   telegram_id: tgIdValueSchema.optional(),
   user_id: z.string().uuid().optional(),
-  months: z.coerce.number().optional().default(1),
+  months: z.coerce.number().int().optional().default(1),
+}).refine((d) => Boolean(d.telegram_id || d.user_id), {
+  message: 'telegram_id or user_id is required',
 });
 
 router.post('/premium', validateBody(premiumBodySchema), asyncHandler(async (req: Request, res: Response) => {
@@ -108,6 +139,7 @@ router.post('/revoke', validateBody(tgIdBodySchema), asyncHandler(async (req: Re
   const updated = await prisma.user.update({
     where: { telegramId: tgIdBig },
     data: { isPremium: false, premiumUntil: null },
+    select: SAFE_USER_SELECT,
   }).catch(() => null);
 
   if (!updated) return res.status(404).json({ error: 'User not found' });
@@ -121,6 +153,7 @@ router.post('/users/ban', validateBody(tgIdBodySchema), asyncHandler(async (req:
   const user = await prisma.user.update({
     where: { telegramId: tgIdBig },
     data: { isBanned: true, isOnline: false },
+    select: SAFE_USER_SELECT,
   }).catch(() => null);
 
   if (!user) return res.status(404).json({ error: 'User not found' });
@@ -128,6 +161,7 @@ router.post('/users/ban', validateBody(tgIdBodySchema), asyncHandler(async (req:
   // authMiddleware answers from a 30s cache; drop the entry so the ban lands on the
   // banned account's very next request rather than up to half a minute later.
   invalidateBanCache(user.id);
+  invalidateAdminStatsCache();
 
   await prisma.report.updateMany({
     where: { reportedId: user.id, status: 'open' },
@@ -154,11 +188,13 @@ router.post('/users/unban', validateBody(tgIdBodySchema), asyncHandler(async (re
   const user = await prisma.user.update({
     where: { telegramId: tgIdBig },
     data: { isBanned: false },
+    select: SAFE_USER_SELECT,
   }).catch(() => null);
 
   if (!user) return res.status(404).json({ error: 'User not found' });
 
   invalidateBanCache(user.id);
+  invalidateAdminStatsCache();
 
   return res.json({ success: true, user });
 }));
@@ -173,6 +209,7 @@ router.delete('/users/:telegramId', validateParams(deleteUserParamsSchema), asyn
 
   const user = await prisma.user.findUnique({
     where: { telegramId: tgIdBig },
+    select: SAFE_USER_SELECT,
   });
   if (!user) return res.status(404).json({ error: 'User not found' });
 
@@ -228,6 +265,8 @@ router.delete('/users/:telegramId', validateParams(deleteUserParamsSchema), asyn
     where: { id: user.id },
   });
 
+  invalidateAdminStatsCache();
+
   return res.json({ success: true, message: 'User deleted permanently', user });
 }));
 
@@ -257,7 +296,10 @@ router.post('/cleanup-blocked', async (_req: Request, res: Response) => {
       }
     }
 
-    await prisma.$queryRaw`UPDATE users SET referred_by = NULL WHERE referred_by::text = ANY(${ids})`;
+    await prisma.user.updateMany({
+      where: { referredBy: { in: ids } },
+      data: { referredBy: null },
+    });
 
     await prisma.pendingReferral.deleteMany({
       where: { telegramId: { in: tgIds } },
@@ -267,6 +309,8 @@ router.post('/cleanup-blocked', async (_req: Request, res: Response) => {
       where: { id: { in: ids } },
     });
 
+    invalidateAdminStatsCache();
+
     return res.json({
       success: true,
       count: deleted.count,
@@ -274,7 +318,7 @@ router.post('/cleanup-blocked', async (_req: Request, res: Response) => {
     });
   } catch (err: any) {
     console.error('Error cleaning up blocked users:', err);
-    return res.status(500).json({ error: 'Failed to cleanup blocked users: ' + (err?.message || '') });
+    return res.status(500).json({ error: 'Failed to cleanup blocked users' });
   }
 });
 

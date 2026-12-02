@@ -5,8 +5,11 @@ const MIN_RATINGS = 3;
 
 type LeaderboardScope = 'today' | 'weekly' | 'monthly' | 'all' | 'friends';
 
+const TASHKENT_MIDNIGHT_UTC =
+  "((date_trunc('day', now() AT TIME ZONE 'Asia/Tashkent')) AT TIME ZONE 'Asia/Tashkent') AT TIME ZONE 'UTC'";
+
 function scopeTimeClause(column: string, scope: LeaderboardScope): string {
-  if (scope === 'today') return `AND ${column} >= CURRENT_DATE`;
+  if (scope === 'today') return `AND ${column} >= ${TASHKENT_MIDNIGHT_UTC}`;
   if (scope === 'monthly') return `AND ${column} > now() - interval '30 days'`;
   if (scope === 'all') return '';
   return `AND ${column} > now() - interval '7 days'`;
@@ -59,14 +62,7 @@ export async function getMostActive({
   limit?: number;
 } = {}): Promise<MostActiveUser[]> {
   const params: any[] = [limit];
-  const timeClause =
-    scope === 'today'
-      ? `AND s.ended_at >= CURRENT_DATE`
-      : scope === 'monthly'
-      ? `AND s.ended_at > now() - interval '30 days'`
-      : scope === 'all'
-      ? ''
-      : `AND s.ended_at > now() - interval '7 days'`;
+  const timeClause = scopeTimeClause('s.ended_at', scope);
   let friendFilter = '';
   if (scope === 'friends' && userId) {
     params.push(userId);
@@ -93,6 +89,7 @@ export async function getMostActive({
       AND s.started_at IS NOT NULL
       ${timeClause}
      WHERE u.telegram_id IS NOT NULL
+       AND u.is_banned = false
        ${friendFilter}
      GROUP BY u.id
      HAVING COUNT(DISTINCT s.id) > 0
@@ -143,6 +140,7 @@ export async function getTopRated({
      FROM users u
      JOIN ratings r ON r.rated_id = u.id ${timeClause}
      WHERE u.telegram_id IS NOT NULL
+       AND u.is_banned = false
        ${friendFilter}
      GROUP BY u.id
      HAVING COUNT(r.id) >= $2
@@ -164,14 +162,7 @@ export async function getMyActiveRank(
   userId: string,
 ): Promise<{ rank: number; total_minutes: number } | null> {
   if (scope === 'friends') return null;
-  const timeClause =
-    scope === 'today'
-      ? `AND s.ended_at >= CURRENT_DATE`
-      : scope === 'monthly'
-      ? `AND s.ended_at > now() - interval '30 days'`
-      : scope === 'all'
-      ? ''
-      : `AND s.ended_at > now() - interval '7 days'`;
+  const timeClause = scopeTimeClause('s.ended_at', scope);
   const rows = await prisma.$queryRawUnsafe<Array<{ rank: number; total_minutes: number }>>(
     `
     WITH totals AS (
@@ -187,6 +178,7 @@ export async function getMyActiveRank(
          AND s.started_at IS NOT NULL
          ${timeClause}
        WHERE u.telegram_id IS NOT NULL
+         AND u.is_banned = false
        GROUP BY u.id
     ),
     ranked AS (
@@ -235,6 +227,7 @@ export async function getMyRatedRank(
         FROM users u
         JOIN ratings r ON r.rated_id = u.id ${timeClause}
        WHERE u.telegram_id IS NOT NULL
+         AND u.is_banned = false
        GROUP BY u.id
       HAVING COUNT(r.id) >= $2
     ),

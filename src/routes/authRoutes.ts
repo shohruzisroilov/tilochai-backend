@@ -12,21 +12,30 @@ import { tashkentToday, dateToString } from '../utils/timezone.js';
 
 export { dateToString as getDailyResetDateString } from '../utils/timezone.js';
 
+export function isPremiumActive(user: {
+  isPremium?: boolean | null;
+  is_premium?: boolean | null;
+  premiumUntil?: Date | string | null;
+  premium_until?: Date | string | null;
+}): boolean {
+  const rawUntil = user.premiumUntil ?? user.premium_until;
+  const untilDate = rawUntil ? new Date(rawUntil) : null;
+  if (untilDate && !Number.isNaN(untilDate.getTime())) {
+    return untilDate > new Date();
+  }
+  return Boolean(user.isPremium ?? user.is_premium);
+}
+
 export function sanitizeUser(user: any) {
   const todayStr = tashkentToday();
   const resetStr = dateToString(user.dailyResetAt || user.daily_reset_at);
 
-  const now = new Date();
   const rawUntil = user.premiumUntil || user.premium_until;
   const untilDate = rawUntil ? new Date(rawUntil) : null;
-
-  let isPremiumActive = Boolean(user.isPremium || user.is_premium);
-  if (untilDate) {
-    isPremiumActive = untilDate > now;
-  }
+  const premiumActive = isPremiumActive(user);
 
   const DAILY_FREE_MINUTES = getSettingIntSync('daily_free_minutes');
-  const isUnlimited = isPremiumActive || DAILY_FREE_MINUTES <= 0;
+  const isUnlimited = premiumActive || DAILY_FREE_MINUTES <= 0;
   const usedToday = resetStr === todayStr ? (user.dailyMinutes || user.daily_minutes || 0) : 0;
   const bonusMinutes = (user as any).bonusMinutes || (user as any).bonus_minutes || 0;
   const availableMinutes = Math.max(0, DAILY_FREE_MINUTES - usedToday) + bonusMinutes;
@@ -43,7 +52,7 @@ export function sanitizeUser(user: any) {
     gender: user.gender || null,
     bio: user.bio || null,
     isOnline: user.isOnline ?? user.is_online ?? false,
-    isPremium: isPremiumActive,
+    isPremium: premiumActive,
     dailyMinutes: usedToday,
     dailyLimit: DAILY_FREE_MINUTES,
     bonusMinutes,
@@ -131,14 +140,9 @@ router.post('/telegram', validateBody(telegramAuthSchema), async (req: Request, 
     const displayNameVal = (displayName || telegramUser.username || 'Anonymous').slice(0, 100);
     const avatarUrlVal = telegramUser.photo_url ?? null;
 
-    let existingUser = null;
-    try {
-      existingUser = await prisma.user.findUnique({
-        where: { telegramId: tgIdBig },
-      });
-    } catch (dbErr: any) {
-      console.error('[Auth] prisma.user.findUnique failed:', dbErr?.message);
-    }
+    const existingUser = await prisma.user.findUnique({
+      where: { telegramId: tgIdBig },
+    });
 
     let user: any;
     let isInserted = false;

@@ -94,8 +94,19 @@ app.use(express.urlencoded({ extended: true, limit: '256kb' }));
 app.use(globalLimiter);
 app.use(compress);
 
-app.get('/health', (_req: Request, res: Response) => {
-  return res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '1.0.1' });
+app.get('/health', async (_req: Request, res: Response) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    return res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '1.0.1' });
+  } catch (err: any) {
+    logger.error({ err: err?.message }, 'Health check DB ping failed');
+    return res.status(503).json({
+      status: 'error',
+      timestamp: new Date().toISOString(),
+      version: '1.0.1',
+      error: 'Database unreachable',
+    });
+  }
 });
 
 /**
@@ -128,9 +139,9 @@ app.use('/auth', authIpLimiter, authLimiter, authRoutes);
 app.use('/admin', adminLimiter, adminRoutes);
 // Ochiq (tokensiz) marshrutlar userRoutes'dan oldin: u keyingi hamma narsadan token talab qiladi.
 app.use(publicRoutes);
+app.use(reviewRoutes);
 app.use(userRoutes);
 app.use(sessionRoutes);
-app.use(reviewRoutes);
 app.use(leaderboardRoutes);
 app.use('/listings', partnerListingRoutes);
 app.use(friendRoutes);
@@ -166,40 +177,53 @@ app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
 const server = http.createServer(app);
 initSocketIO(server);
 
-server.listen(PORT, '0.0.0.0', () => {
-  logger.info(`🚀 Express backend running on http://0.0.0.0:${PORT}`);
-  ensureDbSchema()
+let bot: ReturnType<typeof createBot> = null;
+
+async function startServer() {
+  try {
+    await ensureDbSchema();
     // Warm the settings cache before serving traffic, so the first requests read
     // real values instead of the hardcoded defaults in getSettingIntSync.
-    .then(() => primeSettingsCache())
-    .catch((err: any) => logger.error(`DB schema check failed: ${err.message}`));
-});
+    await primeSettingsCache();
+  } catch (err: any) {
+    logger.error(`DB schema check failed: ${err.message}`);
+  }
 
-// Bot'dan mustaqil: bot tokeni bo'lmasa ham Premium muddati tugashi kerak.
-startPremiumExpiryScheduler();
+  server.listen(PORT, '0.0.0.0', () => {
+    logger.info(`🚀 Express backend running on http://0.0.0.0:${PORT}`);
+  });
 
-const bot = createBot();
-if (bot) {
-  setBotInstance(bot);
-  startEngagementScheduler();
+  // Bot'dan mustaqil: bot tokeni bo'lmasa ham Premium muddati tugashi kerak.
+  startPremiumExpiryScheduler();
 
-  bot
-    .launch()
-    .then(() => logger.info('Telegram bot started'))
-    .catch((err: any) => {
-      if (err?.response?.error_code === 409) {
-        logger.warn('Bot 409 Conflict — retrying in 5s...');
-        setTimeout(() => {
-          bot
-            .launch()
-            .then(() => logger.info('Telegram bot restarted'))
-            .catch((e: any) => logger.error(`Bot retry failed: ${e.message}`));
-        }, 5000);
-      } else {
-        logger.error(`Bot error: ${err.message}`);
-      }
-    });
+  bot = createBot();
+  if (bot) {
+    setBotInstance(bot);
+    startEngagementScheduler();
+
+    bot
+      .launch()
+      .then(() => logger.info('Telegram bot started'))
+      .catch((err: any) => {
+        if (err?.response?.error_code === 409) {
+          logger.warn('Bot 409 Conflict — retrying in 5s...');
+          setTimeout(() => {
+            bot
+              ?.launch()
+              .then(() => logger.info('Telegram bot restarted'))
+              .catch((e: any) => logger.error(`Bot retry failed: ${e.message}`));
+          }, 5000);
+        } else {
+          logger.error(`Bot error: ${err.message}`);
+        }
+      });
+  }
 }
+
+startServer().catch((err: any) => {
+  logger.error({ err }, 'Fatal startup error');
+  process.exit(1);
+});
 
 let shuttingDown = false;
 

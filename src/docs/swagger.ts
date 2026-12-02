@@ -1,16 +1,16 @@
 export const swaggerDocument = {
   openapi: '3.0.3',
   info: {
-    title: 'Suhbatdosh Backend API Documentation',
+    title: 'Tiloch Backend API Documentation',
     version: '1.0.0',
-    description: 'API documentation for Suhbatdosh Telegram Mini App & Admin Dashboard',
+    description: 'API documentation for Tiloch Telegram Mini App & Admin Dashboard',
     contact: {
-      name: 'Suhbatdosh Support',
+      name: 'Tiloch Support',
     },
   },
   servers: [
     {
-      url: 'https://suhbatdosh.shohruzisroilov.uz',
+      url: 'https://tiloch.shohruzisroilov.uz',
       description: 'Production API Server',
     },
     {
@@ -24,7 +24,7 @@ export const swaggerDocument = {
         type: 'http',
         scheme: 'bearer',
         bearerFormat: 'JWT',
-        description: 'Enter JWT token generated from /auth/telegram or /auth/mock',
+        description: 'Enter JWT token generated from /auth/telegram',
       },
       AdminSecret: {
         type: 'apiKey',
@@ -58,7 +58,7 @@ export const swaggerDocument = {
                 type: 'object',
                 properties: {
                   initData: { type: 'string' },
-                  referrerCode: { type: 'string' },
+                  startParam: { type: 'string', nullable: true },
                 },
                 required: ['initData'],
               },
@@ -67,32 +67,7 @@ export const swaggerDocument = {
         },
         responses: {
           '200': { description: 'Authentication successful' },
-          '400': { description: 'Invalid telegram initData' },
-        },
-      },
-    },
-    '/auth/mock': {
-      post: {
-        summary: 'Mock Auth for Development',
-        tags: ['Auth'],
-        requestBody: {
-          required: true,
-          content: {
-            'application/json': {
-              schema: {
-                type: 'object',
-                properties: {
-                  telegram_id: { type: 'number' },
-                  display_name: { type: 'string' },
-                  username: { type: 'string' },
-                },
-                required: ['telegram_id'],
-              },
-            },
-          },
-        },
-        responses: {
-          '200': { description: 'Mock authentication successful' },
+          '401': { description: 'Invalid or expired telegram initData' },
         },
       },
     },
@@ -117,12 +92,12 @@ export const swaggerDocument = {
               schema: {
                 type: 'object',
                 properties: {
-                  displayName: { type: 'string' },
-                  nativeLang: { type: 'string' },
-                  learningLang: { type: 'string' },
-                  level: { type: 'string', enum: ['beginner', 'intermediate', 'advanced'] },
-                  reminderEnabled: { type: 'boolean' },
-                  soundEnabled: { type: 'boolean' },
+                  nativeLang: { type: 'string', enum: ['uz', 'ru', 'en'] },
+                  learningLang: { type: 'string', enum: ['uz', 'ru', 'en'] },
+                  level: { type: 'integer', minimum: 1, maximum: 6 },
+                  gender: { type: 'string', enum: ['male', 'female'], nullable: true },
+                  bio: { type: 'string', maxLength: 80, nullable: true },
+                  avatarUrl: { type: 'string', nullable: true },
                 },
               },
             },
@@ -185,9 +160,9 @@ export const swaggerDocument = {
               schema: {
                 type: 'object',
                 properties: {
-                  rating: { type: 'number', minimum: 1, maximum: 5 },
+                  score: { type: 'integer', minimum: 1, maximum: 5 },
                 },
-                required: ['rating'],
+                required: ['score'],
               },
             },
           },
@@ -243,10 +218,10 @@ export const swaggerDocument = {
               schema: {
                 type: 'object',
                 properties: {
-                  rating: { type: 'number', minimum: 1, maximum: 5 },
-                  comment: { type: 'string' },
+                  rating: { type: 'integer', minimum: 1, maximum: 5 },
+                  comment: { type: 'string', maxLength: 500 },
                 },
-                required: ['rating', 'comment'],
+                required: ['rating'],
               },
             },
           },
@@ -375,7 +350,7 @@ export function getSwaggerHtml(specUrl = '/docs/swagger.json') {
 <head>
   <meta charset="UTF-8">
   <meta name="robots" content="noindex, nofollow">
-  <title>Suhbatdosh Backend API Documentation</title>
+  <title>Tiloch Backend API Documentation</title>
   <link rel="stylesheet" href="${SWAGGER_CDN}/swagger-ui.css" />
   <link rel="icon" type="image/png" href="${SWAGGER_CDN}/favicon-32x32.png" />
   <style>
