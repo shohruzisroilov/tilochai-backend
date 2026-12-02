@@ -217,9 +217,9 @@ router.get('/invite', async (req: Request, res: Response) => {
     }).catch(() => [] as Array<{ createdAt: Date | null; referred: { displayName: string | null; username: string | null } }>);
     const recentReferrals = recentRows.map((r) => {
       const raw = (r.referred?.displayName || r.referred?.username || 'Friend').trim();
-      const [first, second] = raw.split(/s+/);
+      const [first, second] = raw.split(/\s+/);
       return {
-        name: second ?  : first,
+        name: second ? `${first} ${second[0].toUpperCase()}.` : first,
         joinedAt: r.createdAt,
         minutes: MINUTES_PER_REFERRAL,
       };

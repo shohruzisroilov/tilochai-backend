@@ -20,6 +20,9 @@ export interface MostActiveUser {
   level: number;
   session_count: number;
   total_minutes: number;
+  /** All-time 👍/👎 the user received — shown under the minutes (design-reference/7._leaderboard). */
+  good_count?: number;
+  bad_count?: number;
   is_premium?: boolean;
 }
 
@@ -67,7 +70,9 @@ export async function getMostActive({
        COUNT(DISTINCT s.id)::int AS session_count,
        COALESCE(SUM(
          LEAST(EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) / 60, 60)
-       ), 0)::int AS total_minutes
+       ), 0)::int AS total_minutes,
+       (SELECT COUNT(*) FROM ratings rg WHERE rg.rated_id = u.id AND rg.score >= 4)::int AS good_count,
+       (SELECT COUNT(*) FROM ratings rb WHERE rb.rated_id = u.id AND rb.score < 4)::int AS bad_count
      FROM users u
      JOIN sessions s
        ON (s.user_a_id = u.id OR s.user_b_id = u.id)
@@ -134,6 +139,54 @@ export async function getTopRated({
   return await prisma.$queryRawUnsafe<TopRatedUser[]>(query, ...params);
 }
 
+/**
+ * The caller's own place in the "most active" list for a scope, so the app can pin a
+ * highlighted "You" row under the top list (design-reference/7._leaderboard) even when
+ * the user is not in the top N. Same minutes formula as getMostActive. Not cached:
+ * it is per user and a single indexed aggregate.
+ */
+export async function getMyActiveRank(
+  scope: 'today' | 'weekly' | 'monthly' | 'all' | 'friends',
+  userId: string,
+): Promise<{ rank: number; total_minutes: number } | null> {
+  if (scope === 'friends') return null;
+  const timeClause =
+    scope === 'today'
+      ? `AND s.ended_at >= CURRENT_DATE`
+      : scope === 'monthly'
+      ? `AND s.ended_at > now() - interval '30 days'`
+      : scope === 'all'
+      ? ''
+      : `AND s.ended_at > now() - interval '7 days'`;
+  const rows = await prisma.$queryRawUnsafe<Array<{ rank: number; total_minutes: number }>>(
+    `
+    WITH totals AS (
+      SELECT u.id,
+             COALESCE(SUM(LEAST(EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) / 60, 60)), 0)::int AS total_minutes,
+             COUNT(DISTINCT s.id)::int AS session_count
+        FROM users u
+        JOIN sessions s
+          ON (s.user_a_id = u.id OR s.user_b_id = u.id)
+         AND s.kind = 'human'
+         AND s.status = 'ended'
+         AND s.ended_at IS NOT NULL
+         AND s.started_at IS NOT NULL
+         ${timeClause}
+       WHERE u.telegram_id IS NOT NULL
+       GROUP BY u.id
+    ),
+    ranked AS (
+      SELECT id, total_minutes,
+             ROW_NUMBER() OVER (ORDER BY total_minutes DESC, session_count DESC)::int AS rank
+        FROM totals
+    )
+    SELECT rank, total_minutes FROM ranked WHERE id = $1::uuid
+    `,
+    userId,
+  );
+  return rows[0] ?? null;
+}
+
 const LEADERBOARD_CACHE_TTL_MS = 60_000;
 const leaderboardCache = new Map<string, { at: number; data: { mostActive: MostActiveUser[]; topRated: TopRatedUser[] } }>();
 
@@ -146,7 +199,7 @@ export async function getLeaderboard(options: { scope?: 'today' | 'weekly' | 'mo
   if (cacheable) {
     const hit = leaderboardCache.get(cacheKey);
     if (hit && Date.now() - hit.at < LEADERBOARD_CACHE_TTL_MS) {
-      return hit.data;
+      return withMe(hit.data, scope, options.userId);
     }
   }
 
@@ -159,5 +212,15 @@ export async function getLeaderboard(options: { scope?: 'today' | 'weekly' | 'mo
   if (cacheable) {
     leaderboardCache.set(cacheKey, { at: Date.now(), data: result });
   }
-  return result;
+  return withMe(result, scope, options.userId);
+}
+
+// Adds the caller's own rank (never cached — the cached part is shared by everyone).
+async function withMe(
+  data: { mostActive: MostActiveUser[]; topRated: TopRatedUser[] },
+  scope: 'today' | 'weekly' | 'monthly' | 'all' | 'friends',
+  userId?: string | null,
+) {
+  const me = userId ? await getMyActiveRank(scope, userId).catch(() => null) : null;
+  return { ...data, me };
 }

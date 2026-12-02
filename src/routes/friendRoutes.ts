@@ -98,10 +98,10 @@ friendRoutes.get('/friends', asyncHandler(async (req: Request, res: Response) =>
     },
     include: {
       requester: {
-        select: { id: true, displayName: true, username: true, avatarUrl: true, level: true, isPremium: true },
+        select: { id: true, displayName: true, username: true, avatarUrl: true, level: true, isPremium: true, lastSeen: true },
       },
       addressee: {
-        select: { id: true, displayName: true, username: true, avatarUrl: true, level: true, isPremium: true },
+        select: { id: true, displayName: true, username: true, avatarUrl: true, level: true, isPremium: true, lastSeen: true },
       },
     },
     orderBy: { updatedAt: 'desc' },
@@ -195,6 +195,8 @@ friendRoutes.get('/friends', asyncHandler(async (req: Request, res: Response) =>
         level: other.level,
         isPremium: Boolean(other.isPremium),
         online,
+        // "Last seen 2h ago" for offline friends (design-reference/6._friends_chat).
+        lastSeen: online ? null : (other as { lastSeen?: Date | null }).lastSeen ?? null,
         unreadCount,
         lastMessage: last?.body || null,
         lastMessageAt: last?.createdAt || row.updatedAt,
