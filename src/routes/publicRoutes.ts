@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { prisma } from '../db/prisma.js';
+import { userSockets } from '../services/socketService.js';
 
 /**
  * Ochiq landing sahifa uchun ijtimoiy dalil: haqiqiy raqamlar va tasdiqlangan sharhlar.
@@ -36,8 +37,8 @@ router.get('/public/landing', async (_req: Request, res: Response) => {
           SELECT count(*)::int AS total, ROUND(AVG(rating)::numeric, 1)::float AS avg
             FROM app_reviews WHERE is_approved = true
         `,
-        prisma.$queryRaw<Array<{ rating: number; comment: string; display_name: string | null }>>`
-          SELECT r.rating, r.comment, u.display_name
+        prisma.$queryRaw<Array<{ rating: number; comment: string; display_name: string | null; level: number | null }>>`
+          SELECT r.rating, r.comment, u.display_name, u.level
             FROM app_reviews r
             LEFT JOIN users u ON u.id = r.user_id
            WHERE r.is_approved = true AND r.rating >= 4
@@ -55,12 +56,15 @@ router.get('/public/landing', async (_req: Request, res: Response) => {
             rating: r.rating,
             comment: r.comment.trim().slice(0, 280),
             name: shortName(r.display_name),
+            level: r.level ?? null,
           })),
         },
       };
     }
-    res.setHeader('Cache-Control', 'public, max-age=600');
-    return res.json(cache.data);
+    // "48 online now" (mockup 12b): jonli raqam, keshdan tashqarida. Ulangan socketlar soni
+    // (har foydalanuvchiga bitta). Brauzer keshi qisqa, shunda raqam eskirib qolmaydi.
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    return res.json({ ...(cache.data as object), online: userSockets.size });
   } catch (err: any) {
     console.error('[public/landing]', err?.message);
     return res.status(500).json({ error: 'Unavailable' });

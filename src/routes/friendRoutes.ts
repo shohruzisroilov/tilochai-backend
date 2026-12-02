@@ -554,6 +554,7 @@ friendRoutes.post('/friends/:friendUserId/call-invite', writeLimiter, validatePa
       avatarUrl: sender?.avatarUrl || null,
       level: sender?.level || 1,
     },
+    isFriend: true,
   });
 
   return res.json({ roomCode });

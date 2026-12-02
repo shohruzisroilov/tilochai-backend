@@ -421,7 +421,8 @@ export function initSocketIO(httpServer: HttpServer): Server {
       }
 
       const rawPref = payload?.partnerPref;
-      const partnerPref = (user.gender === 'female' && rawPref === 'female') ? 'female' : 'any';
+      // "Same gender only" (mockup 1b): faqat o'z jinsini so'rash mumkin, ikkala jins uchun.
+      const partnerPref = (user.gender && rawPref === user.gender) ? user.gender : 'any';
       const rawMin = Number(payload?.minLevel);
       const rawMax = Number(payload?.maxLevel);
       const minLevel = Number.isInteger(rawMin) && rawMin >= 1 && rawMin <= 6 ? rawMin : 1;
