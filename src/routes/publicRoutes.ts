@@ -41,10 +41,10 @@ router.get('/public/landing', async (_req: Request, res: Response) => {
           SELECT r.rating, r.comment, u.display_name, u.level
             FROM app_reviews r
             LEFT JOIN users u ON u.id = r.user_id
-           WHERE r.is_approved = true AND r.rating >= 4
-             AND length(trim(coalesce(r.comment, ''))) >= 20
-           ORDER BY r.rating DESC, r.created_at DESC
-           LIMIT 3
+           WHERE r.is_approved = true
+             AND length(trim(coalesce(r.comment, ''))) > 0
+           ORDER BY r.created_at DESC
+           LIMIT 20
         `,
       ]);
       cache = {
