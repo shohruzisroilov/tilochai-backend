@@ -23,18 +23,18 @@ const MEDALS = ['1.', '2.', '3.'];
 const START_BUTTON = '🎙 Start speaking free';
 
 const WELCOME_TEXT =
-  `<b>Stop just reading English. Start speaking it!</b> 🎙\n\n` +
-  `Talk live 1-on-1 with a real partner at your exact level (A1–C2).\n\n` +
-  `⚡ <b>Start free</b> — or unlock unlimited speaking with VIP\n` +
-  `💡 <b>Easy questions on screen</b> — never run out of words\n` +
-  `🤝 <b>Mistakes are 100% OK</b> — everyone here is learning just like you\n\n` +
-  `Your first real English talk is 10 seconds away 👇`;
+  `<b>Practice speaking English with real people.</b> 🎙\n\n` +
+  `Tiloch matches you with a live 1-on-1 partner at your level — from A1 to C2.\n\n` +
+  `✅ <b>Live 1-on-1 conversations</b>\n` +
+  `✅ <b>Partners at your level</b> (A1–C2)\n` +
+  `✅ <b>Free to start</b> — no download needed\n\n` +
+  `Tap below and find your speaking partner 👇`;
 
 const HOW_IT_WORKS_TEXT =
-  `<b>How Tiloch works (takes 10 seconds)</b>\n\n` +
+  `<b>How Tiloch works</b>\n\n` +
   `1️⃣ Pick your level (from A1 Beginner to C2).\n` +
-  `2️⃣ Tap <b>“Find a partner”</b> — we match you with someone at your level.\n` +
-  `3️⃣ Just talk! Not sure what to say? Easy questions and IELTS topics sit right on your screen.\n\n` +
+  `2️⃣ Tap <b>“Find a partner”</b> — Tiloch matches you with a live partner at your level.\n` +
+  `3️⃣ Start a live 1-on-1 conversation! Topic cards and IELTS questions sit right on your screen.\n\n` +
   `🎁 Invite a friend — <b>you both get +15 free minutes!</b>`;
 
 function buildStartKeyboard(openUrl: string) {
@@ -139,28 +139,29 @@ export function createBot(): Telegraf | null {
   // Hamma uchun inglizcha. Ilgari asosiy til o'zbekcha, 'en' alohida edi: ikkalasi ham
   // (asosiy va 'en') bir xil inglizcha matn bilan yangilanadi, eski o'zbekcha qolmasin.
   const COMMANDS = [
-    { command: 'start', description: 'Start speaking English free' },
+    { command: 'start', description: 'Start speaking English for free' },
     { command: 'top', description: 'See top speakers' },
     { command: 'invite', description: 'Get +15 free minutes' },
     { command: 'mute', description: 'Turn off reminders' },
     { command: 'unmute', description: 'Turn on reminders' },
     { command: 'help', description: 'How Tiloch works' },
   ];
+  const BOT_NAME = 'Tiloch - Speaking Practice';
   const DESCRIPTION =
-    'Know English words, but shy to speak? 🎙\n\n' +
-    'Tiloch connects you in 10 seconds with a real person at your level (A1–C2).\n\n' +
-    '✅ Beginners welcome — mistakes are 100% OK!\n' +
-    '✅ Free daily practice — or unlimited calls with VIP\n' +
-    '✅ Easy questions & IELTS topics on screen\n' +
-    '✅ Same-gender filter & friendly learners\n' +
-    '✅ Works right in Telegram — nothing to download\n\n' +
-    '👇 Tap Start and speak today!';
-  const SHORT_DESCRIPTION = 'Speak English live 1-on-1 at your level (A1–C2). Start free right in Telegram!';
+    '🎙 Practice speaking English with real people.\n\n' +
+    'Tiloch matches you with a live partner at your level — from A1 to C2.\n\n' +
+    '✅ Live 1-on-1 conversations\n' +
+    '✅ Partners at your level\n' +
+    '✅ Free to start — no download needed\n\n' +
+    'Tap "Start" and find your speaking partner 👇';
+  const SHORT_DESCRIPTION =
+    'Speak English live 1-on-1 with real people at your level (A1–C2). Start for free!';
 
   bot.telegram.setMyCommands(COMMANDS).catch(console.warn);
   bot.telegram.setMyCommands(COMMANDS, { language_code: 'en' }).catch(console.warn);
 
-  bot.telegram.setMyName('Tiloch — Speak English 1-on-1').catch((err) => console.warn('[bot] setMyName:', err?.message || err));
+  bot.telegram.setMyName(BOT_NAME).catch((err) => console.warn('[bot] setMyName:', err?.message || err));
+  bot.telegram.setMyName(BOT_NAME, 'en').catch((err) => console.warn('[bot] setMyName(en):', err?.message || err));
 
   bot.telegram.setMyDescription(DESCRIPTION).catch(console.warn);
   bot.telegram.setMyDescription(DESCRIPTION, 'en').catch(console.warn);
@@ -449,7 +450,7 @@ export function createBot(): Telegraf | null {
     const text = ctx.message.text?.trim() || '';
     if (text.startsWith('/')) return;
     await ctx.replyWithHTML(
-      `Want to speak English with a real person right now? 🎙\n\nTap <b>${START_BUTTON}</b> below to match in seconds!`,
+      `Ready to practice speaking English with real people? 🎙\n\nTap <b>${START_BUTTON}</b> below and find your speaking partner!`,
       buildStartKeyboard(MINI_APP_URL || '')
     ).catch(() => {});
   });
