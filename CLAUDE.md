@@ -15,9 +15,16 @@ Hetzner VPS'da PM2 (`ecosystem.config.cjs`, ilova nomi `tilochai-backend`).
 - `tsconfig`'da `noUnusedLocals` yoqilgan: ishlatilmagan import yoki o'zgaruvchi typecheck'ni yiqitadi.
 
 ## Deploy
-`main`ga push → `.github/workflows/deploy.yml`: typecheck + test o'tsa VPS'da `git pull`, `npm ci`,
-`prisma generate`, to'rtta `DROP` SQL (042, 048, 049, 050), `prisma db push`, `build`, `pm2 reload`, `/health`.
+`main`ga push → `.github/workflows/deploy.yml`: typecheck + test o'tsa VPS'da `git pull`,
+`scripts/install-backup.sh` + `scripts/backup.sh deploy` (db push'dan oldin baza nusxasi), `npm ci`, `prisma generate`,
+to'rtta `DROP` SQL (042, 048, 049, 050), `prisma db push`, `build`, `pm2 reload`, `/health`.
 Test qizil bo'lsa deploy bo'lmaydi. Uchala repoda faqat `main` branch bor.
+
+## Backup
+Har kuni 03:00 (Toshkent) systemd timer `tiloch-backup.timer` → `scripts/backup.sh daily`: `pg_dump -Fc`,
+serverda `/var/backups/tiloch` (14 kun), Telegram guruhiga yuboradi. Sozlamalar `/etc/tiloch-backup.env`,
+deploy GitHub secret'laridan yozadi: `BACKUP_BOT_TOKEN`, `BACKUP_CHAT_ID`, `BACKUP_PASSPHRASE` (ixtiyoriy, shifrlash).
+Tiklash buyruqlari `scripts/backup.sh` boshida.
 
 ## Kod xaritasi
 - `src/server.ts` — kirish nuqtasi: middleware, route'lar, Socket.io, bot. Birinchi import `instrument.ts` (Sentry).

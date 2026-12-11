@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+  # Secret'lar (BACKUP_*) qo'shilgandan keyin GitHub'da "Run workflow" bilan qayta deploy qilish uchun.
+  workflow_dispatch:
 
 jobs:
   test:
@@ -44,7 +46,12 @@ jobs:
     steps:
       - name: Deploy via SSH to Hetzner VPS
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          BACKUP_BOT_TOKEN: ${{ secrets.BACKUP_BOT_TOKEN }}
+          BACKUP_CHAT_ID: ${{ secrets.BACKUP_CHAT_ID }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
         with:
+          envs: BACKUP_BOT_TOKEN,BACKUP_CHAT_ID,BACKUP_PASSPHRASE
           host: ${{ secrets.VPS_HOST || '5.222.38.229' }}
           username: root
           key: ${{ secrets.VPS_SSH_KEY }}
@@ -54,6 +61,11 @@ jobs:
             set -e
             cd /var/www/tilochai-backend
             git pull origin main
+            # Kunlik backup (systemd timer, 03:00 Toshkent) va Telegram sozlamalari: scripts/install-backup.sh.
+            bash scripts/install-backup.sh
+            # db push sxemada yo'q narsani o'chirishi mumkin: undan OLDIN baza nusxasi olinadi.
+            # pg_dump yiqilsa deploy shu yerda to'xtaydi (set -e); Telegram xatosi esa to'xtatmaydi.
+            BACKUP_TG_OPTIONAL=1 bash scripts/backup.sh deploy
             npm ci
             npx prisma generate
             npx prisma db execute \

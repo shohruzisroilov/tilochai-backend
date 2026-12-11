@@ -153,7 +153,9 @@ export function createBot(): Telegraf | null {
     '✅ Live 1-on-1 conversations\n' +
     '✅ Partners at your level\n' +
     '✅ Free to start — no download needed\n\n' +
-    'Tap "Start" and find your speaking partner 👇';
+    'Tap "Start" and find your speaking partner 👇\n\n' +
+    // Telegram bot ToS maxfiylik siyosatini talab qiladi; tavsif bot profilida hamma ko'radigan joy.
+    'Privacy: https://tilochai.vercel.app/privacy';
   const SHORT_DESCRIPTION =
     'Speak English live 1-on-1 with real people at your level (A1–C2). Start for free!';
 
