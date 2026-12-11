@@ -3,7 +3,6 @@ import {
   deliver,
   escapeHtml,
   formatTime,
-  getLevelLabel,
   isBotReady,
   MAX_UNANSWERED_PINGS,
   pick,
@@ -11,12 +10,13 @@ import {
   TZ,
 } from './notificationService.js';
 import appConfig from '../config/env.js';
+import { getSpeakingHourInfo, speakingHourStart } from './speakingHour.js';
 
 // Respectful notification schedule (Tashkent Time)
 // Morning blasts (10 AM) are intentionally omitted to avoid annoying new subscribers.
 const HOUR_INACTIVE = 17;       // 17:00 - Gentle nudge for inactive learners (once a week max)
 const HOUR_WEEKLY = 18;         // 18:00 - Sunday weekly recap for actively practicing users
-const HOUR_EVENING_PEAK = 20;   // 20:00 - Evening peak speaking window (silent, strict 3-day cooldown)
+// Speaking Hour e'loni soati admin sozlamasidan olinadi (prime_time_hour, default 20) — speakingHour.ts.
 const HOUR_STREAK = 21;         // 21:00 - Streak protection for users with active streak >= 2 days
 const HOUR_FIRST_TALK = 19;     // 19:00 - One nudge for people who signed up but never talked
 
@@ -25,58 +25,78 @@ function displayName(row: { display_name?: string | null; username?: string | nu
 }
 
 /* ─────────────────────────────────────────────────────────
- * 1. EVENING SPEAKING NUDGE (20:00)
- * Gentle, silent notification with a strict 3-day global cooldown.
- * Only targets users active within the last 7 days who haven't practiced today.
+ * 1. SPEAKING HOUR ANNOUNCEMENT (prime_time_hour, default 20:00)
+ * Ilgari bu "evening peak" edi: 20:00 da, 2 kunlik cooldown bilan, faqat oxirgi 7 kunda
+ * gaplashganlarga. 2026-12-11 dan (strategiya hisoboti, egasi tasdiqlagan) bu kunlik Speaking
+ * Hour e'loni: hamma bitta soatda yig'ilsin, aks holda navbat bo'sh qoladi va odam ketadi.
+ *
+ * Spam'dan himoya saqlanadi:
+ *   - kuniga ko'pi bilan bitta engagement xabari (notif_count_date bugun bo'lsa yuborilmaydi);
+ *   - unanswered_pings: javobsiz xabarlar MAX_UNANSWERED_PINGS ga yetsa to'xtaydi;
+ *   - /mute (reminders_enabled), bloklangan va ban qilinganlar chiqariladi;
+ *   - bugun allaqachon gaplashganlar chiqariladi;
+ *   - faqat oxirgi 14 kunda gaplashgan yoki 14 kun ichida ro'yxatdan o'tganlar.
+ * Soat boshlanishidan ~15 daqiqa oldin yuboriladi (tick har 15 daqiqada, shuning uchun
+ * [boshlanish−15, boshlanish+30) oynasidagi birinchi tick).
  * ───────────────────────────────────────────────────────── */
-const EVENING_PEAK_TEMPLATES = [
-  ({ name }: { name: string; levelName: string }) =>
-    `🎙 <b>People are speaking English right now</b>\n\n` +
-    `${name}, a 5-minute talk can make your day. Want to join?`,
+const SPEAKING_HOUR_TEMPLATES = [
+  ({ name, time, topic, q }: { name: string; time: string; topic: string; q: string }) =>
+    `🎙 <b>Speaking Hour starts at ${time}</b>\n\n` +
+    `${name}, people come together for one hour to speak English.\n\n` +
+    `Today's topic: <b>${topic}</b>\n• ${q}`,
 
-  ({ name }: { name: string; levelName: string }) =>
-    `💬 <b>A short talk tonight?</b>\n\n` +
-    `${name}, one short talk helps more than hours of reading. Try it now.`,
+  ({ name, time, topic, q }: { name: string; time: string; topic: string; q: string }) =>
+    `⏰ <b>${time} — Speaking Hour</b>\n\n` +
+    `Hi ${name}! This is the best time to find a partner fast.\n\n` +
+    `Topic: <b>${topic}</b>\n• ${q}`,
 
-  ({ name }: { name: string; levelName: string }) =>
-    `👋 <b>5 minutes of real English</b>\n\n` +
-    `Hi ${name}! Speak a little every day. It gets easier every time.`,
+  ({ name, time, topic, q }: { name: string; time: string; topic: string; q: string }) =>
+    `👋 <b>Join Speaking Hour at ${time}</b>\n\n` +
+    `${name}, one short talk today is enough. Mistakes are OK — everyone is practising.\n\n` +
+    `Topic: <b>${topic}</b>\n• ${q}`,
 ];
 
-async function sendEveningPeak() {
-  // Global cooldown: user must not have received any engagement ping in the last 2 days.
+async function sendSpeakingHour() {
+  const info = getSpeakingHourInfo();
+  const time = `${String(info.hour).padStart(2, '0')}:00`;
   const rows = await prisma.$queryRaw<Array<{ id: string; telegram_id: bigint; display_name: string | null; username: string | null; level: number }>>`
     SELECT u.id, u.telegram_id, u.display_name, u.username, u.level
     FROM users u
     WHERE u.telegram_id IS NOT NULL
+      AND u.has_onboarded = true
       AND u.bot_blocked = false
       AND u.is_banned = false
       AND u.reminders_enabled = true
       AND u.unanswered_pings < ${MAX_UNANSWERED_PINGS}
-      AND (u.notif_count_date IS NULL OR u.notif_count_date < (now() AT TIME ZONE ${TZ})::date - interval '2 days')
-      AND EXISTS (
-        SELECT 1 FROM sessions s
-        WHERE (s.user_a_id = u.id OR s.user_b_id = u.id)
-          AND s.status = 'ended'
-          AND s.ended_at > now() - interval '7 days'
+      AND (u.notif_count_date IS NULL OR u.notif_count_date < (now() AT TIME ZONE ${TZ})::date)
+      AND (
+        u.created_at > now() - interval '14 days'
+        OR EXISTS (
+          SELECT 1 FROM sessions s
+          WHERE (s.user_a_id = u.id OR s.user_b_id = u.id)
+            AND s.status = 'ended'
+            AND s.ended_at > now() - interval '14 days'
+        )
       )
       AND NOT EXISTS (
         SELECT 1 FROM sessions s2
         WHERE (s2.user_a_id = u.id OR s2.user_b_id = u.id)
           AND ((s2.started_at AT TIME ZONE 'UTC') AT TIME ZONE ${TZ})::date = (now() AT TIME ZONE ${TZ})::date
       )
-    LIMIT 60
+    LIMIT 500
   `;
 
   let sent = 0;
   for (const row of rows) {
-    const text = pick(EVENING_PEAK_TEMPLATES)({
+    const text = pick(SPEAKING_HOUR_TEMPLATES)({
       name: displayName(row),
-      levelName: getLevelLabel(row.level),
+      time,
+      topic: escapeHtml(info.topic.title),
+      q: escapeHtml(info.topic.questions[0]),
     });
     if (await deliver({ id: row.id, telegramId: row.telegram_id }, text, {
-      buttonText: '🎙 Start speaking',
-      silent: true,
+      buttonText: '🎙 Join Speaking Hour',
+      silent: false,
     })) {
       sent++;
       await prisma.$executeRaw`
@@ -87,7 +107,15 @@ async function sendEveningPeak() {
       `.catch(() => {});
     }
   }
-  if (sent > 0) console.log(`[engagement] evening peak pings sent: ${sent}`);
+  if (sent > 0) console.log(`[engagement] speaking hour announcements sent: ${sent}`);
+}
+
+/** Toshkent vaqti bo'yicha kun boshidan o'tgan daqiqalar. */
+function tashkentMinuteOfDay(): number {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    .formatToParts(new Date());
+  const get = (t: string) => parseInt(parts.find((p) => p.type === t)?.value || '0', 10);
+  return get('hour') * 60 + get('minute');
 }
 
 /* ─────────────────────────────────────────────────────────
@@ -360,7 +388,12 @@ async function tick() {
 
     if (hour === HOUR_INACTIVE) await sendInactiveNudges();
     if (hour === HOUR_WEEKLY && weekday === 'Sun') await sendWeeklySummary();
-    if (hour === HOUR_EVENING_PEAK) await sendEveningPeak();
+    {
+      const start = speakingHourStart() * 60;
+      const m = tashkentMinuteOfDay();
+      const sinceWindow = (m - (start - 15) + 24 * 60) % (24 * 60);
+      if (sinceWindow < 45) await sendSpeakingHour();
+    }
     if (hour === HOUR_STREAK) await sendStreakReminders(hour);
     if (hour === HOUR_FIRST_TALK) await sendFirstTalkNudges();
   } catch (err) {

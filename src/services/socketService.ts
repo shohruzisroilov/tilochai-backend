@@ -517,14 +517,14 @@ export function initSocketIO(httpServer: HttpServer): Server {
 
       const rawPref = payload?.partnerPref;
       // "Same gender only" (mockup 1b): faqat o'z jinsini so'rash mumkin, ikkala jins uchun.
-      // Both filters are Premium-only (owner decision 2026-12-02, docs/qarorlar.md): for a
-      // free user they are ignored here, whatever the client sends, so an old app build or a
-      // hand-made socket message cannot unlock them.
-      const canFilter = premiumActive;
-      const partnerPref = (canFilter && user.gender && rawPref === user.gender) ? user.gender : 'any';
+      // Hamma uchun bepul (egasi qarori 2026-12-11, docs/qarorlar.md): bu xavfsizlik funksiyasi,
+      // ayniqsa qizlar uchun, pullik imtiyoz emas. Ilgari (2026-12-02) faqat Premium edi.
+      const partnerPref = (user.gender && rawPref === user.gender) ? user.gender : 'any';
       // "Top rated" filter: 90%+ 👍 share. The seeker's own share is stored too, so other
-      // people's top-rated filter can be checked against them.
-      const minPositivePct = canFilter && payload?.topRated === true ? 90 : null;
+      // people's top-rated filter can be checked against them. Premium-only: for a free user it
+      // is ignored here, whatever the client sends, so an old app build or a hand-made socket
+      // message cannot unlock it.
+      const minPositivePct = premiumActive && payload?.topRated === true ? 90 : null;
       const ratingRows = await prisma.$queryRaw<Array<{ good: number; total: number }>>`
         SELECT COUNT(*) FILTER (WHERE score >= 4)::int AS good, COUNT(*)::int AS total
         FROM ratings WHERE rated_id = ${userId}::uuid

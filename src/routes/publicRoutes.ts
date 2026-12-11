@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { prisma } from '../db/prisma.js';
 import { userSockets } from '../services/socketService.js';
+import { getSpeakingHourInfo } from '../services/speakingHour.js';
 
 /**
  * Ochiq landing sahifa uchun ijtimoiy dalil: haqiqiy raqamlar va tasdiqlangan sharhlar.
@@ -69,6 +70,17 @@ router.get('/public/landing', async (_req: Request, res: Response) => {
     console.error('[public/landing]', err?.message);
     return res.status(500).json({ error: 'Unavailable' });
   }
+});
+
+/**
+ * Speaking Hour: soati (admin `prime_time_hour`), hozir jonlimi, qancha qoldi va kunning mavzusi.
+ * Shaxsiy ma'lumot yo'q, shuning uchun ochiq: Home kartasi va landing ishlatadi.
+ * Hozir online odamlar soni ham qo'shiladi: "hozir 7 kishi gaplashyapti" kirishga undaydi.
+ */
+router.get('/public/speaking-hour', (_req: Request, res: Response) => {
+  const info = getSpeakingHourInfo();
+  res.setHeader('Cache-Control', 'public, max-age=60');
+  return res.json({ ...info, onlineNow: userSockets.size });
 });
 
 export const publicRoutes = router;

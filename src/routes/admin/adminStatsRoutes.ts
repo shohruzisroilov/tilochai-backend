@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import z from 'zod';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../../db/prisma.js';
 import { getIO, clearSessionFromSockets } from '../../services/socketService.js';
 import { bankSessionMinutes } from '../../services/sessionAccounting.js';
@@ -168,6 +169,119 @@ router.get('/stats/sources', validateQuery(sourcesQuerySchema), async (req: Requ
   } catch (err: any) {
     console.error('[admin] stats/sources:', err?.message);
     res.status(500).json({ error: 'Could not load source stats' });
+  }
+});
+
+/**
+ * O'sish ko'rsatkichlari (strategiya hisoboti, 2026-12-11): qaror qabul qilish uchun kerak bo'lgan
+ * to'rtta raqam. Hammasi Toshkent kuni bo'yicha va faqat odam bilan suhbatlar (kind <> 'ai').
+ *
+ * - retention: onboarding'dan o'tganlar (oxirgi 120 kun) kogortasi. D1 = ertasi kuni suhbat qilgan,
+ *   D7 = 7–13-kunlar oralig'ida, D30 = 30–36-kunlar oralig'ida. Oyna to'liq o'tmagan odamlar
+ *   maxrajga kirmaydi, aks holda yangi ro'yxatdan o'tganlar foizni sun'iy tushiradi.
+ * - activation: ro'yxatdan o'tgandan keyin 24 soat ichida kamida 5 daqiqalik suhbat qilganlar.
+ * - durations: oxirgi 30 kundagi suhbatlar davomiyligi taqsimoti (o'rtacha emas: bir nechta
+ *   uzun suhbat o'rtachani aldaydi, "2 daqiqa" muammosi taqsimotda ko'rinadi).
+ * - speakingHour: oxirgi 14 kunda 20:00–21:00 oralig'ida qidirgan va sherik topgan odamlar
+ *   (analytics_events: match_start / match_found).
+ */
+const HUMAN_ENDED = Prisma.sql`s.kind <> 'ai' AND s.status = 'ended' AND s.started_at IS NOT NULL`;
+
+router.get('/stats/growth', async (_req: Request, res: Response) => {
+  try {
+    const [retentionRows, durationRows, hourRows, activeRows] = await Promise.all([
+      prisma.$queryRaw<Array<Record<string, number>>>`
+        WITH today AS (SELECT (now() AT TIME ZONE 'Asia/Tashkent')::date AS t),
+        u AS (
+          SELECT id, created_at,
+                 ((created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent')::date AS d0
+            FROM users
+           WHERE has_onboarded AND created_at >= now() - interval '120 days'
+        ),
+        act AS (
+          SELECT DISTINCT x.uid, ((s.started_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent')::date AS d
+            FROM sessions s
+            CROSS JOIN LATERAL (VALUES (s.user_a_id), (s.user_b_id)) AS x(uid)
+           WHERE ${HUMAN_ENDED} AND x.uid IS NOT NULL AND s.started_at >= now() - interval '170 days'
+        )
+        SELECT
+          count(*) FILTER (WHERE u.d0 <= t - 2)::int AS d1_eligible,
+          count(*) FILTER (WHERE u.d0 <= t - 2 AND EXISTS (
+            SELECT 1 FROM act a WHERE a.uid = u.id AND a.d = u.d0 + 1))::int AS d1_retained,
+          count(*) FILTER (WHERE u.d0 <= t - 14)::int AS d7_eligible,
+          count(*) FILTER (WHERE u.d0 <= t - 14 AND EXISTS (
+            SELECT 1 FROM act a WHERE a.uid = u.id AND a.d BETWEEN u.d0 + 7 AND u.d0 + 13))::int AS d7_retained,
+          count(*) FILTER (WHERE u.d0 <= t - 37)::int AS d30_eligible,
+          count(*) FILTER (WHERE u.d0 <= t - 37 AND EXISTS (
+            SELECT 1 FROM act a WHERE a.uid = u.id AND a.d BETWEEN u.d0 + 30 AND u.d0 + 36))::int AS d30_retained,
+          count(*) FILTER (WHERE u.created_at <= (now() AT TIME ZONE 'UTC') - interval '1 day')::int AS act_eligible,
+          count(*) FILTER (WHERE u.created_at <= (now() AT TIME ZONE 'UTC') - interval '1 day' AND EXISTS (
+            SELECT 1 FROM sessions s
+             WHERE ${HUMAN_ENDED} AND (s.user_a_id = u.id OR s.user_b_id = u.id)
+               AND s.started_at < u.created_at + interval '24 hours'
+               AND s.ended_at - s.started_at >= interval '5 minutes'))::int AS act_activated,
+          count(*) FILTER (WHERE EXISTS (SELECT 1 FROM act a WHERE a.uid = u.id))::int AS ever_talked,
+          count(*)::int AS cohort_size
+        FROM u, today
+      `,
+      prisma.$queryRaw<Array<Record<string, number>>>`
+        SELECT
+          count(*) FILTER (WHERE dur < 60)::int AS under_1,
+          count(*) FILTER (WHERE dur >= 60 AND dur < 180)::int AS m1_3,
+          count(*) FILTER (WHERE dur >= 180 AND dur < 600)::int AS m3_10,
+          count(*) FILTER (WHERE dur >= 600)::int AS over_10,
+          count(*)::int AS total,
+          COALESCE(round((percentile_cont(0.5) WITHIN GROUP (ORDER BY dur))::numeric), 0)::int AS median_sec
+        FROM (
+          SELECT EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) AS dur
+            FROM sessions s
+           WHERE ${HUMAN_ENDED} AND s.ended_at IS NOT NULL AND s.started_at >= now() - interval '30 days'
+        ) t
+      `,
+      prisma.$queryRaw<Array<{ day: Date; searching: number; matched: number }>>`
+        SELECT (e.created_at AT TIME ZONE 'Asia/Tashkent')::date AS day,
+               count(DISTINCT e.user_id) FILTER (WHERE e.event = 'match_start')::int AS searching,
+               count(DISTINCT e.user_id) FILTER (WHERE e.event = 'match_found')::int AS matched
+          FROM analytics_events e
+         WHERE e.created_at >= now() - interval '14 days'
+           AND e.event IN ('match_start', 'match_found')
+           AND EXTRACT(HOUR FROM e.created_at AT TIME ZONE 'Asia/Tashkent') = 20
+         GROUP BY 1
+         ORDER BY 1 DESC
+      `,
+      prisma.$queryRaw<Array<Record<string, number>>>`
+        SELECT
+          (SELECT count(DISTINCT x.uid) FROM sessions s
+             CROSS JOIN LATERAL (VALUES (s.user_a_id), (s.user_b_id)) AS x(uid)
+            WHERE ${HUMAN_ENDED} AND x.uid IS NOT NULL AND s.started_at >= now() - interval '7 days')::int AS wau,
+          (SELECT count(*) FROM users WHERE created_at >= now() - interval '7 days')::int AS new_7d
+      `,
+    ]);
+
+    const r = retentionRows[0] || {};
+    const pct = (num: number, den: number) => (den > 0 ? Math.round((num / den) * 100) : null);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      retention: {
+        cohortSize: r.cohort_size || 0,
+        everTalked: r.ever_talked || 0,
+        d1: { eligible: r.d1_eligible || 0, retained: r.d1_retained || 0, pct: pct(r.d1_retained, r.d1_eligible) },
+        d7: { eligible: r.d7_eligible || 0, retained: r.d7_retained || 0, pct: pct(r.d7_retained, r.d7_eligible) },
+        d30: { eligible: r.d30_eligible || 0, retained: r.d30_retained || 0, pct: pct(r.d30_retained, r.d30_eligible) },
+        activation: { eligible: r.act_eligible || 0, activated: r.act_activated || 0, pct: pct(r.act_activated, r.act_eligible) },
+      },
+      durations: durationRows[0] || {},
+      speakingHour: hourRows.map((h) => ({
+        day: h.day instanceof Date ? h.day.toISOString().slice(0, 10) : String(h.day),
+        searching: h.searching,
+        matched: h.matched,
+        matchRate: pct(h.matched, h.searching),
+      })),
+      active: activeRows[0] || {},
+    });
+  } catch (err: any) {
+    console.error('[admin] stats/growth:', err?.message);
+    res.status(500).json({ error: 'Could not load growth stats' });
   }
 });
 
